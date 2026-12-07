@@ -216,6 +216,30 @@ int js_legacy_octal_literal(char* input, int index):
 	return 1
 
 
+# Consumes a maximal run of base-`base` digits starting at `i`. When
+# `allow_sep` is set (ES2021 numeric separators) a single `_` may sit
+# between two digits of the run; a leading, trailing, doubled or
+# base-mismatched `_` clears *ok. Returns the index after the run.
+int js_number_run(char* input, int i, int base, int allow_sep, int* ok):
+	int start = i
+	int after_sep = 0
+	while (1):
+		int ch = input[i]
+		if (ch == '_'):
+			if (allow_sep == 0 || i == start || after_sep):
+				*ok = 0
+				return i
+			after_sep = 1
+			i = i + 1
+		else:
+			int value = js_hex(ch)
+			if (value < 0 || value >= base): break
+			after_sep = 0
+			i = i + 1
+	if (after_sep): *ok = 0
+	return i
+
+
 int pg_lexer_matcher_js_number(char* input, int index):
 	int i = index
 	int base = 10
@@ -225,25 +249,33 @@ int pg_lexer_matcher_js_number(char* input, int index):
 		if (next == 'x' || next == 'X'): base = 16
 		else if (next == 'b' || next == 'B'): base = 2
 		else if (next == 'o' || next == 'O'): base = 8
+	int ok = 1
 	if (base != 10):
 		i = i + 2
 		int start = i
-		while (js_hex(input[i]) >= 0 && js_hex(input[i]) < base): i = i + 1
-		if (i == start): return 0
+		i = js_number_run(input, i, base, 1, &ok)
+		if (ok == 0 || i == start): return 0
 	else if (input[i] == '0' && js_legacy_octal_literal(input, i)):
 		# Annex B LegacyOctalIntegerLiteral: no fraction, exponent or BigInt
 		# suffix follows it, so `07.5` is `07` then `.5` (strict mode rejects
-		# the literal itself during validation).
+		# the literal itself during validation). Numeric separators are not
+		# allowed, so a trailing `_` is left to fail as an adjacent identifier.
 		i = i + 1
 		while (js_digit(input[i])): i = i + 1
 		if (input[i] == 'n'): return 0
 	else:
-		while (js_digit(input[i])): i = i + 1
+		# A leading-zero decimal (LegacyOctal/NonOctalDecimalIntegerLiteral)
+		# forbids numeric separators everywhere in the literal.
+		int leading_zero = input[i] == '0' && (js_digit(input[i + 1]) || input[i + 1] == '_')
+		int allow = leading_zero == 0
+		i = js_number_run(input, i, 10, allow, &ok)
+		if (ok == 0): return 0
 		if (input[i] == '.'):
 			fractional = 1
 			i = i + 1
 			int after_dot = i
-			while (js_digit(input[i])): i = i + 1
+			i = js_number_run(input, i, 10, allow, &ok)
+			if (ok == 0): return 0
 			if (index + 1 == after_dot && i == after_dot): return 0
 		if (i == index): return 0
 		if (input[i] == 'e' || input[i] == 'E'):
@@ -251,7 +283,8 @@ int pg_lexer_matcher_js_number(char* input, int index):
 			i = i + 1
 			if (input[i] == '+' || input[i] == '-'): i = i + 1
 			int exp_start = i
-			while (js_digit(input[i])): i = i + 1
+			i = js_number_run(input, i, 10, allow, &ok)
+			if (ok == 0): return 0
 			if (i == exp_start): return 0
 	if (input[i] == 'n'):
 		if (fractional): return 0

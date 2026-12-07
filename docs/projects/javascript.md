@@ -704,8 +704,36 @@ parameters, duplicate module export names, missing local exports, chained labels
 complete RegExp pattern validation (below), contextual `yield`/`await`,
 cross-module export resolution and the Annex B syntax described in
 [Static semantics, modules and Annex B](#static-semantics-modules-and-annex-b).
-Remaining static-semantics work is narrow: syntax newer than ES2020 (numeric
-separators, string export names, import attributes), which Node accepts. Label
+#### Syntax profile: ES2021 (partial)
+
+The base profile is ES2020. reardan/w#904 advanced it to **ES2021** for two
+low-risk, self-contained candidates, now implemented end to end (lexer,
+grammar/AST, lowering, printing and the bounded runtime):
+
+- **Numeric separators** — `1_000`, `0xDE_AD_BE_EF`, `1_000.000_1`, `1_000n`,
+  `0b1010_0001`, `0o7_7`. A `_` is accepted only between two digits of the same
+  run; leading, trailing, doubled, radix-prefix/dot/exponent/`n`-adjacent and
+  leading-zero (legacy-octal / non-octal-decimal) placements are rejected as the
+  SyntaxError V8 gives. Value and BigInt parsing ignore the separators.
+  (`libs/extras/javascript/lexical.w` `js_number_run`,
+  `runtime_compat.w` `js_runtime_numeric_literal`, `bigint.w` `js_bigint_literal`.)
+- **Logical assignment** — `&&=`, `||=`, `??=`, with correct short-circuit
+  semantics (the right operand is evaluated and stored only when the operator
+  does not short-circuit on the current value).
+  (`libs/extras/javascript/runtime.w` `js_runtime_logical_assignment` /
+  `js_runtime_logical_skip`.)
+
+The corresponding Test262 feature tags (`numeric-separator-literal`,
+`logical-assignment-operators`) are enabled in
+`tools/test262_conformance_lib.w`.
+
+Deferred to follow-up issues (heavier, not in this profile step): the RegExp
+`v` (unicodeSets) flag, import attributes (`import ... with { ... }` / the older
+assertions), class fields / private names / static blocks, and string
+import/export names. Those remain rejected.
+
+Remaining static-semantics work beyond that profile: other syntax newer than
+ES2020 (string export names, import attributes), which Node accepts. Label
 names have their own contextual checks, so
 strict `eval`/`arguments` labels are valid while generator `yield`, async `await`,
 and module-reserved labels are rejected. This integration does not support TypeScript, JSX, or post-ES2020 syntax

@@ -1285,6 +1285,20 @@ int js_runtime_member_write(js_runtime* rt, js_value* object, js_text* key, js_v
 	return ok
 
 
+# The ES2021 logical assignment operators &&= ||= ??=, which short-circuit on
+# the current value and only evaluate/store the right operand when they do not.
+int js_runtime_logical_assignment(char* op):
+	return strcmp(op, c"&&=") == 0 || strcmp(op, c"||=") == 0 || strcmp(op, c"??=") == 0
+
+
+# Whether the current value short-circuits (so the right operand is neither
+# evaluated nor assigned and the current value is the result).
+int js_runtime_logical_skip(char* op, js_value* old):
+	if (strcmp(op, c"&&=") == 0): return js_runtime_truth(old) == 0
+	if (strcmp(op, c"||=") == 0): return js_runtime_truth(old) != 0
+	return old.kind != 0 && old.kind != 1
+
+
 js_value* js_runtime_assign(js_runtime* rt, js_node* node, js_value* env):
 	js_node* target = node.children[0]
 	js_value* binding = 0
@@ -1358,6 +1372,7 @@ js_value* js_runtime_assign(js_runtime* rt, js_node* node, js_value* env):
 				js_text_free(key)
 				key = 0
 	js_value* value = rt.undefined_value
+	int skip_write = 0
 	if (rt.completion.status == 0):
 		if (update):
 			char* op = c"+"
@@ -1369,23 +1384,30 @@ js_value* js_runtime_assign(js_runtime* rt, js_node* node, js_value* env):
 				if (old.kind == 10): one = js_runtime_bigint_i64(rt, 1)
 				value = js_runtime_binary(rt, op, old, one)
 		else:
-			if (identifier && read == 0): value = js_runtime_named_eval(rt, node.children[1], env, target.text)
-			else: value = js_runtime_eval_node(rt, node.children[1], env)
-			js_value* assigning = js_frame_save(rt, node, 2)
-			if (assigning != 0):
-				js_frame_put(assigning, object)
-				js_frame_put(assigning, old)
-				js_frame_put(assigning, key_value)
-				js_frame_set_int(assigning, 0, unresolvable)
-				assigning.text = key
-				return rt.undefined_value
-			if (read && rt.completion.status == 0):
-				char* op = strclone(node.text)
-				op[strlen(op) - 1] = 0
-				value = js_runtime_binary(rt, op, old, value)
-				free(op)
+			# Logical assignment short-circuits on the current value: when it
+			# does, the result is the old value and nothing is stored.
+			int logical = read && js_runtime_logical_assignment(node.text)
+			if (logical && js_runtime_logical_skip(node.text, old)):
+				value = old
+				skip_write = 1
+			else:
+				if (identifier && (read == 0 || logical)): value = js_runtime_named_eval(rt, node.children[1], env, target.text)
+				else: value = js_runtime_eval_node(rt, node.children[1], env)
+				js_value* assigning = js_frame_save(rt, node, 2)
+				if (assigning != 0):
+					js_frame_put(assigning, object)
+					js_frame_put(assigning, old)
+					js_frame_put(assigning, key_value)
+					js_frame_set_int(assigning, 0, unresolvable)
+					assigning.text = key
+					return rt.undefined_value
+				if (read && logical == 0 && rt.completion.status == 0):
+					char* op = strclone(node.text)
+					op[strlen(op) - 1] = 0
+					value = js_runtime_binary(rt, op, old, value)
+					free(op)
 	if (rt.completion.status == 0 && key_value != 0 && key == 0): key = js_runtime_reference_key(rt, object, key_value)
-	if (rt.completion.status == 0):
+	if (rt.completion.status == 0 && skip_write == 0):
 		# A reference unresolvable before the right operand stays so in strict code.
 		if (identifier && unresolvable && env.strict): js_runtime_fail(rt, 2, c"uninitialized or missing binding")
 		else if (identifier): js_runtime_identifier_put(rt, env, target.text, value)
@@ -2380,7 +2402,7 @@ int js_runtime_supported(js_node* node):
 		if (consumed != strlen(node.text)): return 0
 	if (strcmp(kind, c"property") == 0 && strcmp(node.text, c"__proto__") == 0): return 0
 	if (strcmp(kind, c"unary") == 0 && strcmp(node.text, c"!") != 0 && strcmp(node.text, c"+") != 0 && strcmp(node.text, c"-") != 0 && strcmp(node.text, c"void") != 0 && strcmp(node.text, c"typeof") != 0 && strcmp(node.text, c"~") != 0 && strcmp(node.text, c"delete") != 0): return 0
-	if (strcmp(kind, c"assignment") == 0 && strcmp(node.text, c"=") != 0 && strcmp(node.text, c"+=") != 0 && strcmp(node.text, c"-=") != 0 && strcmp(node.text, c"*=") != 0 && strcmp(node.text, c"/=") != 0 && strcmp(node.text, c"%=") != 0 && strcmp(node.text, c"|=") != 0 && strcmp(node.text, c"&=") != 0 && strcmp(node.text, c"^=") != 0 && strcmp(node.text, c"<<=") != 0 && strcmp(node.text, c">>=") != 0 && strcmp(node.text, c">>>=") != 0): return 0
+	if (strcmp(kind, c"assignment") == 0 && strcmp(node.text, c"=") != 0 && strcmp(node.text, c"+=") != 0 && strcmp(node.text, c"-=") != 0 && strcmp(node.text, c"*=") != 0 && strcmp(node.text, c"/=") != 0 && strcmp(node.text, c"%=") != 0 && strcmp(node.text, c"|=") != 0 && strcmp(node.text, c"&=") != 0 && strcmp(node.text, c"^=") != 0 && strcmp(node.text, c"<<=") != 0 && strcmp(node.text, c">>=") != 0 && strcmp(node.text, c">>>=") != 0 && js_runtime_logical_assignment(node.text) == 0): return 0
 	if (strcmp(kind, c"binary") == 0):
 		char* op = node.text
 		if (strcmp(op, c"+") != 0 && strcmp(op, c"-") != 0 && strcmp(op, c"*") != 0 && strcmp(op, c"/") != 0 && strcmp(op, c"%") != 0 && strcmp(op, c"==") != 0 && strcmp(op, c"!=") != 0 && strcmp(op, c"===") != 0 && strcmp(op, c"!==") != 0 && strcmp(op, c"<") != 0 && strcmp(op, c">") != 0 && strcmp(op, c"<=") != 0 && strcmp(op, c">=") != 0 && strcmp(op, c"&&") != 0 && strcmp(op, c"||") != 0 && strcmp(op, c"??") != 0 && strcmp(op, c",") != 0 && js_runtime_bit_operator(op) == 0 && strcmp(op, c"instanceof") != 0 && strcmp(op, c"in") != 0): return 0

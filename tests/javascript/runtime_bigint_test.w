@@ -16,9 +16,11 @@ void bigint_test_eval(js_runtime* rt, char* source):
 
 void test_bigint_scripts():
 	js_runtime* rt = js_runtime_new()
-	# Numeric separators are post-ES2020 and remain outside the parser contract.
-	char* separator = c"1_000n;"
-	assert_equal(6, js_runtime_eval(rt, separator, strlen(separator), 10000).status)
+	# ES2021 numeric separators are accepted and ignored in the BigInt value.
+	char* separator = c"1_000n === 1000n;"
+	js_completion* separated = js_runtime_eval(rt, separator, strlen(separator), 10000)
+	assert_equal(0, separated.status)
+	assert1(js_runtime_truth(separated.value))
 	bigint_test_eval(rt, c"typeof BigInt(42) === 'bigint' && BigInt(42) === 42n && 42n !== 42 && BigInt(true) === 1n && BigInt(false) === 0n && !0n && !!1n;")
 	bigint_test_eval(rt, c"BigInt('18446744073709551615') === 0xffffffffffffffffn && BigInt('-9223372036854775808') === -9223372036854775808n && 0b101n === 5n && 0o17n === 15n && 1000n === BigInt(1000);")
 	bigint_test_eval(rt, c"`${18446744073709551615n}` === '18446744073709551615' && `${-9223372036854775808n}` === '-9223372036854775808' && BigInt('  ') === 0n && BigInt(' +42 ') === 42n;")
