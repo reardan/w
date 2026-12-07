@@ -244,8 +244,14 @@ while an old thread might still use it:
   second runtime would otherwise install its hooks under them.
 - A fault on a thread an entry started ends the process, because the
   entry checkpoint lives on the main thread's stack. A `debugger` stop
-  or breakpoint on such a thread also ends the process, because the
-  command loop belongs to the main thread.
+  on such a thread instead *parks* the thread and hands control back to
+  the prompt (#878, `docs/projects/repl_thread_stops.md`): the thread
+  blocks in its stop, the prompt reports it, and `:thread` inspects it
+  read-only while `:resume` continues it. The one case that still ends
+  the process is a stop whose spawning entry never returns to the
+  prompt (it is joining the stopping thread in the same entry), since
+  there is nowhere to hand the stop; it fails closed rather than
+  deadlocking the join.
 - A fault on the main thread while a thread the same entry started is
   still running also ends the process. That thread may borrow the
   abandoned entry frame (`safe_thread_fork_join` lends its caller's

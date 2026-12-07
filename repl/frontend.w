@@ -471,6 +471,103 @@ void repl_cmd_save(char* path):
 
 
 # ---------------------------------------------------------------------------
+# Parked background-thread stops (#878). A thread an entry started that
+# hits a 'debugger' stop parks (repl/core.w, repl_thread_park) and the main
+# thread handles it from the prompt: :threads lists it, :thread inspects it
+# read-only at its frame, :resume continues it. repl_session_end releases
+# any parked thread before owners are destroyed, so :quit/:reset/end-of-
+# input need no extra handling here.
+
+# 1 once the announcement for the current parked thread has been printed,
+# so the prompt names it only once per stop.
+int repl_thread_announced
+
+
+# Describe where the parked thread stopped (function and source line when
+# the image carries symbols).
+void repl_thread_describe_stop(int pc):
+	print(c" at ")
+	if (st_state == 0): st_init(cast(int, repl_init))
+	int e = st_func_entry(pc)
+	if (e != 0): print(cast(char*, st_entry_name(e)))
+	else:
+		char* h = hex_word(pc)
+		print(h)
+		free(h)
+	if (st_line_lookup(pc)):
+		int fname = st_file_name(st_file_found)
+		if (fname != 0):
+			print(c" (")
+			print(cast(char*, fname))
+			print(c":")
+			print(itoa(st_line_found))
+			print(c")")
+
+
+# Tell the user, once, that a background thread is stopped and waiting.
+void repl_thread_announce():
+	if (repl_thread_parked() == 0):
+		repl_thread_announced = 0
+		return;
+	if (repl_thread_announced): return;
+	repl_thread_announced = 1
+	print(c"[a background thread (tid ")
+	print(itoa(repl_parked_thread_tid()))
+	print(c") started by an entry is stopped")
+	repl_thread_describe_stop(repl_parked_thread_pc())
+	println(c"]")
+	println(c"  :thread   inspect it read-only   :resume   continue it   :threads   list")
+
+
+# :threads -- list the parked background thread, if any.
+void repl_cmd_threads():
+	if (repl_thread_parked() == 0):
+		println(c"no background thread is stopped")
+		return;
+	print(c"thread ")
+	print(itoa(repl_parked_thread_tid()))
+	print(c" stopped")
+	repl_thread_describe_stop(repl_parked_thread_pc())
+	put_char(10)
+
+
+# :thread -- inspect the parked background thread read-only. Its locals and
+# the session's checked values bind at its frame (debugger/eval.w) exactly
+# as at a main-thread 'debugger' stop; nothing on the parked thread runs.
+# ':end' leaves it parked and returns to the prompt; ':resume' resumes it.
+void repl_thread_inspect():
+	if (repl_thread_wait_parked() == 0):
+		println(c"no background thread is stopped")
+		return;
+	int pc = repl_parked_thread_pc()
+	int esp = repl_parked_thread_esp()
+	print(c"inspecting stopped thread ")
+	print(itoa(repl_parked_thread_tid()))
+	println(c" read-only; :end returns to the prompt, :resume continues the thread")
+	# Suppress the prompt's own echo: the stop's values print as "= value"
+	# here, like a main-thread 'debugger' stop (debugger/wdbg.w).
+	int saved_hook = repl_echo_hook
+	repl_echo_hook = 0
+	while (1):
+		if (repl_read_entry() == 0): break
+		if (string_equals(repl_entry, c":end")): break
+		if (string_equals(repl_entry, c":resume")):
+			repl_parked_release()
+			println(c"thread resumed")
+			break
+		if (repl_entry.length == 0): continue
+		if (repl_scan_string):
+			println(c"unterminated string literal, entry discarded")
+			continue
+		if (dbg_eval_entry(repl_entry.data, pc, esp)):
+			if (dbg_eval_echo_type >= 0):
+				print(c"= ")
+				dbg_print_int_value(dbg_eval_value)
+				put_char(10)
+	repl_echo_hook = saved_hook
+
+
+# ---------------------------------------------------------------------------
 # '!' shell escape (issue #276 P3, research Q4/Q5). Recognized by
 # repl_read_entry before any W-syntax scanning runs, so this always sees
 # one whole line, verbatim, after the leading '!'.
@@ -995,6 +1092,9 @@ void repl_print_help():
 	println(c"  :load file          compile file and run its main(), like 'repl file.w'")
 	println(c"  :reset              undo every entry (and :load) since startup")
 	println(c"  :save file          save every entry typed so far to file")
+	println(c"  :threads            list a background thread stopped at a 'debugger'")
+	println(c"  :thread             inspect a stopped background thread read-only")
+	println(c"  :resume             continue a stopped background thread")
 	println(c"  :sh                 toggle shell mode: bare lines parse as shell commands")
 	println(c"  !cmd                run cmd through the shell, stdio inherited")
 	println(c"  !cd dir             change the repl's own working directory")
@@ -1151,6 +1251,9 @@ int repl_main(int argc, int argv, int initial_shell):
 	repl_line = string_new()
 	repl_entry = string_new()
 	while (1):
+		# Tell the user once, before the prompt reads, when a background
+		# thread an entry started is parked at a 'debugger' stop (#878).
+		repl_thread_announce()
 		if (repl_read_entry() == 0):
 			if (repl_interactive): println(c"")
 			else: println2(c"")
@@ -1158,6 +1261,18 @@ int repl_main(int argc, int argv, int initial_shell):
 			repl_cleanup()
 			if (initial_shell): exit(repl_shell_last_status)
 			exit(0)
+		if (string_equals(repl_entry, c":threads")):
+			repl_cmd_threads()
+			continue
+		if (string_equals(repl_entry, c":thread")):
+			repl_thread_inspect()
+			continue
+		if (string_equals(repl_entry, c":resume")):
+			if (repl_thread_parked()):
+				repl_parked_release()
+				println(c"thread resumed")
+			else: println(c"no background thread is stopped")
+			continue
 		if (string_equals(repl_entry, c":quit")):
 			repl_session_end()
 			repl_cleanup()

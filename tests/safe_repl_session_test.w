@@ -326,9 +326,13 @@ void test_fault_on_entry_thread_ends_session():
 	assert_contains(r.stdout_text, c"the session cannot recover from a fault on another thread; exiting")
 	assert_lacks(r.stdout_text, c"unreachable")
 	process_result_free(r)
+	# A 'debugger' stop on a thread an entry started parks the thread for
+	# the prompt to inspect (#878, tests/safe_repl_thread_stop_test.w). But
+	# when the spawning entry joins the thread in the same entry it never
+	# returns to the prompt, so the stop has nowhere to go and fails closed.
 	r = safe_repl_thread_run(0, c"import lib.thread\nvoid stop(void* p):\n\tdebugger\n\nwthread* t = thread_spawn(stop, 0); thread_join(t)\nprintln(c\"unreachable\")\n:quit\n")
 	assert1(r.status != 0)
-	assert_contains(r.stdout_text, c"debugger: stop in a thread started by an entry; only the main thread can stop in the REPL; exiting")
+	assert_contains(r.stdout_text, c"the stop cannot be handed to the prompt; exiting")
 	assert_lacks(r.stdout_text, c"unreachable")
 	process_result_free(r)
 
