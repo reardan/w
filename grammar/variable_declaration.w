@@ -6,6 +6,7 @@ void emit_typed_local_storage(int type, int has_initializer);
 # Import-alias support lives in grammar/import_statement.w, which is
 # compiled after this file; see the definition there.
 int import_alias_type_ahead(int require_call);
+int sum_ctor_ready();   /* grammar/sum_type.w */
 
 
 # Storage type a 'name := expression' local declares for an initializer
@@ -103,7 +104,9 @@ int variable_declaration():
 	# type-name identifier ('alias.TypeName' counts as a type name:
 	# import_alias_type_ahead only claims a member that names a type
 	# declared in the aliased module, so 'alias.value' stays an
-	# expression statement)
+	# expression statement; 'shape.circle(r)...' names a sum type's
+	# variant, grammar/sum_type.w, so it does too)
+	if ((nextc == '.') && sum_ctor_ready()): return -1
 	if (peek(c"const") | (peek(c"map") & (nextc == '[')) | (peek(c"set") & (nextc == '[')) | (peek(c"list") & (nextc == '[')) | (type_lookup(token) >= 0) | generic_type_starts_here() | (import_alias_type_ahead(0) >= 0) | gpu_qualifier_ahead() | (seg_qualifier_ahead() != 0) | safe_qualifier_ahead()):
 		# println2("variable_declaration()")
 		statement_ast local_node

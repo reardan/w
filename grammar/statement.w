@@ -11,6 +11,7 @@
  *     while expression statement             (parentheses optional)
  *     for type-name identifier in range args statement
  *     switch expression : case-clauses       (parentheses optional)
+ *     match expression : case-clauses        (grammar/sum_type.w)
  *     break ;
  *     continue ;
  *     goto identifier ;                      (grammar/goto_statement.w)
@@ -30,6 +31,7 @@ void ast_if_statement_tail();
 int ast_statement_block();
 int asm_block_misplaced();   /* grammar/asm_function.w */
 int inline_asm_statement();   /* grammar/inline_asm_stmt.w */
+int match_statement();   /* grammar/sum_type.w */
 
 
 # Table offset of the function whose body is being parsed; return
@@ -392,6 +394,7 @@ void statement_impl():
 	else if (gpu_for_statement()): inline_hazard_count = inline_hazard_count + 1
 	else if (for_statement()) { }
 	else if (switch_statement()): terminates = flow_terminates
+	else if (match_statement()): terminates = flow_terminates
 	else if (ast_statement_simple(&jumps)) { }
 	else if (ast_statement_value(&jumps)) { }
 

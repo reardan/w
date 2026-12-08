@@ -591,6 +591,8 @@ int repl_token_is_statement():
 	if (peek(c"while")): return 1
 	if (peek(c"for")): return 1
 	if (peek(c"switch")): return 1
+	# a sum type match, unless a symbol named match is in scope
+	if (peek(c"match") && (sym_lookup(c"match") < 0) && ((nextc == ' ') || (nextc == 9) || (nextc == '('))): return 1
 	if (peek(c"break")): return 1
 	if (peek(c"continue")): return 1
 	if (peek(c"return")): return 1
@@ -711,7 +713,9 @@ void repl_entry_item(int entry_symbol):
 
 	# type-name ...: a function definition or a persistent variable. A
 	# checked qualifier (own/ref/refmut) starts one too.
-	if (safe_qualifier_ahead() | peek(c"const") | (peek(c"map") & (nextc == '[')) | (peek(c"set") & (nextc == '[')) | (peek(c"list") & (nextc == '[')) | (type_lookup(token) >= 0) | generic_type_starts_here()):
+	# ('shape.circle(r)...' names a sum type's variant: an expression,
+	# grammar/sum_type.w)
+	if (((nextc != '.') || (sum_ctor_ready() == 0)) && (safe_qualifier_ahead() | peek(c"const") | (peek(c"map") & (nextc == '[')) | (peek(c"set") & (nextc == '[')) | (peek(c"list") & (nextc == '[')) | (type_lookup(token) >= 0) | generic_type_starts_here())):
 		int decl_type = type_name()
 		if (token[0] == 0): error(c"identifier expected after type name")
 		char* decl_name = strclone(token)

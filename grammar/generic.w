@@ -114,6 +114,9 @@ struct generic_def_record:
 	generic_field_ast* fields
 	int fields_captured
 	int header_captured
+	# 1 for a generic enum with payload variants (grammar/sum_type.w):
+	# instances parse its variant lines instead of struct fields
+	int sum_type
 
 
 list[generic_def_record] generic_defs
@@ -202,6 +205,7 @@ int generic_def_add(char* name, int kind, char* file_path, int offset, int line,
 	rec.fields = 0
 	rec.fields_captured = 0
 	rec.header_captured = 0
+	rec.sum_type = 0
 	generic_defs.push(rec)
 	return generic_defs.length - 1
 
@@ -531,6 +535,7 @@ the check, or a span whose lexing printed anything, is re-parsed as before
 */
 
 int generic_instantiate_struct(int def, int args, int arg_count, char* mangled);
+void sum_parse_variants(int type_index, char* base_name, int start_tab_level, int generic);   /* grammar/sum_type.w */
 
 
 # One token of a captured field type. The skip that the capture replaces
@@ -868,7 +873,7 @@ int generic_struct_instance_lookup(int type, int def, int* out):
 # function_definition's scope truncation anyway.
 int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
 	char* old_subst = generic_subst_swap(generic_subst_make(def, args, arg_count))
-	if (generic_struct_tree_ready(def)):
+	if (generic_struct_tree_ready(def) && (generic_defs[def].sum_type == 0)):
 		# S2.3: the same record from the captured fields
 		int tree_index = type_push_size(mangled, 0)
 		type_set_decl_location(tree_index, generic_def_file_index(def), generic_def_line(def) + 1, generic_def_column(def) + 1)
@@ -891,6 +896,8 @@ int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
 	while (peek(c"]") == 0): get_token()
 	expect(c"]")
 	expect(c":")
+	# a generic enum's variant lines (grammar/sum_type.w)
+	if (generic_defs[def].sum_type): sum_parse_variants(type_index, mangled, 0, 1)
 	while ((tab_level > 0) && (token[0] != 0)):
 		int field_type = type_name()
 		type_add_arg(type_index, strclone(token), field_type)

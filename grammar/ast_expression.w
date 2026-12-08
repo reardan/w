@@ -2126,6 +2126,72 @@ int ast_expression_forward_generic(expression_ast* tree, int depth):
 	return id
 
 
+# A sum type value (grammar/sum_type.w), the variant's name current:
+# nested constructor nodes, exactly what
+# 'T(tag: v, payload: T$payload(variant: T$variant(args)))' would retain,
+# so the value lowers through the ordinary constructor emitter. Shapes
+# the streaming grammar diagnoses (unknown variant, wrong arity) decline.
+int ast_expression_sum_value(expression_ast* tree, sum_type_info* info, int v, int depth):
+	int base = info.type
+	int outer = expression_ast_add(tree, 'D', -1, -1)
+	if (outer < 0): return -1
+	tree.value[outer] = base
+	tree.high[outer] = 0
+	tree.symbol[outer] = 1
+	int tag = expression_ast_add(tree, 'c', -1, -1)
+	if (tag < 0): return -1
+	tree.value[tag] = v
+	int tag_entry = expression_ast_add(tree, 'u', tag, -1)
+	if (tag_entry < 0): return -1
+	tree.value[tag_entry] = 0
+	tree.left[outer] = tag_entry
+	tree.result_type[outer] = type_value(base)
+	int variant_type = sum_variant_type(info, v)
+	if (nextc != '('):
+		if (variant_type >= 0): return -1
+		ast_expression_advance(tree)
+		return outer
+	ast_expression_advance(tree)
+	if (variant_type < 0):
+		if (ast_expression_accept(tree, c"(") == 0): return -1
+		if (peek(c")") == 0): return -1
+		ast_expression_advance(tree)
+		return outer
+	int inner = ast_expression_constructor(tree, variant_type, 0, depth)
+	if (inner < 0): return -1
+	# no arguments would leave the payload unset
+	if (tree.left[inner] < 0): return -1
+	int payload = expression_ast_add(tree, 'D', -1, -1)
+	if (payload < 0): return -1
+	tree.value[payload] = info.payload
+	tree.high[payload] = 0
+	tree.symbol[payload] = 1
+	tree.result_type[payload] = type_value(info.payload)
+	int variant_entry = expression_ast_add(tree, 'u', inner, -1)
+	if (variant_entry < 0): return -1
+	tree.value[variant_entry] = type_get_arg(info.payload, sum_variant_name(info, v))
+	tree.left[payload] = variant_entry
+	int payload_entry = expression_ast_add(tree, 'u', payload, -1)
+	if (payload_entry < 0): return -1
+	tree.value[payload_entry] = 1
+	tree.next_arg[tag_entry] = payload_entry
+	return outer
+
+
+# 'T.variant(...)', 'T.variant' or a bare variant (sum_ctor_ready).
+int ast_expression_sum_constructor(expression_ast* tree, int depth):
+	int v = 0
+	sum_type_info* info = 0
+	if (nextc == '.'):
+		info = sum_info_of(type_lookup(token))
+		ast_expression_advance(tree)
+		if (ast_expression_accept(tree, c".") == 0): return -1
+		v = sum_variant_find(info, token)
+		if (v < 0): return -1
+	else: info = sum_bare_variant(token, &v)
+	return ast_expression_sum_value(tree, info, v, depth)
+
+
 int ast_expression_name(expression_ast* tree, int depth):
 	# A virtual local shadows names just as the streaming loop's real
 	# local does. In particular it[index] is not a forward generic call.
@@ -2136,6 +2202,7 @@ int ast_expression_name(expression_ast* tree, int depth):
 	if ((nextc == '[') && (peek(c"map") || peek(c"set") || peek(c"list"))): return ast_expression_container_literal(tree, depth)
 	if ((nextc == '(') && (peek(c"print") || peek(c"println"))): return ast_expression_print(tree, depth)
 	if ((nextc == '(') && (peek(c"to_json") || peek(c"from_json"))): return ast_expression_json(tree, depth)
+	if (sum_ctor_ready()): return ast_expression_sum_constructor(tree, depth)
 	if (nextc == '.'):
 		int alias = import_alias_lookup(token)
 		if (alias >= 0):
@@ -2184,6 +2251,13 @@ int ast_expression_name(expression_ast* tree, int depth):
 	if ((nextc == '[') && (sym_probe(token) < 0) && (type_lookup(token) < 0) && (generic_def_lookup(token, 0) < 0) && (generic_def_lookup(token, 1) >= 0)):
 		# 'Pair[int](a, b)', matching generic_record_ctor_ready
 		int record = ast_expression_generic_record(tree, depth + 1)
+		if ((record >= 0) && peek(c".") && sum_type_is(record)):
+			# 'option[int].some(5)'
+			ast_expression_advance(tree)
+			sum_type_info* generic_sum = sum_info_of(record)
+			int generic_variant = sum_variant_find(generic_sum, token)
+			if (generic_variant < 0): return -1
+			return ast_expression_sum_value(tree, generic_sum, generic_variant, depth)
 		if ((record < 0) || (peek(c"(") == 0) || (ast_expression_record_type(record) == 0)): return -1
 		return ast_expression_constructor(tree, record, 0, depth)
 	if ((nextc == '[') && (sym_probe(token) < 0) && (type_lookup(token) < 0) && (import_alias_lookup(token) < 0) && (generic_def_lookup(token, 0) < 0)):

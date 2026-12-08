@@ -4,6 +4,8 @@ int struct_value_ctor_ready(); /* defined in unary_expression */
 int struct_value_ctor_expr(); /* defined in unary_expression */
 int generic_record_ctor_ready(); /* defined in unary_expression */
 int generic_record_ctor_expr(); /* defined in unary_expression */
+int sum_ctor_ready(); /* grammar/sum_type.w */
+int sum_ctor_expr();
 int protobuf_to_proto_expr(); /* defined in protobuf_builtin */
 int protobuf_from_proto_expr(); /* defined in protobuf_builtin */
 int protobuf_descriptor_expr(); /* defined in protobuf_builtin */
@@ -178,6 +180,10 @@ int primary_expr():
 	# gpu_shared_f32/gpu_barrier shared-memory builtins, shadowed the
 	# same way by user symbols (grammar/gpu_shared_builtin.w)
 	else if (gpu_shared_builtin_ready()): type = gpu_shared_builtin_expr()
+
+	# Sum type construction: 'shape.circle(r)', 'shape.empty' or a bare
+	# variant name (grammar/sum_type.w)
+	else if (sum_ctor_ready()): type = sum_ctor_expr()
 
 	# Generic function instantiation: 'max[int](...)'
 	else if (generic_call_ready()): type = generic_call_expr()

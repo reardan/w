@@ -506,7 +506,9 @@ Semantics:
 - Field access computes offset zero with the selected field type.
 - Assignment between the same union type copies the full union size.
 - No automatic tag is included in the MVP. Tagged unions can be expressed as a
-  struct containing an enum tag and union payload.
+  struct containing an enum tag and union payload. Sum types
+  ([sum_types.md](sum_types.md)) now generate exactly that layout from an
+  `enum` with payload variants.
 - Const and alias rules apply to union fields the same way as struct fields.
 
 Exit criteria: union locals, globals, fields, parameters, returns, assignment,

@@ -1,6 +1,8 @@
 int parse_constant_literal(char* what, char* name);
 void ast_enum_value(int binding, int value);
 int enum_rodata_value(int value);   /* grammar/program.w */
+int sum_declaration_ahead(int start_tab_level);   /* grammar/sum_type.w */
+void sum_declaration(int start_tab_level, int defhash_start);
 # Forward declaration: defhash_note is defined in compiler/compiler.w,
 # which compiles after grammar/.
 void defhash_note(char* name, char* kind, int file_index, int line, int column, int start_offset, int end_offset);
@@ -10,6 +12,10 @@ int enum_declaration():
 	int defhash_start = token_start_offset
 	if (accept(c"enum")):
 		int start_tab_level = tab_level
+		# A body with payload variants declares a sum type
+		if (sum_declaration_ahead(start_tab_level)):
+			sum_declaration(start_tab_level, defhash_start)
+			return 1
 		char* defhash_name = strclone(token)
 		int defhash_line = diag_token_line
 		int defhash_column = diag_token_column
