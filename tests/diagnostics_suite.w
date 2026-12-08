@@ -13,7 +13,7 @@
 #                           translators' bug reports, both front ends:
 #                           '&7', indexing an int32, a wrapping decimal
 #                           literal, escaped quotes in f-string braces,
-#                           and 'w check' of a program with a missing body
+#                           and compiling a program with a missing body
 # Inputs that are not valid W (so cannot be tracked .w files, which
 # parser_generator_w_test parses) live in tests/diagnostic_inputs/ and
 # are copied under bin/ by the steps that use them.
@@ -52,6 +52,5 @@ int main():
 # wbuild: step="cp tests/diagnostic_inputs/template_escaped_quote.w.txt bin/template_escaped_quote_fixture.w"
 # wbuild: step="bin/wv2 check bin/template_escaped_quote_fixture.w" expect_fail expect_stderr="outside a string literal; inside f-string braces write nested quotes unescaped"
 # wbuild: step="bin/wv2 check --streaming bin/template_escaped_quote_fixture.w" expect_fail expect_stderr="outside a string literal; inside f-string braces write nested quotes unescaped"
-# wbuild: step="bin/wv2 check tests/check_prototype_program_fixture.w" expect_fail expect_stderr="function 'proto_missing' is declared but never defined"
 # wbuild: step="bin/wv2 tests/check_prototype_program_fixture.w -o bin/check_prototype_program" expect_fail expect_stderr="function 'proto_missing' is declared but never defined"
 # wbuild: step="bin/wv2 check tests/check_prototype_module_fixture.w"

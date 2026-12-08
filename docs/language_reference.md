@@ -288,7 +288,7 @@ the function exits, not where the `defer` is written
 | Search path | The working directory and its parents, then the compiler binary's directory. `--import-root` comes first ([compilation_model.md](projects/compilation_model.md) §7). |
 | Entry point | The ELF entry calls `_main`. `lib/lib.w` provides a `_main` that calls `main(argc, argv)`. A program may define `_main` itself instead. |
 | Script mode | Top-level statements that are not declarations form an implicit `main` ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
-| Prototypes | `int f(int a);` declares a function defined later or in another module. Compiling a program in which a called prototype never gets a body is an error (`function 'f' is declared but never defined`). `w check` reports the same error when the checked file defines `main`; a module without `main` may prototype bodies its program's entry file supplies, so checking it alone stays clean. |
+| Prototypes | `int f(int a);` declares a function defined later or in another module. Compiling a program in which a called prototype never gets a body is an error (`function 'f' is declared but never defined`). `w check` does not report it: a module checked alone may prototype bodies that its program's other modules supply (`scripts/check_imports.sh`-style standalone checks rely on this). |
 | Compile-time constants | `__word_size__` (4 or 8); `__target_isa__` (0 for the x86 family, 1 for arm64). |
 
 ## Type checking

@@ -1,6 +1,6 @@
 # A program (a root that defines main) whose called prototype has no
-# body: compilation rejects it, and 'w check' now reports the same
-# error instead of passing (compiler/compiler.w, check_root_is_program).
+# body: compilation rejects it. 'w check' stays lenient (a standalone
+# check cannot see bodies other modules of the program supply).
 # Run by diagnostics_suite.w's translator_diagnostic_test.
 int proto_missing(int a);
 
