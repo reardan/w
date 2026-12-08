@@ -371,6 +371,120 @@ void repl_host_leave(int keep_owner):
 	arch_thread_cas(&repl_host_owner, repl_gettid(), 0)
 
 
+# ---------------------------------------------------------------------------
+# Parked background-thread stops (#878). A thread an entry started that
+# hits a 'debugger' stop in the interactive REPL cannot run the command
+# loop: that loop and stdin belong to the main thread, which owns the
+# prompt between entries. So instead of ending the process, the thread
+# parks here -- it records its stop and blocks in its signal handler until
+# the main thread resumes it at the next prompt (repl/frontend.w's
+# :threads/:thread/:resume). The frame stays intact while the thread is
+# parked, so the main thread inspects its locals and the session's checked
+# values read-only (debugger/eval.w, dbg_eval_entry) against the saved
+# pc/esp -- nothing on the parked thread runs during inspection. One thread
+# parks at a time; a second that stops meanwhile waits for the slot (a CAS
+# on repl_parked_tid), so stops queue instead of racing. The main thread
+# releases a parked thread before any join, rollback or :reset/:quit, so
+# storage a parked thread still references is never freed under it. wdbg
+# keeps its own per-thread stop path (dbg_thread_stops); this is only the
+# interactive REPL case.
+#
+# x86/x64 only, like the rest of the REPL thread support; those targets
+# order stores, so a store published after the pc/esp stores is seen after
+# them by the main thread.
+int repl_parked_tid      # holder of the slot (CAS), 0 when free
+int repl_parked_ready    # 1 once pc/esp are published and the thread is blocked
+int repl_parked_resume   # the main thread sets this to release the parked thread
+int repl_parked_pc       # the stop address (the 'debugger' int3), for frames/lines
+int repl_parked_esp      # the parked thread's stack pointer at the stop
+int repl_parked_sig
+
+
+# 1 when a background thread is parked and waiting for the prompt.
+int repl_thread_parked():
+	return repl_parked_ready
+
+
+int repl_parked_thread_tid():
+	return repl_parked_tid
+
+
+int repl_parked_thread_pc():
+	return repl_parked_pc
+
+
+int repl_parked_thread_esp():
+	return repl_parked_esp
+
+
+# Up to ~5s (1ms pauses) waiting for the main thread to return to the
+# prompt before giving up on parking: a spawning entry that joins the
+# stopping thread in the same entry never returns, and parking would
+# deadlock that join, so the stop then fails closed instead.
+const int repl_park_wait_tries = 5000
+
+
+# Called from wdbg_trap on a background thread's 'debugger' stop. Parks the
+# thread and blocks until the main thread resumes it. Returns 1 when it
+# parked and was resumed. Returns 0 when it could not park because the
+# spawning entry never returned to the prompt -- the main thread is still
+# executing an entry (e.g. joining this very thread) and there is no prompt
+# to hand the stop to; the caller then ends the process, as a REPL-entry
+# thread stop with nowhere to go did before #878. Runs inside the signal
+# handler, so it allocates nothing.
+int repl_thread_park(int pc, int esp, int sig):
+	# Park only once the main thread is idle at the prompt. repl_eval_depth
+	# is > 0 while the main thread is inside repl_eval (compiling or running
+	# an entry, at any nesting) and 0 at the prompt; wait briefly for it to
+	# reach 0, then give up if it does not (the spawning entry is blocked,
+	# most likely joining this thread).
+	int tries = 0
+	while ((repl_eval_depth != 0) && (tries < repl_park_wait_tries)):
+		repl_thread_settle_pause()
+		tries = tries + 1
+	if (repl_eval_depth != 0): return 0
+	int tid = repl_gettid()
+	while (arch_thread_cas(&repl_parked_tid, 0, tid) != 0): repl_thread_settle_pause()
+	repl_parked_pc = pc
+	repl_parked_esp = esp
+	repl_parked_sig = sig
+	repl_parked_resume = 0
+	# Publish last: the main thread reads pc/esp only after it sees ready.
+	repl_parked_ready = 1
+	while (repl_parked_resume == 0): repl_thread_settle_pause()
+	repl_parked_ready = 0
+	repl_parked_pc = 0
+	repl_parked_esp = 0
+	arch_thread_cas(&repl_parked_tid, tid, 0)
+	return 1
+
+
+# Wait up to ~2s for a background thread to park. The stop is asynchronous
+# to the prompt (an entry spawns a thread and returns; the thread traps a
+# moment later), so a :thread/:threads issued right after the spawn waits
+# briefly for it. Returns 1 if a thread is parked, 0 on timeout.
+int repl_thread_wait_parked():
+	int tries = 0
+	while ((repl_parked_ready == 0) && (tries < 2000)):
+		repl_thread_settle_pause()
+		tries = tries + 1
+	return repl_parked_ready
+
+
+# Release the parked thread, if any, and wait for it to leave its handler
+# so its frame is gone before the caller continues. A no-op when none is
+# parked. Only the main thread calls this (between entries / at the
+# prompt), so its calls never interleave. Called before a join, a rollback
+# and session end, so storage a parked thread references is never freed
+# under it.
+void repl_parked_release():
+	if (repl_parked_ready == 0): return;
+	int who = repl_parked_tid
+	repl_parked_resume = 1
+	while ((repl_parked_tid == who) && (repl_parked_ready != 0)): repl_thread_settle_pause()
+	repl_parked_resume = 0
+
+
 # After a rollback to code position `kept_end` (everything at or above it
 # is released unless repl_keep_code): hooks that point into released code
 # are cleared; hooks into code that is kept mark the thread runtime kept.
@@ -1997,6 +2111,11 @@ repl_result repl_eval(char* entry_text):
 # input, :reset and the other normal session exits; safe while no entry
 # is compiling or running.
 void repl_session_end():
+	# Release any parked background thread first (#878): destroying a
+	# checked session owner that holds its WSafeThread handle joins the
+	# thread, which would deadlock on a thread still blocked in its stop.
+	# Resuming lets it run to completion so the join can reclaim it.
+	repl_parked_release()
 	safe_session_end()
 
 

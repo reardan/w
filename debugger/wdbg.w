@@ -1010,8 +1010,18 @@ void wdbg_trap(int sig, int context):
 	# command loop and its nested entries belong to the main thread, which
 	# may be compiling or reading input right now (#713).
 	if (repl_threads_enabled && (dbg_thread_stops == 0) && (repl_gettid() != getpid())):
-		println(c"debugger: stop in a thread started by an entry; only the main thread can stop in the REPL; exiting")
-		# The trap already executed: end the process as SIGTRAP would.
+		# #878: the command loop and stdin belong to the main thread, so
+		# park this thread and hand control back to the prompt rather than
+		# ending the process. A 'debugger' statement traps as int3 with eip
+		# past the byte, so returning from the handler resumes cleanly;
+		# eip-1 is the int3 address for frame/line lookup.
+		int pc = ctx_eip(context)
+		if (ctx_trapno(context) == 3): pc = pc - 1
+		if (repl_thread_park(pc, ctx_esp(context), sig)): return;
+		# The spawning entry never returned to the prompt (it is still
+		# running, most likely joining this thread), so there is nowhere to
+		# hand the stop: fail closed as before #878 rather than deadlock.
+		println(c"debugger: stop in a thread started by an entry whose spawning entry is still running (it may be joining the thread); the stop cannot be handed to the prompt; exiting")
 		exit(128 + sig)
 	if (dbg_thread_stops == 0):
 		wdbg_trap_stop(sig, context)
