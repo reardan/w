@@ -1588,6 +1588,15 @@ void type_add_arg(int type_index, char* field, int field_type):
 	else: t.total_size = t.total_size + field_size
 
 
+# Pad a finished record to an explicit size (never below the fields'
+# own): a sum type's payload union rounds up to whole words
+# (grammar/sum_type.w), so the enclosing value is word-sized storage.
+void type_set_size(int type_index, int size):
+	type_index = type_canonical(type_index)
+	type_rec* t = cast(type_rec*, type_records[type_index])
+	if (size > t.total_size): t.total_size = size
+
+
 int type_get_arg(int type_index, char* field):
 	type_index = type_canonical(type_index)
 	if (verbosity > 0):

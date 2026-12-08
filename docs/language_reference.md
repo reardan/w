@@ -170,6 +170,7 @@ inside a function body is computed at runtime and is not checked.
 | Struct | `struct point:` then one field per indented line | Packed layout. Methods are free functions named `point_move(point* p, ...)`, called as `p.move(...)` ([struct_methods.md](projects/struct_methods.md)). |
 | Union | `union num:` | Untagged; every field is at offset 0. |
 | Enum | `enum color:` then `red`, `green = 4`, `blue` | Enumerator names are **global** (`red`, not `color.red`) and number upward from the previous value (`blue == 5`). `enum_name(e)` returns the name. |
+| Sum type | `enum shape:` then `circle(float r)`, `rect(float w, float h)`, `empty` | An enum with payload variants: a tagged union with an explicit layout (a tag word, then the payload). Built with `shape.circle(1.5)`, `shape.rect(w: 2, h: 3)` or `shape.empty`, taken apart with `match`. Generic forms work too: `enum option[T]:`, `option[int].some(5)` ([sum_types.md](projects/sum_types.md)). |
 | Type alias | `type size_t = uint` | Transparent. |
 | Operator overload | `vec3 operator+(vec3 a, vec3 b):` | Struct operands only ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
@@ -251,6 +252,7 @@ the function exits, not where the `defer` is written
 | `for T x in container` | Built-in lists, maps and sets; any `T*` whose module provides `T_iter_begin/done/next/value`; generators ([iteration.md](projects/iteration.md)). |
 | `for int cp in s` (`string`) | Iterates over code points. Needs `import lib.utf8`. |
 | `switch e:` / `case a, b:` / `default:` | No fallthrough. `break` leaves the switch and `continue` goes to the enclosing loop. Case values are integers, `string` or `char*` (compared by contents). A literal or enum-constant label that repeats an earlier one is an error. **(#532)** |
+| `match s:` / `case circle(r):` / `case a, b:` / `default:` | Sum types. Bindings are copies of the payload fields, and `_` skips one. Without `default` every variant must be named. `break` and `continue` act on the enclosing loop ([sum_types.md](projects/sum_types.md)). |
 | `break`, `continue`, `return [e]`, `pass` | |
 | `defer call(...)` | Function-scoped, runs LIFO at every exit ([defer.md](projects/defer.md)). |
 | `goto name` / `name:` | Function-scoped labels written at the indentation of the statements around them. Native targets only. |
@@ -353,7 +355,7 @@ and a use in an expression.
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
 | Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` | Usable as ordinary names. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container

@@ -164,8 +164,15 @@ int generic_record_ctor_ready():
 	return generic_def_lookup(token, 1) >= 0
 
 
+int sum_type_is(int type);   /* grammar/sum_type.w */
+int sum_ctor_after_type(int base);
+
+
 int generic_record_ctor_expr():
-	return struct_value_ctor_fields(generic_struct_type())
+	int base = generic_struct_type()
+	# 'option[int].some(5)': a generic sum type's variant
+	if (peek(c".") && sum_type_is(base)): return sum_ctor_after_type(base)
+	return struct_value_ctor_fields(base)
 
 
 # The constructor's '(' is the current token.
