@@ -1017,6 +1017,7 @@ int ast_expression_ufcs_probe(char* name):
 
 
 int safe_check_requested();
+int ast_expression_address_pointee(expression_ast* tree, int id);
 
 
 int ast_expression_generic_call_bound(expression_ast* tree, int depth, int def, int receiver, int record);
@@ -1103,6 +1104,21 @@ int ast_expression_method_call(expression_ast* tree, int receiver, int record, i
 	return call
 
 
+# '&c' of a char renders as char*, as the streaming grammar's
+# address_render_type decides: an explicit cast node gives the untyped
+# address that type.
+int ast_expression_address_render(expression_ast* tree, int id):
+	if (tree.result_type[id] != 3): return id
+	int pointee = ast_expression_address_pointee(tree, id)
+	if ((pointee < 0) || (type_is_char(pointee) == 0)): return id
+	int want = type_get_next_pointer(pointee)
+	int cast_id = expression_ast_add(tree, 'K', id, -1)
+	if (cast_id < 0): return -1
+	tree.value[cast_id] = want
+	tree.result_type[cast_id] = type_value(want)
+	return cast_id
+
+
 int ast_expression_print(expression_ast* tree, int depth):
 	int newline = peek(c"println")
 	int id = expression_ast_add(tree, 'P', -1, -1)
@@ -1115,6 +1131,8 @@ int ast_expression_print(expression_ast* tree, int depth):
 		if (newline == 0): return -1
 	else:
 		int arg = ast_expression_assignment(tree, depth + 1)
+		if (arg < 0): return -1
+		arg = ast_expression_address_render(tree, arg)
 		if (arg < 0): return -1
 		int vc = value_class(ast_expression_promoted_type(tree.result_type[arg]))
 		int helper = -1
@@ -2088,7 +2106,7 @@ int ast_expression_symbol(expression_ast* tree, int depth, int qualified):
 	# during emission, with no allocation needing error cleanup.
 	tree.value[id] = sym - strlen(token)
 	ast_expression_advance(tree)
-	if (is_call && peek(c"(")): return ast_expression_call(tree, id, depth)
+	if (is_call && peek(c"(") && (newline_starts_statement() == 0)): return ast_expression_call(tree, id, depth)
 	return id
 
 
@@ -2364,6 +2382,7 @@ int ast_expression_ndarray_store(expression_ast* tree, int index, int op, int de
 
 
 int ast_expression_postfix(expression_ast* tree, int depth);
+int ast_expression_postfix_suffixes(expression_ast* tree, int left, int depth);
 
 
 # Resolve named/container types and stage new derived records.
@@ -2652,7 +2671,7 @@ int ast_expression_unary(expression_ast* tree, int depth):
 		if (id < 0): return -1
 		tree.value[id] = want
 		tree.result_type[id] = type_value(want)
-		return id
+		return ast_expression_postfix_suffixes(tree, id, depth)
 	if (peek(c"+") || peek(c"-") || peek(c"~") || peek(c"!") || peek(c"!!") || peek(c"&") || peek(c"*")):
 		int op = 'p'
 		if (peek(c"-")): op = 'n'
@@ -2714,6 +2733,8 @@ int ast_expression_template(expression_ast* tree, int depth):
 		if (final): return root
 		int value = ast_expression_assignment(tree, depth + 1)
 		if ((value < 0) || ((peek(c"}") || peek(c":")) == 0)): return -1
+		value = ast_expression_address_render(tree, value)
+		if (value < 0): return -1
 		int vc = value_class(ast_expression_promoted_type(tree.result_type[value]))
 		if ((vc != VC_INT) && (vc != VC_CSTR) && (vc != VC_STRING) && (vc != VC_CHAR) && (vc != VC_F32) && (vc != VC_F64) && (vc != VC_VAR)): return -1
 		if (peek(c":")):
@@ -3146,12 +3167,29 @@ int ast_expression_slice(expression_ast* tree, int receiver, int start, int dept
 	return id
 
 
+# The element type an '&lvalue' node (or a conditional whose arms are
+# two such nodes of one type) addresses, else -1 (grammar/type_check.w,
+# address_pointee_type; the streaming grammar's addr_note).
+int ast_expression_address_pointee(expression_ast* tree, int id):
+	if (tree.op[id] == 'r'): return address_pointee_type(tree.result_type[tree.left[id]])
+	if (tree.op[id] != '?'): return -1
+	int yes = ast_expression_address_pointee(tree, tree.right[id])
+	if ((yes < 0) || (yes != ast_expression_address_pointee(tree, tree.high[id]))): return -1
+	return yes
+
+
 int ast_expression_postfix(expression_ast* tree, int depth):
-	int left = ast_expression_atom(tree, depth)
+	return ast_expression_postfix_suffixes(tree, ast_expression_atom(tree, depth), depth)
+
+
+# The index, call, member and "?" suffixes after an operand: a primary
+# expression, or a finished cast(T, x) (so cast(T*, p)[i] and
+# cast(T*, p).f read like any pointer value).
+int ast_expression_postfix_suffixes(expression_ast* tree, int left, int depth):
 	while (left >= 0):
 		if (token_start_offset >= tree.end_offset): return left
 		int type = tree.result_type[left]
-		if (peek(c"(") && (token_start_offset < tree.end_offset)):
+		if (peek(c"(") && (token_start_offset < tree.end_offset) && (newline_starts_statement() == 0)):
 			left = ast_expression_indirect_call(tree, left, depth)
 		else if (ast_expression_accept(tree, c"[")):
 			tree.readonly = 0
@@ -3179,9 +3217,15 @@ int ast_expression_postfix(expression_ast* tree, int depth):
 				if (ast_expression_scalar_value(type) == 0): return -1
 				if (type_float_kind(type)): return -1
 				# Legacy untyped word addresses index bytes. Typed pointers
-				# replace that default with their pointee's width and type.
+				# replace that default with their pointee's width and type,
+				# and so does an '&x' operand (or a conditional of two),
+				# whose untyped address still knows x's type.
+				if (index_base_rejected(type)): return -1
 				element = 2
 				if (type_get_pointer_level(type) > 0): element = type_lookup_previous_pointer(type)
+				if (type == 3):
+					int pointee = ast_expression_address_pointee(tree, left)
+					if (pointee >= 0): element = pointee
 			if ((element < 0) || (ast_expression_storage_type(element) == 0)): return -1
 			int index = -1
 			if (((op != 'I') && (op != 'j')) || (peek(c":") == 0)):

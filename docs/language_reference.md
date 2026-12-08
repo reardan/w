@@ -44,7 +44,7 @@ For the experimental `--safe` ownership subset (`own`, `ref`, `refmut` and
 | Indentation | Tabs open blocks. Space indentation is a warning, and so an error under `--strict`. |
 | Blocks | A line ending in `:` opens an indented block. A single statement may follow the `:` on the same line (`if x: return 1`). `pass` is the empty statement. |
 | Statement end | End of line. `;` also separates statements on one line (`int a = 1; int b = 2`). |
-| Line continuation | An expression continues onto the next line after an unclosed `(` or `[`, or after a trailing binary operator (`a +` ⏎ `b`). There is no `\` continuation. |
+| Line continuation | An expression continues onto the next line after an unclosed `(` or `[`, or after a trailing binary operator (`a +` ⏎ `b`). There is no `\` continuation. A line that **starts** with `(` at its statement's own indentation (or left of it) starts a new statement, so `(*p).x = 1` works after any line; a `(` line indented deeper than the statement continues the previous line's expression as a call and warns (`call arguments continue from the previous line`). |
 | Comments | `#` to end of line. `/* ... */` block comments, which may span lines. |
 | Final newline | Required; a missing one is a warning. |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`. Some names are reserved or collide with runtime names; see [Reserved identifiers](#reserved-identifiers-and-prelude-names). |
@@ -106,10 +106,10 @@ and then sign-extends it into the target word.
 | Literal | x86 | x64 / arm64 | Diagnostic |
 |---|---|---|---|
 | `2147483647` | 2147483647 | 2147483647 | none |
-| `2147483648` .. `4294967295` (decimal) | wraps negative | wraps negative (`4294967295` is -1) | **none** |
+| `2147483648` .. `4294967295` (decimal) | wraps negative | wraps negative (`4294967295` is -1) | warning: `decimal integer literal is above 2147483647 and wraps...`; `cast(int, 4294967295)` silences it |
 | `0x80000000` .. `0xffffffff` | negative | negative (`0xffffffff` is -1) | warning: `integer literal has bit 31 set...`; `cast(int, 0xffffffff)` silences it |
 | more than 32 significant bits (`10000000000`, `0x100000000`) | error | error | `integer literal has more than 32 significant bits; ...` |
-| `-2147483648` | -2147483648 | **+2147483648** | none. The literal wraps to -2³¹ and the unary minus is applied in the 64-bit word. Write `-2147483647 - 1`. |
+| `-2147483648` | -2147483648 | **+2147483648** | the decimal warning above. The literal wraps to -2³¹ and the unary minus is applied in the 64-bit word. Write `-2147483647 - 1`. |
 | `int64 y = 3000000000` | n/a | -1294967296 | none |
 
 Wide constants must be built at runtime from 32-bit pieces, by shifting
@@ -238,6 +238,10 @@ the function exits, not where the `defer` is written
 | Indexing `p[i]`, `&p[i]` | Scales by `sizeof(T)`. This is the form to use in new code; `lib/ptr.w`'s `ptr_add(p, n)` is `&p[n]` written as a call. |
 | `p - q` | A plain integer byte distance. |
 | `int` ↔ pointer | Integer-to-pointer mismatches are errors; the reverse direction warns. Use `cast()` to convert explicitly. The literal `0` and `&x` are untyped constants and convert silently. |
+| Indexing `&x` | `&x` stays an untyped word, but an index on it strides by `x`'s type: `(&arr[0])[4]` is `arr[4]`, and `(c ? &a : &b)[0]` reads the chosen `float64` when both arms address that type. `print` and f-strings render `&c` of a `char` as a `char*`. `&` of a literal (`&7`) is an error. |
+| Indexing a non-pointer | A sized integer, `char`, `bool` or float cannot be indexed (`cannot index a value of type 'int32'`; `p[0][0]` on an `int32* p` used to segfault). Word-sized `int`/`uint` and untyped constants keep the legacy byte index (`int w; w[i]` reads byte `i` at address `w`). |
+| `cast(T*, x)[i]`, `cast(T*, x).f` | A cast takes the postfix suffixes like any other operand, including a call through a cast function pointer. |
+| **Fixed arrays inside structs** | A `T[N]` field is a *storage object*, not a C array: a two-word descriptor (`data`, `length`) sits **before** the payload, so `struct arr3: int64[3] a` has `sizeof` 40 on x64 with `a[0]` at offset 16, and 24 on x86. The layout is not C-compatible, and the descriptor must be initialized: `new T`, `T(...)` and declared locals do it, but a struct obtained from `malloc` (or from C) has garbage descriptors (`cast(T*, malloc(n))` warns). For C interop use separate scalar fields, a pointer field, or `c_import`, which lays imported C arrays out inline. Unions and sum-type variants cannot hold fixed arrays (`fixed array fields are not implemented in unions`), even wrapped in a struct, because another member would overwrite the descriptor. See [arrays_slices_strings.md](projects/arrays_slices_strings.md#core-design-descriptors-not-naked-pointers). |
 | `void*` → `T*` | Requires `cast(T*, raw)` (`[void-pointer-conversion]`). **(#532)** |
 | Bounds checks | `--bounds=on` (the default) checks indexing of fixed arrays `T[N]` and slices `T[]` (including `int[] s = new int[n]`), and traps with a stack trace. Indexing a raw `T*` is never checked, even when it holds a `new T[n]` result. `--bounds=off` removes the checks ([arrays_slices_strings.md](projects/arrays_slices_strings.md)). |
 | Null | There is no null keyword; `0` is the null pointer. Dereferencing it is not checked (Linux delivers SIGSEGV). |
@@ -282,6 +286,7 @@ the function exits, not where the `defer` is written
 | Search path | The working directory and its parents, then the compiler binary's directory. `--import-root` comes first ([compilation_model.md](projects/compilation_model.md) §7). |
 | Entry point | The ELF entry calls `_main`. `lib/lib.w` provides a `_main` that calls `main(argc, argv)`. A program may define `_main` itself instead. |
 | Script mode | Top-level statements that are not declarations form an implicit `main` ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
+| Prototypes | `int f(int a);` declares a function defined later or in another module. Compiling a program in which a called prototype never gets a body is an error (`function 'f' is declared but never defined`). `w check` reports the same error when the checked file defines `main`; a module without `main` may prototype bodies its program's entry file supplies, so checking it alone stays clean. |
 | Compile-time constants | `__word_size__` (4 or 8); `__target_isa__` (0 for the x86 family, 1 for arm64). |
 
 ## Type checking
@@ -419,7 +424,7 @@ records what happens today.
 | # | Divergence | Status |
 |---|---|---|
 | 1 | README's language snapshot lists "relational (with chaining)", but comparisons do not chain: `3 > 2 > 1` is 0. | README wording to be fixed. |
-| 2 | `-2147483648` is +2147483648 on 64-bit targets, and decimal literals from 2147483648 to 4294967295 wrap negative with no warning (hex literals warn). | Typed literals are planned (type_system_p0 milestone 1). |
+| 2 | `-2147483648` is +2147483648 on 64-bit targets, and decimal literals from 2147483648 to 4294967295 wrap negative (`2166136261` is -2128831035 even on x64). | Both now warn, like hex literals with bit 31 set; the values stay 32-bit because the 32-bit self-host defines literal semantics. Correct 64-bit values wait for typed literals (type_system_p0 milestone 1). |
 | 3 | Numeric literal tokens accept trailing letters and `_`, and the decimal decoder treats them as digits: `1_000` is 57000, `0o17` is 6317, `12abc` is 17451 and `0b1_0` is 98. Hex skips non-hex characters, so `0x7FFF_FFFF` happens to work. | Should be a lexical error. |
 | 4 | (Fixed) `cast(T, e)` to a narrower integer type used not to truncate or extend the value in a register (`cast(uint8, -1) + 0 == -1`), so `x < cast(uint32, -1)` was false for a `uint32 x` on x64. It now narrows as C does (`tests/cast_narrow_test.w`). | Fixed |
 | 5 | `cast(T*, p)` removes `const` silently; type_system_p0 milestone 2 says it must not. | |

@@ -86,7 +86,7 @@ int fs_native_fail(int code):
 # Records an NTSTATUS failure from ntdll the same way.
 int fs_native_fail_status(int status):
 	int low = status & ((1 << 32) - 1)
-	if (low == 3221225658): # STATUS_FILE_IS_A_DIRECTORY (0xC00000BA)
+	if (low == cast(int, 3221225658)): # STATUS_FILE_IS_A_DIRECTORY (0xC00000BA)
 		fs_win32_last_error = 5
 		return 0 - 21  # EISDIR
 	return fs_native_fail(RtlNtStatusToDosError(low))
@@ -94,7 +94,7 @@ int fs_native_fail_status(int status):
 
 # 1 when an NTSTATUS (in the low 32 bits) reports an error or warning.
 int fs_native_status_failed(int status):
-	return (status & 2147483648) != 0
+	return (status & cast(int, 2147483648)) != 0
 
 
 # A malloc'd NUL-terminated UTF-16 copy of a UTF-8 path, or 0 when the
@@ -139,9 +139,9 @@ int fs_native_creation(int flags):
 # GENERIC_READ / GENERIC_WRITE for the portable access mode.
 int fs_native_access(int flags):
 	int rw = flags & 3
-	if (rw == 0): return 2147483648
+	if (rw == 0): return cast(int, 2147483648)
 	if (rw == 1): return 1073741824
-	return 2147483648 + 1073741824
+	return cast(int, 2147483648) + 1073741824
 
 
 # Validates the portable flags shared by both open paths: 0 or -errno.

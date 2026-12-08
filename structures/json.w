@@ -63,6 +63,9 @@ struct json_parser:
 	char* input
 	int index
 	int ok
+	# Deepest object/array nesting accepted (json_max_depth unless
+	# json_parse_with_limit says otherwise)
+	int max_depth
 
 
 void json_free(json_value* value);
@@ -242,11 +245,16 @@ json_value* json_clone(json_value* value):
 	return copy
 
 
+# Default nesting limit of json_parse (json_parse_with_limit overrides it)
+const int json_max_depth = 128
+
+
 json_parser* json_parser_new(char* input):
 	json_parser* p = new json_parser()
 	p.input = input
 	p.index = 0
 	p.ok = 1
+	p.max_depth = json_max_depth
 	return p
 
 
@@ -260,9 +268,6 @@ int json_is_space(int c):
 
 int json_is_digit(int c):
 	return (c >= '0') & (c <= '9')
-
-
-const int json_max_depth = 128
 
 
 # Native int limits, computed by shifting a 1 into the sign bit so the
@@ -579,12 +584,12 @@ json_value* json_parse_value(json_parser* p, int depth):
 	json_skip_ws(p)
 	int c = p.input[p.index]
 	if (c == '{'):
-		if (depth >= json_max_depth):
+		if (depth >= p.max_depth):
 			json_fail(p)
 			return 0
 		return json_parse_object(p, depth + 1)
 	if (c == '['):
-		if (depth >= json_max_depth):
+		if (depth >= p.max_depth):
 			json_fail(p)
 			return 0
 		return json_parse_array(p, depth + 1)
@@ -603,8 +608,14 @@ json_value* json_parse_value(json_parser* p, int depth):
 	return 0
 
 
-json_value* json_parse(char* input):
+# json_parse with a caller-chosen nesting limit: documents that nest
+# deeper than the default 128 levels (clang's -ast-dump=json spends two
+# levels per AST level) parse when the caller raises it. Each level is a
+# native recursion of the parser, so a very large limit needs the stack
+# to match. A limit below 1 rejects every object and array.
+json_value* json_parse_with_limit(char* input, int max_depth):
 	json_parser* p = json_parser_new(input)
+	p.max_depth = max_depth
 	json_value* value = json_parse_value(p, 0)
 	json_skip_ws(p)
 	if (p.input[p.index] != 0): json_fail(p)
@@ -614,6 +625,12 @@ json_value* json_parse(char* input):
 		return 0
 	free(p)
 	return value
+
+
+# Parse a whole JSON document (nesting limit json_max_depth); 0 when it
+# is not valid JSON.
+json_value* json_parse(char* input):
+	return json_parse_with_limit(input, json_max_depth)
 
 
 void json_append_escaped_string(string_builder* out, char* text):

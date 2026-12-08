@@ -1454,6 +1454,16 @@ void undefined_function_check():
 	if (failures > 0): exit(1)
 
 
+# Whether the checked compilation defines 'main' (a program's entry
+# file, not a module that prototypes bodies its program supplies).
+# --shared/--static objects have no entry point and keep the module rule.
+int check_root_is_program():
+	if (elf_shared || elf_static): return 0
+	int t = sym_lookup(c"main")
+	if (t < 0): return 0
+	return table[t + 1] == 'D'
+
+
 int link_impl(int argc, int argv, int start_index, int check_mode):
 	code_fixed = 0
 	code_fixed_error_hook = 0
@@ -1986,10 +1996,14 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# may legitimately prototype functions whose bodies live in modules
 	# only the program's entry file imports. Linking the whole program
 	# is where the missing body becomes a real error.
+	# 'w check' of a whole program -- a root that defines main(), which
+	# only an entry file does -- reports the same missing bodies the
+	# compile would, so check and compile agree on that program.
 	if (check_mode == 0):
 		if (elf_object && kernel_codegen): x64_runtime_emit_if_used()
 		undefined_function_check()
 		global_address_finish()
+	else if (generic_check_mode && check_root_is_program()): undefined_function_check()
 
 	# --strict: fail before any output is written so no artifact is
 	# produced when warnings fired. Warnings were already printed with

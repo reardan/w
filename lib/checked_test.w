@@ -44,16 +44,16 @@ void test_high_bit_literals():
 	assert1(x < 0)
 	assert_equal(0 - 2147483647 - 1, x)
 	assert_equal(0 - 1, cast(int, 0xffffffff))
-	# Decimal literals wrap to 32 bits the same way.
-	assert_equal(0 - 1, 4294967295)
-	assert_equal(x, 2147483648)
+	# Decimal literals wrap to 32 bits the same way (and warn outside a cast).
+	assert_equal(0 - 1, cast(int, 4294967295))
+	assert_equal(x, cast(int, 2147483648))
 	# x & 0xffffffff is a no-op (the mask is -1), never a truncation.
 	assert_equal(x, x & cast(int, 0xffffffff))
 	# So the literal 4294967295 is NOT the runtime mask on x64.
 	if (is64()):
-		assert1(mask32() != 4294967295)
+		assert1(mask32() != cast(int, 4294967295))
 	else:
-		assert_equal(4294967295, mask32())
+		assert_equal(cast(int, 4294967295), mask32())
 
 
 void test_runtime_mask32():

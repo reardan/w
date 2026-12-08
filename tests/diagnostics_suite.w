@@ -7,6 +7,11 @@
 #   self_host_warning_test  w.w compiles warning-free, 32- and 64-bit
 #   repl_warning_test       repl.w compiles warning-free, 32- and 64-bit
 #   unsafe_import_test      no production source imports libs.x.unsafe
+#   translator_diagnostic_test  diagnostics added for the C++/Rust-to-W
+#                           translators' bug reports, both front ends:
+#                           '&7', indexing an int32, a wrapping decimal
+#                           literal, escaped quotes in f-string braces,
+#                           and 'w check' of a program with a missing body
 # Inputs that are not valid W (so cannot be tracked .w files, which
 # parser_generator_w_test parses) live in tests/diagnostic_inputs/ and
 # are copied under bin/ by the steps that use them.
@@ -34,3 +39,12 @@ int main():
 # wbuild: step="bin/wv2 x64 repl.w -o bin/repl_warning_check_64" reject_stderr="warning:"
 # wbuild: target=unsafe_import_test tag=tests
 # wbuild: step="git grep --untracked -n -E import[[:space:]]+libs\\.x\\.unsafe -- :(glob)*.w :(glob)lib/**/*.w :(glob)libs/standard/**/*.w :(glob)libs/asm/**/*.w :(glob)libs/extras/**/*.w :(glob)structures/**/*.w :(glob)compiler/**/*.w :(glob)grammar/**/*.w :(glob)code_generator/**/*.w :(glob)debugger/**/*.w :(glob)tools/**/*.w :(glob)examples/**/*.w :(glob)graphics/**/*.w" expect_status=1
+# wbuild: target=translator_diagnostic_test tag=tests dep=wv2 dep=wfixture data=tests/diagnostic_inputs/template_escaped_quote.w.txt
+# wbuild: step="bin/wfixture bin/wv2 tests/address_of_literal_error_fixture.w tests/index_scalar_error_fixture.w tests/decimal_literal_wrap_warning_fixture.w"
+# wbuild: step="bin/wfixture --streaming bin/wv2 tests/address_of_literal_error_fixture.w tests/index_scalar_error_fixture.w tests/decimal_literal_wrap_warning_fixture.w"
+# wbuild: step="cp tests/diagnostic_inputs/template_escaped_quote.w.txt bin/template_escaped_quote_fixture.w"
+# wbuild: step="bin/wv2 check bin/template_escaped_quote_fixture.w" expect_fail expect_stderr="outside a string literal; inside f-string braces write nested quotes unescaped"
+# wbuild: step="bin/wv2 check --streaming bin/template_escaped_quote_fixture.w" expect_fail expect_stderr="outside a string literal; inside f-string braces write nested quotes unescaped"
+# wbuild: step="bin/wv2 check tests/check_prototype_program_fixture.w" expect_fail expect_stderr="function 'proto_missing' is declared but never defined"
+# wbuild: step="bin/wv2 tests/check_prototype_program_fixture.w -o bin/check_prototype_program" expect_fail expect_stderr="function 'proto_missing' is declared but never defined"
+# wbuild: step="bin/wv2 check tests/check_prototype_module_fixture.w"

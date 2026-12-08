@@ -2333,7 +2333,7 @@ void test_ast_multiline_expression_hits_and_diagnostics():
 
 void test_ast_unary_newline_boundary_diagnostics():
 	char* path = ast_test_path(c"_unary_boundary.w")
-	assert1(file_write_text(path, c"int plus(int a): return a + 1\nint main():\n\tint[2] data\n\tdata[0] = 42\n\tint n = plus\n\t(41)\n\tint m = data\n\t[0]\n\treturn n + m - 84\n"))
+	assert1(file_write_text(path, c"int plus(int a): return a + 1\nint main():\n\tint[2] data\n\tdata[0] = 42\n\tint n = plus\n\t\t(41)\n\tint m = data\n\t[0]\n\treturn n + m - 84\n"))
 	for host in range(2):
 		char* compiler = c"bin/wv2"
 		if (host): compiler = c"bin/wv2_64"
@@ -2341,8 +2341,10 @@ void test_ast_unary_newline_boundary_diagnostics():
 		ast_test_image_at(compiler, c"x64", path, 1)
 	unlink(path)
 	free(path)
-	# A primary still consumes its real call/index continuation; unary
-	# cast/sizeof end before a fresh parenthesized statement.
+	# A primary still consumes its real call/index continuation (a call's
+	# '(' line indented deeper than the statement); a '(' line at the
+	# statement's own indentation, like unary cast/sizeof, starts a fresh
+	# parenthesized statement (compiler/tokenizer.w, newline_starts_statement).
 	ast_test_diagnostics(c"int plus(int a): return a + 1\nint main():\n\tint n = plus\n\t(41)\n\treturn n - 42\n")
 	ast_test_diagnostics(c"int main():\n\tint[2] data\n\tdata[0] = 42\n\tint n = data\n\t[0]\n\treturn n - 42\n")
 	ast_test_diagnostics(c"int main():\n\tint n = cast(int, 1)\n\t(missing) = 2\n\treturn n\n")

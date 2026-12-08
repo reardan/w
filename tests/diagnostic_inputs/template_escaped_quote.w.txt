@@ -1,0 +1,11 @@
+# C-style escaped quotes inside f-string braces: the braces hold plain W
+# source, so the nested literal is written unescaped (f"{g(c"x")}").
+# This used to fail with "Cannot find symbol: 'c'".
+char* tq_name(int d, char* s):
+	return s
+
+
+int main():
+	int d = 1
+	println(f"{tq_name(d, c\"name\")}")
+	return 0
