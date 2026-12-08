@@ -98,6 +98,9 @@ int conditional_expr():
 	cond_branch_consume(h_else, 0)
 	int arm_base = stack_pos
 	int then_type = expression()
+	# '(c ? &a : &b)[i]' keeps the arms' common pointee (addr_note)
+	int then_pointee = -1
+	if (then_type == 3): then_pointee = addr_note_current()
 	then_type = promote(then_type)
 	int then_words = stack_pos - arm_base
 	expect(c":")
@@ -106,6 +109,8 @@ int conditional_expr():
 	# the else path starts without the then arm's words
 	stack_pos = arm_base
 	int else_type = conditional_expr()
+	int else_pointee = -1
+	if (else_type == 3): else_pointee = addr_note_current()
 	else_type = promote(else_type)
 	int arm_words = stack_pos - arm_base
 	int then_pad = 0
@@ -154,6 +159,7 @@ int conditional_expr():
 	be_ctrl_end(h_join)
 	stack_pos = arm_base + arm_words
 	expr_nesting_depth = expr_nesting_depth - 1
+	if ((then_pointee >= 0) && (then_pointee == else_pointee) && (result == 3)): addr_note(then_pointee)
 	# Only a join of two literals keeps the literal's char* decay
 	if ((result == string_literal_type) && (else_type != string_literal_type)):
 		result = string_value_type

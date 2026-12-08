@@ -76,7 +76,7 @@ int vm_backing_create(vm_cgroup* group, vm_backing_builder* builder, void* reque
 		close(sockets[0])
 		if (group != 0 && vm_cgroup_attach(group, getpid()) == 0): exit(125)
 		if (dup2(sockets[1], 3) < 0): exit(125)
-		if (syscall(436, 4, 4294967295, 0) < 0): exit(125)
+		if (syscall(436, 4, cast(int, 4294967295), 0) < 0): exit(125)
 		int backing = builder(request, cast(char*, address))
 		if (backing < 0): exit(125)
 		if (vm_backing_send(3, backing) == 0): exit(125)

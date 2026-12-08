@@ -196,6 +196,30 @@ void test_nesting_depth_limit():
 	free(over)
 
 
+void test_nesting_depth_custom_limit():
+	# Deeper than the default: rejected by json_parse, accepted with a
+	# raised limit, and the raised limit is still enforced
+	char* deep = json_nested_array_text(1000)
+	assert1(json_parse(deep) == 0)
+	json_value* root = json_parse_with_limit(deep, 1000)
+	assert1(root != 0)
+	json_value* inner = root
+	int levels = 0
+	while (inner.type == json_type_array()):
+		inner = json_array_get(inner, 0)
+		levels = levels + 1
+	assert_equal(1000, levels)
+	assert_json_int(inner, 0)
+	json_free(root)
+	assert1(json_parse_with_limit(deep, 999) == 0)
+	free(deep)
+	# A lower limit tightens the default
+	assert1(json_parse_with_limit(c"[[0]]", 1) == 0)
+	root = json_parse_with_limit(c"[[0]]", 2)
+	assert1(root != 0)
+	json_free(root)
+
+
 # Exact bit compare: these cases are chosen so the parser's scaling is
 # IEEE-correctly-rounded (one multiply or divide chain on exact values)
 void assert_json_float(json_value* value, float want):
