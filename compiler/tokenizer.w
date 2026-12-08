@@ -13,6 +13,18 @@ int line_number
 int column_number
 int bounds_mode
 
+# Namespaces (compiler/namespace.w, docs/projects/namespaces.md): the
+# number of declared namespaces (0 in every program without one, which
+# keeps the tokenizer's qualified-name merge off), and whether unqualified
+# symbol and type lookups currently search namespaces (inside a
+# 'namespace' block or under 'using'). ns_token_absorb_hook is
+# compiler/namespace.w's ns_token_absorb, installed with the first
+# namespace (programs that import the tokenizer alone never set it).
+int ns_count
+int ns_lookup_active
+int ns_token_absorb_hook
+type __ns_token_absorb_callback = fn(int) -> void
+
 # Byte position in the current file: the number of characters read from
 # the file descriptor so far, reset per file like line_number (see
 # compile_attempt / compile_save). Because of the one-character lookahead
@@ -840,6 +852,10 @@ void get_token():
 		token_size = 20
 		token = cast(char*, malloc(token_size))
 	token_newline = 0
+	# A member name after '.' never starts a qualified namespace name
+	int after_dot = 0
+	if (ns_count > 0):
+		if ((token[0] == '.') && (token[1] == 0)): after_dot = 1
 	int w = 1
 	int prev_whitespace
 	while (w):
@@ -984,6 +1000,11 @@ void get_token():
 			else if (nextc != -1): takechar()
 
 		token[token_i] = 0
+	# 'ns.name': merge a namespace's qualified spelling into one token
+	if (ns_count > 0):
+		if (nextc == '.'):
+			__ns_token_absorb_callback* absorb = cast(__ns_token_absorb_callback*, ns_token_absorb_hook)
+			absorb(after_dot)
 	# print_string("token: ", token)
 
 

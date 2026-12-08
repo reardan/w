@@ -123,7 +123,7 @@ void buffer_push_range_descriptor(int base_type, int start_was_omitted):
 		return
 	# Legacy ranges retain their existing descriptor-pointer ABI.
 	# stack top before this helper: end, start, descriptor
-	sym_get_value(c"malloc")
+	sym_get_global_value(c"malloc")
 	push_slot()
 	push_slot_int(2 * word_size)
 	mov_eax_esp_plus(word_size)

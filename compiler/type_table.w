@@ -102,6 +102,7 @@ int type_get_pointer_level(int type_index);
 int type_lookup_previous_pointer(int type_index);
 int type_lookup_pointer(char* name, int pointer_level);
 int type_lookup(char* name);
+int type_lookup_exact(char* name);
 int type_canonical(int type_index);
 int type_unqualified(int type_index);
 int type_get_kind(int type_index);
@@ -351,7 +352,18 @@ void type_name_index_sync():
 		type_index_indexed = i + 1
 
 
+int ns_type_lookup(char* name);   /* compiler/namespace.w */
+
+
 int type_lookup(char* name):
+	# Inside a namespace block or under 'using', unqualified type names
+	# also resolve through the namespaces in scope (compiler/namespace.w)
+	if (ns_lookup_active): return ns_type_lookup(name)
+	return type_lookup_exact(name)
+
+
+# The type declared under exactly this name, ignoring namespaces.
+int type_lookup_exact(char* name):
 	type_name_index_sync()
 	# One probe: every stored index is >= 0
 	return type_name_index.get(name, -1)
@@ -965,7 +977,7 @@ int type_gpu_pointer_host_twin(int t):
 		return t
 	t = type_unqualified(t)
 	int level = type_get_pointer_level(t)
-	int base = type_lookup(type_get_name(t))
+	int base = type_lookup_exact(type_get_name(t))
 	if (base < 0):
 		return t
 	char* plain_name = type_get_name(type_strip_gpu(base))
@@ -1433,8 +1445,8 @@ int types_compatible(int want, int got):
 	int want_gpu = type_is_gpu_pointer(want)
 	if (want_gpu != type_is_gpu_pointer(got)): return 0
 	if (want_gpu):
-		int want_elem = type_lookup(type_get_name(want))
-		int got_elem = type_lookup(type_get_name(got))
+		int want_elem = type_lookup_exact(type_get_name(want))
+		int got_elem = type_lookup_exact(type_get_name(got))
 		if ((want_elem >= 0) && (got_elem >= 0)):
 			if ((strcmp(type_get_name(type_canonical(want_elem)), c"void") == 0) ||
 					(strcmp(type_get_name(type_canonical(got_elem)), c"void") == 0)):
@@ -1447,8 +1459,8 @@ int types_compatible(int want, int got):
 	if ((type_checked_function_signature(want) >= 0) && (type_checked_function_signature(got) >= 0)): return 1
 	# Pointer entries store the base type's name; aliases of the same base
 	# (e.g. FILE* vs _IO_FILE*) must stay interchangeable.
-	int want_base = type_lookup(type_get_name(want))
-	int got_base = type_lookup(type_get_name(got))
+	int want_base = type_lookup_exact(type_get_name(want))
+	int got_base = type_lookup_exact(type_get_name(got))
 	if ((want_base < 0) || (got_base < 0)): return 0
 	return type_canonical(want_base) == type_canonical(got_base)
 
@@ -1476,8 +1488,8 @@ int type_decays_to_pointer(int want, int got):
 	if (strcmp(type_get_name(want), type_get_name(element)) == 0): return 1
 	# Pointer entries store the base type's name; decay through an alias
 	# of the element's base (e.g. FILE* from _IO_FILE[]) stays valid.
-	int want_base = type_lookup(type_get_name(want))
-	int element_base = type_lookup(type_get_name(element))
+	int want_base = type_lookup_exact(type_get_name(want))
+	int element_base = type_lookup_exact(type_get_name(element))
 	if ((want_base < 0) || (element_base < 0)): return 0
 	return type_canonical(want_base) == type_canonical(element_base)
 

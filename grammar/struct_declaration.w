@@ -29,6 +29,7 @@ int struct_declaration():
 		# 'generic_struct', wave plan C task 4f) over that same span, so
 		# this branch does not call defhash_note itself.
 		if (nextc == '['):
+			if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
 			generic_register_struct()
 			return 1
 		if (verbosity >= 1):
@@ -36,6 +37,7 @@ int struct_declaration():
 			print_string(c"struct accepted name: ", token)
 			println2(c"")
 
+		ns_qualify_token()
 		char* defhash_name = strclone(token)
 		int defhash_line = diag_token_line
 		int defhash_column = diag_token_column
@@ -43,7 +45,7 @@ int struct_declaration():
 		# field. A repeated name (REPL redefinition) reuses and resets the
 		# existing record in place instead of pushing an unreachable
 		# duplicate — see type_reset_for_redefinition.
-		type_index = type_lookup(token)
+		type_index = type_lookup_exact(token)
 		if (type_index < 0): type_index = type_push_size(strclone(token), 0)
 		else: type_redefine(type_index, 0)
 		type_set_decl_location(type_index, decl_file_index(), diag_token_line, diag_token_column)

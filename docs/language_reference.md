@@ -277,6 +277,8 @@ the function exits, not where the `defer` is written
 |---|---|
 | `import a.b` | Compiles `a/b.w` once. Every top-level name it declares lands in **one global namespace** shared with the importer and with everything else imported. |
 | `import a.b as m` | Adds the checked qualified spelling `m.name`. Unqualified names stay visible. |
+| `namespace geo:` | An indented block of declarations (functions, globals, structs, unions, enums, sum types, aliases, nested namespaces) whose names are `geo.name`. Inside the block, unqualified names find the enclosing namespaces' members before the global ones. Any file may reopen a namespace ([namespaces.md](projects/namespaces.md)). |
+| `using geo` | Makes `geo`'s members visible unqualified for the rest of the file (or of the enclosing namespace block), ahead of global names; two `using` namespaces that declare the same name make it ambiguous. |
 | `import a.b unsafe "<sha256>"` | Attests `a/b.w` as an audited foreign boundary for checked code while the file hashes to the 64 lowercase hex digits. It may follow `as m`. Without checked code it changes nothing ([safe_mode.md](projects/safe_mode.md#audited-foreign-boundaries)). |
 | `__arch__` path segment | Resolves to the target directory (`x86`, `x64`, `arm64`, ...). |
 | Search path | The working directory and its parents, then the compiler binary's directory. `--import-root` comes first ([compilation_model.md](projects/compilation_model.md) §7). |
@@ -355,7 +357,7 @@ and a use in an expression.
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
 | Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` | Usable as ordinary names. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container
@@ -429,7 +431,7 @@ records what happens today.
 | 9 | A struct store whose size is not a multiple of the word overwrites the bytes after it (`s[0] = v` for a 5-byte struct corrupts `s[1]`). | #524 |
 | 10 | `true`, `false`, `__word_size__` and `__target_isa__` can be declared as names, but every use still reads the built-in, and a function of that name crashes. | |
 | 11 | Global constant expressions are checked in 32-bit arithmetic even on 64-bit targets, but the same expressions in a function body wrap at the word width without a diagnostic. | |
-| 12 | A program that uses `println` cannot define `input`, `ints`, `read_all` or any `lib/lib.w` name, while a program without it can. | Module privacy is missing (fundamentals audit). |
+| 12 | A program that uses `println` cannot define `input`, `ints`, `read_all` or any `lib/lib.w` name, while a program without it can. | Module privacy is missing (fundamentals audit). A `namespace` block avoids the collision (`app.input`); privacy is stage 2 of [namespaces.md](projects/namespaces.md). |
 | 13 | Redeclaring a local in the same block is silently accepted. | |
 | 14 | `uint32` comparisons differ by target, because `uint32` is the unsigned word on x86 but a zero-extended sub-word type on x64. | Documented in [type_system_p0.md](projects/type_system_p0.md#unsigned-operations). |
 | 15 | Division by zero and `INT_MIN / -1` trap on the x86 family but return a value on arm64. | |

@@ -306,7 +306,7 @@ int types_compatible_with_expression(int want, int got):
 
 void coerce_cstr_to_string():
 	push_slot()
-	sym_get_value(c"str_from_cstr")
+	sym_get_global_value(c"str_from_cstr")
 	push_slot()
 	mov_eax_esp_plus(word_size)
 	push_slot()

@@ -7,6 +7,8 @@
 #   self_host_warning_test  w.w compiles warning-free, 32- and 64-bit
 #   repl_warning_test       repl.w compiles warning-free, 32- and 64-bit
 #   unsafe_import_test      no production source imports libs.x.unsafe
+#   namespace_diagnostic_test  namespace blocks that hold a statement or a
+#                           dotted name (docs/projects/namespaces.md)
 # Inputs that are not valid W (so cannot be tracked .w files, which
 # parser_generator_w_test parses) live in tests/diagnostic_inputs/ and
 # are copied under bin/ by the steps that use them.
@@ -34,3 +36,8 @@ int main():
 # wbuild: step="bin/wv2 x64 repl.w -o bin/repl_warning_check_64" reject_stderr="warning:"
 # wbuild: target=unsafe_import_test tag=tests
 # wbuild: step="git grep --untracked -n -E import[[:space:]]+libs\\.x\\.unsafe -- :(glob)*.w :(glob)lib/**/*.w :(glob)libs/standard/**/*.w :(glob)libs/asm/**/*.w :(glob)libs/extras/**/*.w :(glob)structures/**/*.w :(glob)compiler/**/*.w :(glob)grammar/**/*.w :(glob)code_generator/**/*.w :(glob)debugger/**/*.w :(glob)tools/**/*.w :(glob)examples/**/*.w :(glob)graphics/**/*.w" expect_status=1
+# wbuild: target=namespace_diagnostic_test tag=tests dep=wv2 data=tests/diagnostic_inputs/namespace_statement.w.txt data=tests/diagnostic_inputs/namespace_dotted_name.w.txt
+# wbuild: step="cp tests/diagnostic_inputs/namespace_statement.w.txt bin/namespace_statement_fixture.w"
+# wbuild: step="bin/wv2 bin/namespace_statement_fixture.w -o /dev/null" expect_fail expect_stderr="statements are not allowed inside a namespace (found 'return')"
+# wbuild: step="cp tests/diagnostic_inputs/namespace_dotted_name.w.txt bin/namespace_dotted_name_fixture.w"
+# wbuild: step="bin/wv2 bin/namespace_dotted_name_fixture.w -o /dev/null" expect_fail expect_stderr="namespace name must be a single identifier, not 'geo.inner'; nest the blocks instead"

@@ -1274,6 +1274,7 @@ void thread_local_declaration():
 	int decl_type = type_name()
 	if (thread_local_type_needs_init(decl_type)):
 		error(c"thread_local fixed arrays are not supported; use a pointer")
+	ns_qualify_token()
 	char* name = strclone(token)
 	int line = diag_token_line
 	int column = diag_token_column
@@ -1325,6 +1326,8 @@ void program_declaration():
 	if (analysis_mode && peek(c"}")): error(c"unmatched '}' at module scope")
 	if (import_statement()): return
 	if (c_import_statement()): return
+	if (namespace_declaration()): return
+	if (using_statement()): return
 	if (type_alias_declaration()): return
 	if (struct_declaration()): return
 	if (union_declaration()): return
@@ -1365,6 +1368,7 @@ void program_declaration():
 	# Script mode: a token that cannot start a declaration begins
 	# the implicit main; it consumes the rest of the file
 	if (script_statement_starts_here()):
+		if (ns_current != 0): error3(c"statements are not allowed inside a namespace (found '", token, c"')")
 		script_main()
 		return;
 
@@ -1411,6 +1415,7 @@ void program_declaration():
 	# scanned tokens are rebuilt into generic_scanned_type and the
 	# declared name is the current token (see grammar/generic.w).
 	if (generic_declaration_scan()):
+		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
 		if (export_pending): error(c"'export' is not supported on generic functions")
 		if (static_pending): error(c"'static' is not supported on generic functions")
 		return;
@@ -1446,6 +1451,7 @@ void program_declaration():
 		defhash_name = strclone(c"operator")
 		current_symbol = sym_declare_global(c"operator", decl_type, 1)
 	else:
+		ns_qualify_token()
 		defhash_name = strclone(token)
 		defhash_line = diag_token_line
 		defhash_column = diag_token_column
