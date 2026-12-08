@@ -212,6 +212,34 @@ js_value* js_runtime_chain(js_runtime* rt, js_node* node, js_value* env, int* sk
 	return js_runtime_eval_node(rt, node, env)
 
 float64 js_runtime_numeric_literal(char* text, int* consumed):
+	# ES2021 numeric separators are already validated by the lexer; parse the
+	# value on a separator-free copy and map `consumed` back to the original
+	# length (counting significant digits the stripped parse consumed).
+	int has_separator = 0
+	int scan = 0
+	while (text[scan] != 0):
+		if (text[scan] == '_'): has_separator = 1
+		scan = scan + 1
+	if (has_separator):
+		char* stripped = cast(char*, malloc(strlen(text) + 1))
+		int count = 0
+		int at_raw = 0
+		while (text[at_raw] != 0):
+			if (text[at_raw] != '_'):
+				stripped[count] = text[at_raw]
+				count = count + 1
+			at_raw = at_raw + 1
+		stripped[count] = 0
+		int inner = 0
+		float64 value = js_runtime_numeric_literal(stripped, &inner)
+		free(stripped)
+		int orig = 0
+		int seen = 0
+		while (text[orig] != 0 && seen < inner):
+			if (text[orig] != '_'): seen = seen + 1
+			orig = orig + 1
+		*consumed = orig
+		return value
 	int radix = 10
 	if (text[0] == '0'):
 		if (text[1] == 'x' || text[1] == 'X'): radix = 16

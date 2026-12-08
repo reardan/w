@@ -78,6 +78,9 @@ literal EQ "=="
 literal NE "!="
 literal LE "<="
 literal GE ">="
+literal AND_ASSIGN "&&="
+literal OR_ASSIGN "||="
+literal NULLISH_ASSIGN "??="
 literal AND "&&"
 literal OR "||"
 literal NULLISH "??"
@@ -254,7 +257,7 @@ rule expression = assignment expression_tail*
 rule expression_tail = COMMA assignment
 rule assignment = arrow_function | yield_expression | conditional assignment_tail?
 rule assignment_tail = assignment_operator assignment
-rule assignment_operator = ASSIGN | ADD_ASSIGN | SUB_ASSIGN | MUL_ASSIGN | DIV_ASSIGN | MOD_ASSIGN | POWER_ASSIGN | SHL_ASSIGN | SAR_ASSIGN | SHR_ASSIGN | BITAND_ASSIGN | BITXOR_ASSIGN | BITOR_ASSIGN
+rule assignment_operator = ASSIGN | ADD_ASSIGN | SUB_ASSIGN | MUL_ASSIGN | DIV_ASSIGN | MOD_ASSIGN | POWER_ASSIGN | SHL_ASSIGN | SAR_ASSIGN | SHR_ASSIGN | BITAND_ASSIGN | BITXOR_ASSIGN | BITOR_ASSIGN | AND_ASSIGN | OR_ASSIGN | NULLISH_ASSIGN
 rule yield_expression = &{ js_yield_keyword(stream) } KW_YIELD yield_value?
 rule yield_value = &{ js_no_linebreak(stream) } STAR? assignment
 rule conditional = short_circuit conditional_tail?

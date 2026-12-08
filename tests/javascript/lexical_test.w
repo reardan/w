@@ -31,6 +31,33 @@ void test_js_numeric_boundaries():
 	assert_equal(0, pg_lexer_matcher_js_number(c".", 0))
 
 
+void test_js_numeric_separators():
+	# Accepted ES2021 numeric separators in every digit run and base.
+	assert_equal(5, pg_lexer_matcher_js_number(c"1_000", 0))
+	assert_equal(13, pg_lexer_matcher_js_number(c"0xDE_AD_BE_EF", 0))
+	assert_equal(11, pg_lexer_matcher_js_number(c"1_000.000_1", 0))
+	assert_equal(6, pg_lexer_matcher_js_number(c"1_000n", 0))
+	assert_equal(11, pg_lexer_matcher_js_number(c"0b1010_0001", 0))
+	assert_equal(5, pg_lexer_matcher_js_number(c"0o7_7", 0))
+	assert_equal(7, pg_lexer_matcher_js_number(c"1_0e1_0", 0))
+	assert_equal(7, pg_lexer_matcher_js_number(c"0.000_1", 0))
+	# Rejected placements: leading, trailing, doubled, adjacent to a radix
+	# prefix, dot, exponent marker or BigInt suffix, and in a leading-zero
+	# (legacy octal / non-octal decimal) literal.
+	assert_equal(0, pg_lexer_matcher_js_number(c"1_", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1__0", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1_.0", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1._0", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1_e0", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1e_0", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"1_000_n", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"0_x1", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"0x_1", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"0_1", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"08_1", 0))
+	assert_equal(0, pg_lexer_matcher_js_number(c"0b_1", 0))
+
+
 void test_js_string_and_comment_boundaries():
 	assert_equal(8, pg_lexer_matcher_js_string(c"'\\u0061'", 0))
 	assert_equal(6, pg_lexer_matcher_js_string(c"'\\x61'", 0))

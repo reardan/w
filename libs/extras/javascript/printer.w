@@ -93,7 +93,7 @@ int js_print_error(pg_diagnostics* diagnostics, js_node* node):
 
 int js_operator_valid(char* op, int assignment):
 	if (assignment):
-		return strcmp(op, c"=") == 0 || strcmp(op, c"+=") == 0 || strcmp(op, c"-=") == 0 || strcmp(op, c"*=") == 0 || strcmp(op, c"/=") == 0 || strcmp(op, c"%=") == 0 || strcmp(op, c"**=") == 0 || strcmp(op, c"<<=") == 0 || strcmp(op, c">>=") == 0 || strcmp(op, c">>>=") == 0 || strcmp(op, c"&=") == 0 || strcmp(op, c"|=") == 0 || strcmp(op, c"^=") == 0
+		return strcmp(op, c"=") == 0 || strcmp(op, c"+=") == 0 || strcmp(op, c"-=") == 0 || strcmp(op, c"*=") == 0 || strcmp(op, c"/=") == 0 || strcmp(op, c"%=") == 0 || strcmp(op, c"**=") == 0 || strcmp(op, c"<<=") == 0 || strcmp(op, c">>=") == 0 || strcmp(op, c">>>=") == 0 || strcmp(op, c"&=") == 0 || strcmp(op, c"|=") == 0 || strcmp(op, c"^=") == 0 || strcmp(op, c"&&=") == 0 || strcmp(op, c"||=") == 0 || strcmp(op, c"??=") == 0
 	return strcmp(op, c",") == 0 || strcmp(op, c"+") == 0 || strcmp(op, c"-") == 0 || strcmp(op, c"*") == 0 || strcmp(op, c"/") == 0 || strcmp(op, c"%") == 0 || strcmp(op, c"**") == 0 || strcmp(op, c"==") == 0 || strcmp(op, c"!=") == 0 || strcmp(op, c"===") == 0 || strcmp(op, c"!==") == 0 || strcmp(op, c"<") == 0 || strcmp(op, c">") == 0 || strcmp(op, c"<=") == 0 || strcmp(op, c">=") == 0 || strcmp(op, c"&&") == 0 || strcmp(op, c"||") == 0 || strcmp(op, c"??") == 0 || strcmp(op, c"&") == 0 || strcmp(op, c"|") == 0 || strcmp(op, c"^") == 0 || strcmp(op, c"<<") == 0 || strcmp(op, c">>") == 0 || strcmp(op, c">>>") == 0 || strcmp(op, c"in") == 0 || strcmp(op, c"instanceof") == 0
 
 
