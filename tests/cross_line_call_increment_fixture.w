@@ -6,7 +6,7 @@
 # call warning fires first and names the actual cause; the downstream
 # error is the generic '++' expression-position one. (At the statement's
 # own indentation the '(' line is a statement of its own instead --
-# tests/statement_paren_start_test.w.)
+# tests/expression_statement_paren_test.w.)
 # expect_fail
 # expect_stderr: warning: call arguments continue from the previous line
 # expect_stderr: '++' is a statement and cannot be used inside an expression

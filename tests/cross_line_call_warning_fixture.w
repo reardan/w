@@ -2,7 +2,7 @@
 # before it is absorbed as a call tail of that statement's expression
 # (grammar/postfix_expr.w; a '(' at the statement's own indentation
 # starts the next statement instead, see
-# tests/statement_paren_start_test.w). The absorption still warns;
+# tests/expression_statement_paren_test.w). The absorption still warns;
 # calling the resulting integer is a type error (#532), so this fixture
 # fails compilation. See docs/projects/ai_tooling_next_steps.md.
 # expect_fail

@@ -389,7 +389,7 @@ Shipped from the next-steps backlog:
   of it) now starts the next statement in both front ends
   (`newline_starts_statement`, `compiler/tokenizer.w`), so `(*p).x = 1`
   after any line is its own statement; only a deeper-indented `(` line
-  is still absorbed, with the warning (`tests/statement_paren_start_test.w`).
+  is still absorbed, with the warning (`tests/expression_statement_paren_test.w`).
 - **The `string_free(b); free(b)` "REPL heap corruption" root-caused as
   a plain double free** (workaround 2026-07-16, root cause 2026-07-18,
   `docs/projects/repl_allocator_interaction.md`): `string_free(b)`

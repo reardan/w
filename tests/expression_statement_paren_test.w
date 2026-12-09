@@ -5,8 +5,8 @@
 # line used to merge into it ('&q(*p).x = 1') and fail with "member 'x'
 # on non-struct type 'constant'". A DEEPER-indented '(' line still
 # continues the call (tests/cross_line_call_warning_fixture.w).
-# wbuild: step="bin/wv2 --strict --streaming tests/statement_paren_start_test.w -o bin/statement_paren_start_streaming"
-# wbuild: step="bin/statement_paren_start_streaming"
+# wbuild: step="bin/wv2 --strict --streaming tests/expression_statement_paren_test.w -o bin/expression_statement_paren_streaming"
+# wbuild: step="bin/expression_statement_paren_streaming"
 # wbuild: x64
 import lib.assert
 
@@ -42,5 +42,5 @@ int main():
 	int m = sps_add(1,
 		(2))
 	assert_equal(3, m)
-	println(c"statement_paren_start_test: ok")
+	println(c"expression_statement_paren_test: ok")
 	return 0
