@@ -9,9 +9,28 @@ char* token
 int token_size
 int token_newline
 int tab_level
+
+# One more than the tab_level of the line the innermost statement being
+# parsed starts on (grammar/statement.w sets it around each statement);
+# 0 outside any statement. A '(' that opens its line at or left of that
+# indentation starts the next statement instead of continuing the
+# previous line's expression as a call (newline_starts_statement).
+int statement_line_tab
 int line_number
 int column_number
 int bounds_mode
+
+# Namespaces (compiler/namespace.w, docs/projects/namespaces.md): the
+# number of declared namespaces (0 in every program without one, which
+# keeps the tokenizer's qualified-name merge off), and whether unqualified
+# symbol and type lookups currently search namespaces (inside a
+# 'namespace' block or under 'using'). ns_token_absorb_hook is
+# compiler/namespace.w's ns_token_absorb, installed with the first
+# namespace (programs that import the tokenizer alone never set it).
+int ns_count
+int ns_lookup_active
+int ns_token_absorb_hook
+type __ns_token_absorb_callback = fn(int) -> void
 
 # Byte position in the current file: the number of characters read from
 # the file descriptor so far, reset per file like line_number (see
@@ -834,12 +853,24 @@ void get_token_template_chunk():
 	token[token_i] = 0
 
 
+# Whether the current token is the first one on its line and sits no
+# deeper than the enclosing statement's own first line: a '(' there is
+# the next statement, not a call tail of the expression before it. A
+# deeper-indented '(' (an explicit continuation line) still continues.
+int newline_starts_statement():
+	return token_newline && (statement_line_tab > 0) && (tab_level < statement_line_tab)
+
+
 void get_token():
 	token_serial = token_serial + 1
 	if (token_size == 0):
 		token_size = 20
 		token = cast(char*, malloc(token_size))
 	token_newline = 0
+	# A member name after '.' never starts a qualified namespace name
+	int after_dot = 0
+	if (ns_count > 0):
+		if ((token[0] == '.') && (token[1] == 0)): after_dot = 1
 	int w = 1
 	int prev_whitespace
 	while (w):
@@ -863,6 +894,13 @@ void get_token():
 		diag_token_column = column_number + 1
 		token_start_offset = byte_offset - 1
 		take_ident_run()
+
+		# A backslash outside a literal is never W: most often it is a
+		# C-style escaped quote inside f-string braces, f"{g(c\"x\")}",
+		# which used to surface as "Cannot find symbol: 'c'". The braces
+		# hold plain source, so their quotes are written unescaped.
+		if ((nextc == 92) && ((token_i == 0) || ((token_i == 1) && ((token[0] == 's') || (token[0] == 'c'))))):
+			error(c"unexpected '\\' outside a string literal; inside f-string braces write nested quotes unescaped, e.g. f\"{name(c\"x\")}\"")
 
 		# Prefixed string literals: s"..." is a UTF-8 string descriptor,
 		# c"..." is the legacy char* literal spelling.
@@ -984,6 +1022,11 @@ void get_token():
 			else if (nextc != -1): takechar()
 
 		token[token_i] = 0
+	# 'ns.name': merge a namespace's qualified spelling into one token
+	if (ns_count > 0):
+		if (nextc == '.'):
+			__ns_token_absorb_callback* absorb = cast(__ns_token_absorb_callback*, ns_token_absorb_hook)
+			absorb(after_dot)
 	# print_string("token: ", token)
 
 

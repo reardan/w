@@ -16,10 +16,11 @@ int enum_declaration():
 		if (sum_declaration_ahead(start_tab_level)):
 			sum_declaration(start_tab_level, defhash_start)
 			return 1
+		ns_qualify_token()
 		char* defhash_name = strclone(token)
 		int defhash_line = diag_token_line
 		int defhash_column = diag_token_column
-		int type_index = type_lookup(token)
+		int type_index = type_lookup_exact(token)
 		if (type_index < 0): type_index = type_push_size(strclone(token), 4)
 		else: type_redefine(type_index, 4)
 		# a redefinition (or a type index a REPL rollback freed and
@@ -34,6 +35,7 @@ int enum_declaration():
 		expect(c":")
 		int value = 0
 		while (tab_level > start_tab_level):
+			ns_qualify_token()
 			char* value_name = strclone(token)
 			int value_line = diag_token_line
 			int value_column = diag_token_column

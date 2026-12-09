@@ -129,7 +129,7 @@ void test_stack_left(int y, int z):
 	assert_equal(sb(s, an(y, z) + 1), s - ((y & z) + 1))
 	assert_equal(ml(s, orr(y, z) + 1), s * ((y | z) + 1))
 	*ps = s + 1
-	uint32 u = 4000000000
+	uint32 u = cast(int, 4000000000)
 	uint32* pu = &u
 	int32 n = -5
 	int32* pn = &n

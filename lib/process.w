@@ -374,7 +374,7 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 		int h_stderr = GetStdHandle(-12)
 		if (opts.stdin_mode == process_pipe): h_stdin = stdin_child
 		if (opts.stdin_mode == process_null):
-			null_stdin = CreateFileA(c"NUL", 2147483648, 3, 0, 3, 128, 0)
+			null_stdin = CreateFileA(c"NUL", cast(int, 2147483648), 3, 0, 3, 128, 0)
 			SetHandleInformation(null_stdin, 1, 1)  # HANDLE_FLAG_INHERIT
 			h_stdin = null_stdin
 		if (opts.stdout_mode == process_pipe): h_stdout = stdout_child

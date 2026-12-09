@@ -1,0 +1,9 @@
+# A namespace block names one level; nested blocks make deeper ones.
+namespace geo:
+	int f():
+		return 1
+
+
+namespace geo.inner:
+	int g():
+		return 2

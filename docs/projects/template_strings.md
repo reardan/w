@@ -32,6 +32,13 @@ the tokenizer sees `f"` or when the grammar explicitly asks for the next
 chunk. Nested f-strings inside embedded expressions therefore work by plain
 recursion (`f"outer {f"inner {x}"}"` is covered by a test).
 
+The braces hold plain W source, so string literals inside them are written
+with **unescaped** quotes, as in Python 3.12: `f"{name(d, c"x")}"`. A
+C-style escaped quote there (`f"{name(d, c\"x\")}"`, which code generators
+tend to emit) is rejected with `unexpected '\' outside a string literal;
+inside f-string braces write nested quotes unescaped` (a backslash outside a
+literal is never W; it used to surface as `Cannot find symbol: 'c'`).
+
 ### Escapes
 
 - `{{` and `}}` are literal braces. The tokenizer keeps them doubled in the
@@ -76,7 +83,9 @@ same lowering (`./wbuild template_string_test` / `template_string_64_test`).
   `itoa`, so `char` and `bool` print numerically (`'A'` → `65`, `true` → `1`;
   `{c:c}` asks for the character, see below).
 - **`char*`** — appended as a NUL-terminated C string (`var` values render
-  through `__w_var_to_cstr` and append the same way).
+  through `__w_var_to_cstr` and append the same way). `&c` of a `char`
+  lvalue (`{&e[1]}` with `char* e`) is a `char*` here too, as in `print`;
+  it used to render the address as a decimal integer.
 - **`string`** — appended by descriptor length (embedded NUL bytes survive).
 - **`float32`** — the shortest text that parses back to the same value
   by default (`{f}`: `0.1`, `3.0`, `1e+20`, Python's repr spelling), or

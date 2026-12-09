@@ -529,7 +529,7 @@ gfx_window* gfx_window_open(char* title, int width, int height):
 	gfx_click_tracker_init(&win.clicks)
 	gfx_win32_active = win
 
-	int use_default = 0 - 2147483648  /* CW_USEDEFAULT */
+	int use_default = 0 - cast(int, 2147483648)  /* CW_USEDEFAULT */
 	char* wide_title = gfx_utf16_from_utf8(title)
 	int hwnd = CreateWindowExW(0, gfx_win32_class_name, wide_title, style, use_default, use_default, rect[2] - rect[0], rect[3] - rect[1], 0, 0, instance, 0)
 	free(wide_title)

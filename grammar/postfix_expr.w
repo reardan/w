@@ -123,7 +123,7 @@ void buffer_push_range_descriptor(int base_type, int start_was_omitted):
 		return
 	# Legacy ranges retain their existing descriptor-pointer ABI.
 	# stack top before this helper: end, start, descriptor
-	sym_get_value(c"malloc")
+	sym_get_global_value(c"malloc")
 	push_slot()
 	push_slot_int(2 * word_size)
 	mov_eax_esp_plus(word_size)
@@ -506,6 +506,7 @@ postfix-expr:
 
  */
 int ivopt_stream_subscript();   /* compiler/ivopt.w (unit O7) */
+int postfix_suffixes(int type, int generic_sig, char* generic_callee);
 
 
 int postfix_expr():
@@ -521,6 +522,13 @@ int postfix_expr():
 	char* generic_callee = generic_pending_call_name
 	generic_pending_call_signature = 0
 	generic_pending_call_name = 0
+	return postfix_suffixes(type, generic_sig, generic_callee)
+
+
+# The index, call, member and "?" suffixes after an operand: a primary
+# expression, or a finished cast(T, x) (grammar/unary_expression.w), so
+# cast(T*, p)[i] and cast(T*, p).f read like any pointer value.
+int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 	while (1):
 		if (accept(c"[")):
 			expression_lhs_readonly = 0
@@ -594,6 +602,12 @@ int postfix_expr():
 						type = element_type
 						expression_lhs_readonly = 0
 			else:
+				# '(&x)[i]': the untyped address keeps x's type as its
+				# element (grammar/type_check.w, addr_note); read before
+				# the base push below emits code
+				int noted_pointee = -1
+				if (type == 3): noted_pointee = addr_note_current()
+				index_base_check(type)
 				# A register-resident base (the register lvalue note of
 				# compiler/regalloc_scan.w's promotion, A1 of
 				# docs/projects/codegen_gap_plan.md): nothing to load or
@@ -612,6 +626,7 @@ int postfix_expr():
 				if (type_get_pointer_level(type) > 0):
 					int previous_type = type_lookup_previous_pointer(type)
 					if (previous_type >= 0): element_type = previous_type
+				if (noted_pointee >= 0): element_type = noted_pointee
 				int element_size = type_get_size(element_type)
 				int index_start = codepos
 				int first_index_type = promote(expression())
@@ -642,13 +657,13 @@ int postfix_expr():
 					type = element_type
 					expression_lhs_readonly = 0
 
-		else if (peek(c"(")):
-			# A '(' that opens a call tail on a DIFFERENT line than the
-			# expression it attaches to still gets absorbed as a call (this
-			# stays non-breaking; a same-line-only hard rule is a future
-			# decision, see docs/projects/ai_tooling_next_steps.md) — but a
-			# statement starting with '(' silently merging into the
-			# previous line's expression is exactly the trap that hides a
+		else if (peek(c"(") && (newline_starts_statement() == 0)):
+			# A '(' that opens its own line at the statement's indentation
+			# (or left of it) starts the next statement, so '(*p).x = 1'
+			# after any line is its own statement (newline_starts_statement,
+			# compiler/tokenizer.w). A '(' on a DEEPER-indented next line
+			# is still absorbed as a call tail of the expression before it
+			# -- but that silent merge is exactly the trap that hides a
 			# real syntax mistake behind a confusing downstream error, so
 			# make the absorption visible. A multi-line ARGUMENT LIST is
 			# unaffected: the '(' itself is what is checked here, and it
