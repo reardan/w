@@ -48,7 +48,7 @@ void test_zigzag64_native_pairs():
 	int64 back = zigzag_decode64(1)
 	assert_equal(1, back == -1)
 
-	int64 b = 2147483648
+	int64 b = cast(int, 2147483648)
 	int enc_b = zigzag_encode64(b)
 	int64 back_b = zigzag_decode64(enc_b)
 	assert_equal(1, back_b == b)

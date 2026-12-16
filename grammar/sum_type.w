@@ -315,15 +315,17 @@ void sum_parse_variants(int type_index, char* base_name, int start_tab_level, in
 # sum_parse_variants under the substitution.
 void sum_declaration(int start_tab_level, int defhash_start):
 	if (nextc == '['):
+		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
 		generic_register_struct()
 		int def = generic_def_count() - 1
 		generic_defs[def].sum_type = 1
 		generic_defs[def].fields_captured = 0
 		return
+	ns_qualify_token()
 	char* name = strclone(token)
 	int line = diag_token_line
 	int column = diag_token_column
-	int type_index = type_lookup(token)
+	int type_index = type_lookup_exact(token)
 	if (type_index < 0): type_index = type_push_size(strclone(token), 0)
 	else:
 		type_redefine(type_index, 0)

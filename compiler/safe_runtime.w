@@ -40,7 +40,9 @@ char* safe_runtime_digest(char* path):
 	# copies into the caller's buffer only after checking its size); the
 	# startup argv/environment copies live for the process, as before. No
 	# allocator or ownership changes, and no new checked-call entry points.
-	if (ends_with(path, c"/lib/__arch__/win64/syscalls.w")): return c"cb7a286400f6bd79bf23995647931d29422d0acf4b377fc321f6c638dbc012cf"
+	# GENERIC_READ spelled cast(int, 2147483648) (same bit pattern) so the
+	# decimal-literal wrap warning stays quiet; no contract change.
+	if (ends_with(path, c"/lib/__arch__/win64/syscalls.w")): return c"e3dcb6062ef9f7182de7df643bc62b73364f9b9014c163a44d63342ea55e80fb"
 	if (ends_with(path, c"/code_generator/integer.w")): return c"fc29beab52cc9fc74d3db3e3bcdc99e299514b590ce1450626270e924f594bbb"
 	if (ends_with(path, c"/lib/__arch__/x64/android.w")): return c"c3dedd9815d6a3b7af6d035889328b6028af988db1caac5b10e6beba63413ee3"
 	if (ends_with(path, c"/lib/__arch__/x64/context.w")): return c"ee3c5d5dc3c91bc1b7c13cf690bf1da4eda806216ee600b2981d5fe793fda032"

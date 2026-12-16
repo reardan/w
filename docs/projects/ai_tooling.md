@@ -384,7 +384,12 @@ Shipped from the next-steps backlog:
   silently merges into `2(a + b)` with no diagnostic; still non-breaking
   — a same-line-only hard rule stays a future decision). Fixtures:
   `tests/cross_line_call_warning_fixture.w`,
-  `tests/cross_line_call_increment_fixture.w`.
+  `tests/cross_line_call_increment_fixture.w`. **Decided** (2026-12):
+  a `(` that opens its line at the statement's own indentation (or left
+  of it) now starts the next statement in both front ends
+  (`newline_starts_statement`, `compiler/tokenizer.w`), so `(*p).x = 1`
+  after any line is its own statement; only a deeper-indented `(` line
+  is still absorbed, with the warning (`tests/expression_statement_paren_test.w`).
 - **The `string_free(b); free(b)` "REPL heap corruption" root-caused as
   a plain double free** (workaround 2026-07-16, root cause 2026-07-18,
   `docs/projects/repl_allocator_interaction.md`): `string_free(b)`

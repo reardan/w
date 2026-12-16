@@ -8,6 +8,9 @@ import compiler.profile_use
 import lib.assert
 import compiler.type_table
 import compiler.symbol_table
+# Namespaces: qualified declarations and scoped lookups (after the tables
+# whose lookups it extends)
+import compiler.namespace
 # --profile=script checks (docs/projects/scripting.md §5.2), before the
 # grammar rules that call them
 import compiler.script_profile
@@ -661,6 +664,9 @@ void compile_save(char* fn):
 	int old_plain_count = import_plain_count
 	import_alias_base = import_alias_count
 	import_plain_base = import_plain_count
+	# An imported file starts outside every namespace, with no 'using'
+	int[3] old_namespace_scope
+	ns_scope_hide(&old_namespace_scope)
 
 	if (verbosity >= 0): print_string(c"compiling ", fn)
 
@@ -692,6 +698,7 @@ void compile_save(char* fn):
 	import_alias_count = old_alias_count
 	import_plain_base = old_plain_base
 	import_plain_count = old_plain_count
+	ns_scope_restore(&old_namespace_scope)
 
 	# filename is still null when the importer was the cold-start
 	# auto-import (no file was open yet); print_string on a null string

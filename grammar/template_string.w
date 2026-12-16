@@ -371,7 +371,7 @@ int template_string_literal():
 		if (template_chunk_final): done = 1
 		else:
 			get_token()
-			int got = promote(expression())
+			int got = promote(address_render_type(expression()))
 			# '{value:spec}': the raw spec up to '}' (template_take_spec)
 			template_spec_present = 0
 			if (peek(c":")):

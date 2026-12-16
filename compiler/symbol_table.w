@@ -290,7 +290,18 @@ int sym_index_selfcheck
 # Speculative AST binding must not mark a local as used, synchronize the
 # index, issue diagnostics, or change lookup counters. Follow any stale
 # scope heads without popping them; the committed lookup does that work.
+int ns_sym_probe(char* name);   /* compiler/namespace.w */
+int sym_probe_exact(char* name);
+
+
 int sym_probe(char* name):
+	# Inside a namespace block or under 'using', unqualified names also
+	# resolve through the namespaces in scope (compiler/namespace.w)
+	if (ns_lookup_active): return ns_sym_probe(name)
+	return sym_probe_exact(name)
+
+
+int sym_probe_exact(char* name):
 	if (sym_name_index == 0): return -1
 	if ((name in sym_name_index) == 0): return -1
 	int p = sym_name_index[name]
@@ -320,7 +331,30 @@ int sym_record_live(char* name, int t):
 void inline_note_lookup(char* s, int found);   /* compiler/inline_table.w */
 void inline_const_note(int t);   /* grammar/inline_call.w */
 
+int ns_sym_lookup(char* s);   /* compiler/namespace.w */
+int sym_lookup_quiet(char* s);
+int sym_lookup_exact(char* s);
+
+
 int sym_lookup(char* s):
+	if (ns_lookup_active):
+		int resolved = ns_sym_lookup(s)
+		if (inline_capture_active): inline_note_lookup(s, resolved)
+		return resolved
+	return sym_lookup_exact(s)
+
+
+# The record declared under exactly this name, ignoring namespaces: the
+# lookup declarations and the compiler's own runtime references use.
+int sym_lookup_exact(char* s):
+	int found = sym_lookup_quiet(s)
+	# A function body being captured for inlining notes every name it
+	# resolves outside itself (unit A5)
+	if (inline_capture_active): inline_note_lookup(s, found)
+	return found
+
+
+int sym_lookup_quiet(char* s):
 	sym_index_sync()
 	sym_lookup_calls = sym_lookup_calls + 1
 	int found = -1
@@ -333,9 +367,6 @@ int sym_lookup(char* s):
 				if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
 	if (sym_index_selfcheck):
 		if (found != sym_index_scan(s)): error(c"symbol index: name index and scan disagree")
-	# A function body being captured for inlining notes every name it
-	# resolves outside itself (unit A5)
-	if (inline_capture_active): inline_note_lookup(s, found)
 	return found
 
 
@@ -576,7 +607,7 @@ void sym_declare(char* s, int type, int visibility, int value, int symtype):
 char* last_global_declaration
 int sym_declare_global(char* s, int type, int symtype):
 	strcpy(last_global_declaration, s)
-	int current_symbol = sym_lookup(s)
+	int current_symbol = sym_lookup_exact(s)
 	if (current_symbol < 0):
 		sym_declare(s, type, 'U', code_offset, symtype)
 		current_symbol = table_pos - symbol_data_size
@@ -991,7 +1022,11 @@ void sym_suggest_similar(char* s):
 		sym_note_related(sym_index_offset(best), c"'", suggested, c"' is declared here")
 
 
+void ns_not_found_error(char* s);   /* compiler/namespace.w */
+
+
 void sym_not_found_error(char* s):
+	ns_not_found_error(s)
 	sym_suggest_similar(s)
 	diag_part(c"Cannot find symbol: '")
 	diag_part(token)
@@ -1149,6 +1184,15 @@ int sym_get_value(char* s):
 	# Device bodies use a separate symbol/stack model.
 	if (target_isa == 3): return gpu_sym_get_value(s)
 	int t = sym_lookup(s)
+	if (t < 0): sym_not_found_error(s)
+	return sym_emit_value(t, s)
+
+
+# A runtime helper the compiler itself calls by name (malloc,
+# str_from_cstr): never a namespace member of the same name.
+int sym_get_global_value(char* s):
+	if (target_isa == 3): return gpu_sym_get_value(s)
+	int t = sym_lookup_exact(s)
 	if (t < 0): sym_not_found_error(s)
 	return sym_emit_value(t, s)
 

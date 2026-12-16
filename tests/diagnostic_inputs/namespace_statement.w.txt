@@ -1,0 +1,3 @@
+# A namespace block holds declarations, not script statements.
+namespace geo:
+	return 5

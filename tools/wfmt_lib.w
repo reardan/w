@@ -62,7 +62,7 @@ const int wfmt_role_tight = 10       # slice ':'
 const int wfmt_role_pointer = 11     # 'int* p'
 const int wfmt_role_ellipsis = 12
 const int wfmt_role_opname = 13      # 'operator+'
-const int wfmt_role_verbatim = 14    # asm function body tokens
+const int wfmt_role_verbatim = 14    # asm function and namespace body tokens
 const int wfmt_role_brace_open = 15  # '{ return 1 }' brace block
 const int wfmt_role_brace_close = 16
 
@@ -163,6 +163,9 @@ void wfmt_assign_roles(pg_ast_node* node, pg_ast_node* parent, int verbatim):
 		wfmt_roles[node.token.offset] = role
 		return
 	if (node.kind == wlang_ast_asm_body): verbatim = 1
+	# A namespace body parses as lines of any tokens (tests/parser_generator/w.pg,
+	# docs/projects/namespaces.md), so its tokens carry no roles to format by
+	if (node.kind == wlang_ast_namespace_body): verbatim = 1
 	int n = pg_ast_child_count(node)
 	for i in range(n): wfmt_assign_roles(pg_ast_child(node, i), node, verbatim)
 	# A slice ':' is tight between simple bounds ('a[1:n]', 'a[-3:f(x)]')

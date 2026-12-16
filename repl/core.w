@@ -791,9 +791,14 @@ void repl_entry_item(int entry_symbol):
 
 	# Pure declarations: none of this executes now, but imports and extern
 	# shims emit code, so the entry function jumps over the region
-	if (peek(c"import") | peek(c"type") | peek(c"struct") | peek(c"union") | peek(c"enum") | peek(c"c_lib") | peek(c"extern")):
+	# A namespace block (its functions emit code) or a 'using' line
+	# (docs/projects/namespaces.md) is a declaration too
+	int namespace_item = namespace_word_ahead(c"namespace") | namespace_word_ahead(c"using")
+	if (peek(c"import") | peek(c"type") | peek(c"struct") | peek(c"union") | peek(c"enum") | peek(c"c_lib") | peek(c"extern") | namespace_item):
 		int skip = repl_skip_start()
 		if (import_statement()) { }
+		else if (namespace_declaration()) { }
+		else if (using_statement()) { }
 		else if (type_alias_declaration()) { }
 		else if (struct_declaration()) { }
 		else if (union_declaration()) { }

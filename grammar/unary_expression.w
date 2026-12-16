@@ -242,12 +242,18 @@ int unary_expression_operand():
 	# of the operator spellings below can match, so skip their accept()s.
 	int op = ident_byte_class[token[0] & 255] == 0
 	if (op && accept(c"&")):
+		# A literal has no storage: '&7' used to hand back the literal's
+		# value as an address (and the store through it segfaulted)
+		if (((token[0] >= '0') && (token[0] <= '9')) || (token[0] == 39)): error(c"cannot take the address of a literal")
 		type = unary_expression()
 		# A register-resident local has no address: the pre-scan excludes
 		# address-taken names, so this is a compiler bug, reported here
 		# rather than by the emit() guard at some later instruction
 		if (regalloc_note_current()): regalloc_guard_fail()
-		# eax already holds the lvalue address; that address is the value here
+		# eax already holds the lvalue address; that address is the value
+		# here, an untyped word whose pointee an index can still read
+		# (grammar/type_check.w, addr_note)
+		addr_note(address_pointee_type(type))
 		return 3 /* constant */
 	else if (op && accept(c"*")):
 		type = unary_expression()
@@ -352,7 +358,9 @@ int unary_expression_operand():
 		if (cast_malloc_lacks_array_descriptors(want, allocator_call)): warning(cast_malloc_array_warning())
 		coerce_explicit(want, type)
 		expect(c")")
-		return type_value(want)
+		# cast(T*, p)[i], cast(T*, p).f and cast(fp*, x)(args) take the
+		# ordinary postfix suffixes (grammar/postfix_expr.w)
+		return postfix_suffixes(type_value(want), 0, 0)
 	else if (accept(c"sizeof")):
 		# sizeof(type-name): the type's size in bytes as a compile-time
 		# int constant, C-style (issue #434). Struct sizes include

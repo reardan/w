@@ -779,8 +779,8 @@ void for_owned_storage_loop(int for_var, int for_tab_level, int loop_var_type, i
 
 
 void for_string_loop(int for_var, int for_tab_level, int loop_var_type):
-	int decode_symbol = sym_lookup(c"utf8_decode")
-	int next_symbol = sym_lookup(c"utf8_next")
+	int decode_symbol = sym_lookup_exact(c"utf8_decode")
+	int next_symbol = sym_lookup_exact(c"utf8_next")
 	if ((decode_symbol < 0) || (next_symbol < 0)):
 		error(c"string iteration requires import lib.utf8")
 	if (types_compatible_with_expression(loop_var_type, type_lookup(c"int")) == 0):

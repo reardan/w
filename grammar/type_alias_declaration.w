@@ -27,6 +27,7 @@ void function_contract_binders(list[char*] names, int* parameters, int result, i
 int type_alias_declaration():
 	int defhash_start = token_start_offset
 	if (accept(c"type")):
+		ns_qualify_token()
 		char* alias_name = strclone(token)
 		# Capture the alias name's position before parsing the target moves
 		# the current token

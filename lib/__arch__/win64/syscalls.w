@@ -173,11 +173,11 @@ int win_handle_for_fd(int fd):
 # mode uses the Linux open(2) flag encoding the rest of lib/ passes in:
 # low two bits select read/write, 0x40 is O_CREAT, 0x200 is O_TRUNC.
 int open(char *filename, int mode, int permissions):
-	int access = 2147483648 /* GENERIC_READ */
+	int access = cast(int, 2147483648) /* GENERIC_READ */
 	int rw = mode & 3
 	if (rw == 1):
 		access = 1073741824 /* GENERIC_WRITE */
-	if (rw == 2): access = 2147483648 + 1073741824
+	if (rw == 2): access = cast(int, 2147483648) + 1073741824
 	int creation = 3 /* OPEN_EXISTING */
 	if (mode & 64):
 		if (mode & 512):

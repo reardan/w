@@ -107,6 +107,17 @@ int value_class(int got):
 	return VC_NONE
 
 
+# '&c' of a char lvalue is an untyped word (the constant pseudo-type);
+# print and f-strings render it as the char* it is, not as a decimal
+# address (grammar/type_check.w, addr_note). Call with the unpromoted
+# type right after the operand's expression returns.
+int address_render_type(int got):
+	if (got != 3): return got
+	int pointee = addr_note_current()
+	if ((pointee < 0) || (type_is_char(pointee) == 0)): return got
+	return type_value(type_get_next_pointer(pointee))
+
+
 int value_class_is_int_like(int vc):
 	return (vc == VC_INT) || (vc == VC_CHAR)
 
@@ -191,7 +202,7 @@ int print_builtin_expr(int newline):
 		if (newline == 0): error(c"print requires an argument")
 		print_emit_nl()
 		return type_value(type_lookup(c"void"))
-	int got = expression()
+	int got = address_render_type(expression())
 	if (peek(c")") == 0): error(c"')' expected in print")
 	got = promote(got)
 	int helper = print_helper_for_type(got)

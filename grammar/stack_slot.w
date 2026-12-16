@@ -330,7 +330,9 @@ int direct_callee_group
 # primary filled (the group's '(' came right before its first token)
 # hands the note to the enclosing primary_expr, which decides again.
 int direct_callee_keep(int start_serial):
-	if (peek(c"(")): return 1
+	# A '(' that starts the next statement is no call of this callee
+	# (compiler/tokenizer.w, newline_starts_statement)
+	if (peek(c"(")): return newline_starts_statement() == 0
 	if (peek(c")") == 0): return 0
 	return direct_callee_group == start_serial - 1
 

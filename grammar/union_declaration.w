@@ -8,10 +8,11 @@ int union_declaration():
 	int defhash_start = token_start_offset
 	if (accept(c"union")):
 		int start_tab_level = tab_level
+		ns_qualify_token()
 		char* defhash_name = strclone(token)
 		int defhash_line = diag_token_line
 		int defhash_column = diag_token_column
-		int type_index = type_lookup(token)
+		int type_index = type_lookup_exact(token)
 		if (type_index < 0): type_index = type_push_size(strclone(token), 0)
 		else: type_redefine(type_index, 0)
 		type_set_decl_location(type_index, decl_file_index(), diag_token_line, diag_token_column)

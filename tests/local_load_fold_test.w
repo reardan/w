@@ -40,7 +40,7 @@ void test_widths():
 	int16 i16 = -300
 	uint16 u16 = 65000
 	int32 i32 = -70000
-	uint32 u32 = 4000000000
+	uint32 u32 = cast(int, 4000000000)
 	char c = 'z'
 	bool b = true
 	int w = -123456
@@ -152,7 +152,7 @@ void test_struct_fields():
 	m.word = -100000
 	m.ubyte = 200
 	m.uhalf = 50000
-	m.uword = 3000000000
+	m.uword = cast(int, 3000000000)
 	assert_equal(-2, m.tag)
 	assert_equal(-1000, m.half)
 	assert_equal(-100000, m.word)
@@ -220,7 +220,7 @@ void test_shifts():
 	assert_equal(y << k1, y << 1)
 	assert_equal(y, y << 0)
 	assert_equal(x, x >> 0)
-	uint32 u = 4000000000
+	uint32 u = cast(int, 4000000000)
 	assert_equal(u >> k3, u >> 3)
 	assert_equal(u << k1, u << 1)
 	uint8 small = 200

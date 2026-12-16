@@ -872,6 +872,10 @@ int generic_struct_instance_lookup(int type, int def, int* out):
 # types, and a global symbol declared mid-function would be dropped by
 # function_definition's scope truncation anyway.
 int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
+	# The body resolves its names where it was declared, outside every
+	# namespace (docs/projects/namespaces.md)
+	int[3] ns_saved
+	ns_scope_hide(&ns_saved)
 	char* old_subst = generic_subst_swap(generic_subst_make(def, args, arg_count))
 	if (generic_struct_tree_ready(def) && (generic_defs[def].sum_type == 0)):
 		# S2.3: the same record from the captured fields
@@ -885,6 +889,7 @@ int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
 		free(generic_subst_swap(old_subst))
 		generic_tree_types = generic_tree_types + 1
 		generic_struct_instance_note(def, args, arg_count, tree_index)
+		ns_scope_restore(&ns_saved)
 		return tree_index
 	char* save = generic_reparse_save()
 	generic_reparse_start(def)
@@ -907,6 +912,7 @@ int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
 	free(generic_subst_swap(old_subst))
 	generic_reparse_restore(save)
 	generic_struct_instance_note(def, args, arg_count, type_index)
+	ns_scope_restore(&ns_saved)
 	return type_index
 
 

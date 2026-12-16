@@ -503,4 +503,10 @@ void statement_impl():
 
 
 void statement():
+	# The statement's own indentation bounds cross-line call tails
+	# (compiler/tokenizer.w, newline_starts_statement); restored after,
+	# so an inline expansion's statements leave the caller's intact.
+	int outer_line_tab = statement_line_tab
+	statement_line_tab = tab_level + 1
 	analysis_run(cast(int, statement_impl), 0)
+	statement_line_tab = outer_line_tab

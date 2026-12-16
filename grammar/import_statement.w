@@ -190,9 +190,13 @@ int import_plain_imported(char* file_path):
 # its own aliases.
 int import_hidden_alias_base
 int import_hidden_plain_base
+int* import_hidden_namespace_scope
 
 
 void import_scope_hide(char* definition_file):
+	# Namespaces and 'using' never reach a re-parsed generic body
+	if (import_hidden_namespace_scope == 0): import_hidden_namespace_scope = cast(int*, malloc(3 * __word_size__))
+	ns_scope_hide(import_hidden_namespace_scope)
 	import_hidden_alias_base = import_alias_base
 	import_hidden_plain_base = import_plain_base
 	if ((filename != 0) && (definition_file != 0) && (strcmp(filename, definition_file) == 0)): return
@@ -201,6 +205,7 @@ void import_scope_hide(char* definition_file):
 
 
 void import_scope_restore():
+	ns_scope_restore(import_hidden_namespace_scope)
 	import_alias_base = import_hidden_alias_base
 	import_plain_base = import_hidden_plain_base
 

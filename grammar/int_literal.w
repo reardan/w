@@ -77,6 +77,24 @@ int int_literal_wrap32(int n):
 	return (n << spare) >> spare
 
 
+# A decimal literal from 2147483648 to 4294967295 wraps to a negative
+# 32-bit value on every target (2166136261 is -2128831035 even on x64,
+# and '0 - 2147483648' is +2147483648 there), the decimal twin of the
+# hex bit-31 rule above, which used to pass silently. Warn the same
+# way, with the same cast(int, ...) escape hatch. A literal decoded
+# together with its own '-' sign (int_literal's negative path) is in
+# range at exactly -2147483648; in an ordinary expression the unary
+# minus applies after the wrap, so '-2147483648' warns there (it is
+# +2147483648 on x64: write '-2147483647 - 1').
+# Literal values stay 32-bit: the 32-bit self-host defines them, and
+# typed literals are type_system_p0 milestone 1.
+void int_literal_decimal_wrap_check(int n, int negative):
+	if (cast_context): return
+	if (((n >> 31) & 1) == 0): return
+	if (negative && (int_literal_wrap32(n) == int_literal_wrap32(0 - n))): return
+	warning(c"warning: decimal integer literal is above 2147483647 and wraps to a negative int on every target; use cast(int, ...) if the bit pattern is intended")
+
+
 # Decode the current numeric token without emitting code or consuming it.
 # Shared by the streaming primary rule and the committed AST literal pass.
 int int_literal_value(int negative):
@@ -109,6 +127,7 @@ int int_literal_value(int negative):
 	while (token[i]):
 		n = (n << 1) + (n << 3) + token[i] - '0'
 		i = i + 1
+	int_literal_decimal_wrap_check(n, negative)
 
 	# Handle negative
 	if (negative): n = 0 - n

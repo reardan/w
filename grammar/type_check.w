@@ -73,6 +73,67 @@ void lit_note(int value, int negative):
 	lit_note_negative = negative
 
 
+# Address-of note: '&lvalue' yields an untyped word (the constant
+# pseudo-type), so an index on it would stride bytes. The note keeps the
+# operand's type while nothing has been emitted after the '&', so
+# '(&arr[0])[4]' and '(c ? &a : &b)[0]' index whole elements of that type
+# (grammar/postfix_expr.w). addr_note_codepos holds codepos + 1 (0 =
+# none); addr_note_serial bounds the note to the next two tokens (a
+# group's ')' and the accepted '['), so a later fold that rewinds
+# codepos cannot revive it.
+int addr_note_pointee
+int addr_note_codepos
+int addr_note_serial
+
+
+# The element type that '&' of an lvalue of this type points to, or -1
+# when there is none to keep (values, containers, arrays).
+int address_pointee_type(int type):
+	if ((type < 0) || (type == 3) || (type == 4) || type_is_value(type)): return -1
+	int real = type_unqualified(type)
+	if (type_is_array(real) || type_is_slice(real) || type_is_buffer(real)): return -1
+	if (type_is_map(real) || type_is_set(real) || type_is_list(real) || type_is_string(real)): return -1
+	if (type_get_size(real) <= 0): return -1
+	return real
+
+
+void addr_note(int pointee):
+	addr_note_pointee = pointee
+	addr_note_serial = token_serial
+	addr_note_codepos = 0
+	if (pointee >= 0): addr_note_codepos = codepos + 1
+
+
+# The noted pointee when the expression that just finished was that '&'
+# (or a conditional of two matching ones), else -1.
+int addr_note_current():
+	if (addr_note_codepos != codepos + 1): return -1
+	if (token_serial > addr_note_serial + 2): return -1
+	return addr_note_pointee
+
+
+# 1 when an index on a value of this type is a mistake rather than the
+# legacy byte index of an untyped word: a sized integer, char, bool or
+# float that is no pointer ('int32* p; p[0][0]' indexed the int32 as an
+# address and segfaulted). Word-sized 'int'/'uint', the constant
+# pseudo-type and records keep their existing meaning.
+int index_base_rejected(int type):
+	if ((type == -1) || (type == 3)): return 0
+	int real = type_unqualified(type_real(type))
+	if ((real < 0) || (type_get_pointer_level(real) > 0)): return 0
+	if (type_float_kind(real)): return 1
+	char* name = type_get_name(real)
+	if ((strcmp(name, c"char") == 0) || (strcmp(name, c"bool") == 0) || (strcmp(name, c"byte") == 0)): return 1
+	if ((strcmp(name, c"int8") == 0) || (strcmp(name, c"int16") == 0) || (strcmp(name, c"int32") == 0) || (strcmp(name, c"int64") == 0)): return 1
+	if ((strcmp(name, c"uint8") == 0) || (strcmp(name, c"uint16") == 0) || (strcmp(name, c"uint32") == 0) || (strcmp(name, c"uint64") == 0)): return 1
+	return 0
+
+
+void index_base_check(int type):
+	if (index_base_rejected(type)):
+		error3(c"cannot index a value of type '", type_get_name(type_unqualified(type_real(type))), c"'; only pointers, arrays and containers take [index]")
+
+
 void type_error_at(char* message, int at_line_number, int at_diag_line, int at_diag_column, char* at_token):
 	int saved_line_number = line_number
 	int saved_diag_line = diag_token_line
