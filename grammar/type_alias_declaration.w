@@ -41,9 +41,10 @@ int type_alias_declaration():
 			int checked = accept(c"[")
 			list[char*] binders = 0
 			if (checked):
+				type_safe_trees_note()
 				if ((ast_retain_mode == 0) || (retained_semantic_mode == 0) || (type_safe_entrypoint == 0)):
 					error(c"checked function contracts require the retained checked frontend")
-				type_safe_used = 1
+				type_safe_note()
 				binders = new list[char*]
 				while (accept(c"]") == 0):
 					if (binders.length): expect(c",")

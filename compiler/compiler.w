@@ -117,6 +117,84 @@ void missing_file_reset(char* path):
 	if (token == 0): token = path
 
 
+# D2 (docs/projects/compiler_performance.md §16): keeping or releasing the
+# program's syntax trees.
+#
+# A plain command-line compile releases each function body's retained nodes
+# once the body is lowered (retained_release_mode, compiler/retained_ast.w)
+# and records no semantic snapshot for it. Only one consumer reads those
+# afterwards without having asked for them up front: the ownership checker,
+# which runs at the end of any program that uses a checked pointer, a scoped
+# defer, a function contract or an outlives clause, with or without --safe,
+# and needs every body of the program. Such a use cannot be seen coming (it
+# may sit in the last import), so the first one re-executes the compiler
+# with the same arguments and an internal first argument that makes the
+# second run keep everything, exactly as --keep-trees does. The second run
+# discards its output up to the same point, so nothing prints twice.
+#
+# Releasing therefore needs a way to run this executable again
+# (/proc/self/exe: Linux and Android hosts) and the original arguments
+# (compiler_main records them; an embedder calling link_impl itself never
+# releases). A source that cannot be read twice is handled where it is
+# opened: release_unseekable_source.
+int keep_trees_flag
+int compiler_restart_argc
+int compiler_restart_argv
+# This process is the second run described above.
+int compiler_restarted
+# The runtime prelude is compiled; the sources opened since.
+int release_application
+int release_application_sources
+
+
+int restart_possible():
+	if (compiler_restart_argv == 0): return 0
+	int fd = open(c"/proc/self/exe", 0, 0)
+	if (fd < 0): return 0
+	close(fd)
+	return 1
+
+
+# type_safe_hook (compiler/type_table.w): the program needs its syntax trees.
+# The second run is back at the point where the first one restarted, and is
+# heard from here on; the first run restarts.
+void keep_trees_required(int unused):   # coverage: exempt the process is replaced before its counters are written
+	type_safe_hook = 0
+	if (diag_muted):
+		diag_mute_end()
+		return
+	if (retained_release_mode == 0): return
+	diag_flush()
+	char* exe = cast(char*, malloc(4096))
+	int length = readlink(c"/proc/self/exe", exe, 4095)
+	if (length > 0):
+		exe[length] = 0
+		int count = compiler_restart_argc
+		char** vector = cast(char**, malloc((count + 2) * __word_size__))
+		char** original = cast(char**, compiler_restart_argv)
+		vector[0] = original[0]
+		vector[1] = c"--restart-keeping-trees"
+		for k in range(1, count): vector[k + 1] = original[k]
+		vector[count + 1] = 0
+		execve(exe, vector, env_current())
+	error(c"checked pointers need the program's syntax trees, and the compiler could not run itself again to keep them: pass --keep-trees")
+
+
+# A source that is not a regular file (a pipe, /dev/stdin) cannot be read by
+# a second run once this one has read it. As the first application source it
+# only means keeping the trees after all, as --keep-trees would. Later,
+# bodies are already released, so the compile restarts here, before a byte
+# of it is read, whether or not anything will need the trees.
+void release_unseekable_source():
+	if (release_application_sources > 0):
+		keep_trees_required(0)
+		return
+	if (retained_release_mode == 0): return
+	retained_release_mode = 0
+	type_safe_hook = 0
+	if (release_application): retained_semantic_mode = 1
+
+
 int compile_attempt(char* fn):
 	# The caller owns fn and frees it after a failed attempt, so a
 	# failure must not leave the global filename pointing at it: the
@@ -132,6 +210,9 @@ int compile_attempt(char* fn):
 	# recognises it by address on every statement (code_generator/dwarf.w,
 	# #714). fn itself stays owned by the caller.
 	filename = debug_source_intern(fn)
+	if (retained_release_mode || diag_muted):
+		if (seek(file, 0, 1) < 0): release_unseekable_source()
+	if (release_application): release_application_sources = release_application_sources + 1
 	script_profile_note_open(filename)
 	if (ast_retain_mode):
 		int source = retained_source_begin(filename)
@@ -1064,6 +1145,11 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--stats") == 0):
 		if (apply): stats_mode = 1
 		return 1
+	# --keep-trees: keep every function body's syntax tree and semantic
+	# records for the whole compile, as every compile did before D2.
+	if (strcmp(arg, c"--keep-trees") == 0):
+		if (apply): keep_trees_flag = 1
+		return 1
 	# --memory-profile[=<depth>[,<rows>]]: what each allocation site held
 	# when the heap was largest (lib/malloc_profile.w), printed to stderr
 	# when the compile ends. A site is a chain of <depth> callers (default
@@ -1263,6 +1349,7 @@ void help_shared_options():
 	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable")
 	println(c"  --syscall-abi=vmcall   emit an x64 static KVM cell executable")
 	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
+	println(c"  --keep-trees     keep every function's syntax tree until the compile ends (default: released once lowered)")
 	println(c"  --stats-selfcheck     cross-check every symbol lookup against a linear scan")
 	println(c"  --no-regs, -O0        keep every local on the stack (no register promotion)")
 	println(c"  --no-cond-branch      materialize &&/||/! in conditions (no branch-on-flags chains); -O0 too")
@@ -1604,6 +1691,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	analysis_mode = 0
 	analysis_errors = 0
 	retained_clear()
+	keep_trees_flag = 0
+	retained_release_counts = 0
 	ast_retain_mode = retained_query_mode
 	# P1.4: every compile takes the AST front end unless --streaming.
 	ast_expressions_mode = 2
@@ -1802,6 +1891,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 				ast_only_flag = *flag_arg
 			# The memory profile covers the runtime and every input too.
 			if (starts_with(*flag_arg, c"--memory-profile")): link_option(*flag_arg, 1)
+			# So does keeping the trees.
+			if (strcmp(*flag_arg, c"--keep-trees") == 0): link_option(*flag_arg, 1)
+			# --stats counts the runtime's released statements as well.
+			if (strcmp(*flag_arg, c"--stats") == 0): retained_release_counts = 1
 			# --no-asm covers the runtime and every input, whatever its position
 			if (strcmp(*flag_arg, c"--no-asm") == 0): link_option(*flag_arg, 1)
 			# Register promotion is whole-program too: the auto-imported
@@ -1858,6 +1951,25 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		ast_expressions_mode = 0
 		ast_retain_mode = 0
 		ast_emit_retained_mode = 0
+	# D2: release lowered function bodies unless something asked for the
+	# trees (--safe, --ast-retain and the tree query set the semantic mode
+	# above), recovery may revisit them (check --all-errors), or this
+	# process could not restart to get them back (keep_trees_required).
+	retained_release_mode = 0
+	retained_release_depth = 0
+	retained_released_bodies = 0
+	retained_released_statements = 0
+	retained_node_peak = 0
+	release_application = 0
+	release_application_sources = 0
+	type_safe_hook = 0
+	if (compiler_restarted):
+		compiler_restarted = 0
+		diag_mute_begin()
+		type_safe_hook = cast(int, keep_trees_required)
+	else if (ast_retain_mode && (retained_semantic_mode == 0) && (keep_trees_flag == 0) && (analysis_requested == 0) && restart_possible()):
+		retained_release_mode = 1
+		type_safe_hook = cast(int, keep_trees_required)
 	# --import-root is whole-program: the roots must be known before the
 	# auto-imported container runtime below resolves its first import
 	if (elf_object):
@@ -1951,7 +2063,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	safe_trust_sources(0)
 	# Application semantic records are required even without --safe: a later
 	# imported signature may introduce checked pointers into an earlier body.
-	if (ast_retain_mode): retained_semantic_mode = 1
+	# D2: a compile that releases its bodies records none; the first checked
+	# construct restarts it with them (keep_trees_required).
+	if (ast_retain_mode && (retained_release_mode == 0)): retained_semantic_mode = 1
+	release_application = 1
 	analysis_mode = analysis_requested
 
 	output_fd = 1 /* default: write the ELF to stdout */
@@ -2053,6 +2168,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# (structures/prelude.w and friends), and would otherwise warn on
 	# every --bool-ops check of any file regardless of what that file
 	# itself contains.
+	# D2: a restarted compile is past its restart point by now.
+	diag_mute_end()
 	int bool_ops_finish_saved = check_bool_ops_mode
 	check_bool_ops_mode = 0
 	int safe_runtime_source_start = 0
@@ -2072,6 +2189,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	ptx_finish_cubin()
 
 	if (type_error_count > 0): return 1
+	# D2: the checker reads every body. A construct that selects it without
+	# type_safe_note() would have it read bodies that were released.
+	if (retained_release_mode && type_safe_used): error(c"internal error: a checked construct did not keep the program's syntax trees (compile with --keep-trees and report this)")
 	safe_check_finish()
 	type_safe_entrypoint = 0
 	# A called-but-bodiless prototype fails only a real compile, never
@@ -2177,6 +2297,11 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		print_error(c"\nRetained arena bytes: ")
 		print_error(itoa(retained_arena_used()))
 		print_error(c"\n")
+		# D2: what the release left out of the three counts above.
+		if (retained_release_mode):
+			print_int0(c"Released function bodies: ", retained_released_bodies)
+			print_int0(c" peak AST nodes: ", retained_node_peak)
+			print_error(c"\n")
 	if (stats_mode && ast_expressions_mode):
 		print_error(c"AST expressions: ")
 		print_error(itoa(ast_expressions_emitted))

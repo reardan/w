@@ -1,6 +1,6 @@
 # wbench baseline: <workload> <sym_lookup calls> <records visited> <output bytes> <best ms> <heap high-water kB> <peak RSS kB>
 # Regenerate with: bin/wbench --write-baseline <this file> (docs/testing.md)
-prelude 5796 4977 131424 100 8989 10152
-sym1000 8795 6976 246112 200 14050 15344
-sym4000 17795 12976 594272 331 33173 32424
-self 163904 151645 3463156 2705 254621 248808
+prelude 5796 4977 131424 100 4538 5444
+sym1000 8795 6976 246112 200 6050 7188
+sym4000 17795 12976 594272 331 14612 14532
+self 164819 152472 3479708 2705 43575 40776

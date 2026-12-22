@@ -23,6 +23,18 @@ export int compiler_main(int argc, int argv):
 	# A library call bypasses lib.lib._main, so capture its environment here.
 	environ_ptr = argv + (argc + 1) * __word_size__
 	verbosity = -1
+	# D2: the second run of a compile that restarted itself to keep its
+	# syntax trees (compiler/compiler.w, keep_trees_required). Drop the
+	# marker so every dispatch below sees the original arguments.
+	if (argc >= 2):
+		char** restart_arg = argv + __word_size__
+		if (strcmp(*restart_arg, c"--restart-keeping-trees") == 0):
+			compiler_restarted = 1
+			char** restart_slots = cast(char**, argv)
+			for k in range(1, argc): restart_slots[k] = restart_slots[k + 1]
+			argc = argc - 1
+	int original_argc = argc
+	int original_argv = argv
 	# Record the raw argv[0] before any argument shifting below:
 	# compile_relative_path's last-resort search derives the compiler
 	# binary's own directory from it (compiler/compiler.w,
@@ -56,6 +68,9 @@ export int compiler_main(int argc, int argv):
 		if (strcmp(*first_arg, c"reduce") == 0): return reduce_main(argc, argv)
 		if (strcmp(*first_arg, c"inspect") == 0): return inspect_main(argc, argv)
 		int subcommand = subcommand_of(*first_arg)
+		# A compile or an analysis of these arguments can be run again.
+		compiler_restart_argc = original_argc
+		compiler_restart_argv = original_argv
 		if (subcommand == 1): return check_main(argc, argv)
 		if (subcommand == 2): return deps_main(argc, argv)
 		if (subcommand == 3): return symbols_main(argc, argv)
@@ -66,6 +81,8 @@ export int compiler_main(int argc, int argv):
 			# that disagrees with either.
 			println(c"w 0.3.0")
 			return 0
+	compiler_restart_argc = original_argc
+	compiler_restart_argv = original_argv
 	return link(argc, argv)
 
 # wbuild: library=wcompiler kind=shared arch=x64

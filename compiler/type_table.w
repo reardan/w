@@ -35,6 +35,25 @@ struct type_rec:
 list[int] type_records
 int type_safe_entrypoint
 int type_safe_used
+# D2: called (with 0) at the first construct that needs the whole program's
+# syntax trees: a checked pointer type, a scoped defer, a function contract
+# or an outlives clause. The command-line driver installs it while it is
+# releasing lowered function bodies (compiler/compiler.w,
+# keep_trees_required); it is 0 for every other user of this table.
+int type_safe_hook
+
+type __type_safe_hook_callback = fn(int) -> void
+
+
+# The ownership checker walks every retained body at the end of the compile,
+# so whoever is discarding bodies has to hear about this first.
+void type_safe_trees_note():
+	if (type_safe_hook != 0): (cast(__type_safe_hook_callback*, type_safe_hook))(0)
+
+
+void type_safe_note():
+	type_safe_trees_note()
+	type_safe_used = 1
 
 # Name -> index of the FIRST record carrying that name, which is what
 # type_lookup returns. Names are not unique here: pointer records store
@@ -620,7 +639,7 @@ int type_get_safe_lifetime(int target, int kind, char* lifetime):
 	if ((lifetime != 0) && ((kind != 1) && (kind != 9))):
 		for i in range(strlen(lifetime)):
 			if (lifetime[i] == ','): error(c"multiple lifetime labels require a borrowed aggregate")
-	type_safe_used = 1
+	type_safe_note()
 	target = type_unqualified(target)
 	if (((kind == 1) || (kind == 9)) && (lifetime != 0)):
 		int element = type_lookup_previous_pointer(target)
@@ -689,7 +708,7 @@ int type_get_safe_slice(int element, char* lifetime, int access_kind = 2):
 	if (lifetime != 0):
 		for i in range(strlen(lifetime)):
 			if (lifetime[i] == ','): error(c"multiple lifetime labels require a borrowed aggregate")
-	type_safe_used = 1
+	type_safe_note()
 	element = type_unqualified(element)
 	for i in range(type_records.length):
 		type_rec* old = type_record(i)
@@ -743,7 +762,7 @@ int type_is_safe_record(int type):
 int type_get_safe_record_kind_at(int base, char* lifetime, int kind, int depth, int* remaining):
 	*remaining = *remaining - 1
 	if ((depth > 32) || (*remaining < 0)): error(c"safe: borrowed aggregate shape is too deeply nested")
-	type_safe_used = 1
+	type_safe_note()
 	int record_kind = type_kind_safe_record
 	if (kind == 3): record_kind = type_kind_safe_recordmut
 	base = type_unqualified(base)

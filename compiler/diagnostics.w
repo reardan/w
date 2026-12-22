@@ -221,6 +221,46 @@ void diag_flush():
 		diag_out_buffer_pos = 0
 
 
+# D2 (compiler/compiler.w, keep_trees_required): a compile that restarted
+# itself to keep the program's syntax trees repeats everything the first
+# attempt already printed, so its stdout and stderr go to /dev/null until it
+# is back at the point of the restart. The saved descriptors are fresh
+# numbers taken from three opens, so no fixed number is assumed free.
+int diag_muted
+int diag_muted_out
+int diag_muted_err
+
+
+void diag_mute_begin():
+	if (diag_muted): return
+	int out = open(c"/dev/null", 1, 0)
+	int err = open(c"/dev/null", 1, 0)
+	int sink = open(c"/dev/null", 1, 0)
+	if ((out < 0) || (err < 0) || (sink < 0)):
+		if (out >= 0): close(out)
+		if (err >= 0): close(err)
+		if (sink >= 0): close(sink)
+		return
+	dup2(1, out)
+	dup2(2, err)
+	dup2(sink, 1)
+	dup2(sink, 2)
+	close(sink)
+	diag_muted_out = out
+	diag_muted_err = err
+	diag_muted = 1
+
+
+void diag_mute_end():
+	if (diag_muted == 0): return
+	diag_flush()
+	dup2(diag_muted_out, 1)
+	dup2(diag_muted_err, 2)
+	close(diag_muted_out)
+	close(diag_muted_err)
+	diag_muted = 0
+
+
 void diag_write_cstr(char* s):
 	int len = strlen(s)
 	diag_out_ensure(len)

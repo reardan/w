@@ -917,3 +917,136 @@ Two more were found and left:
 - **`rs_scan_body` is 1.8 G in both modes**, the register allocator's
   pre-scan of each function body. It is the largest single item left
   and has not been looked at.
+
+## 16. Releasing the trees (2026-12-22)
+
+§14 found the retained forest and the ownership checker's semantic
+records holding 83% of the self-compile's 261 MB, for readers that do
+not run in an ordinary compile. Unit D2 of
+docs/projects/rust_gap_plan.md removes both from that compile.
+
+### What a plain compile does now
+
+- **A function body's nodes are released when the body is lowered.**
+  `ast_function_body` (`grammar/ast_function.w`) captures the forest's
+  high-water mark after it opens the function node
+  (`retained_body_begin`, `code_generator/retained_emit.w`) and retracts
+  to it after the node is closed (`retained_body_end`), with the same
+  `retained_rollback` a failed REPL entry uses. The function node
+  itself stays, so the declaration that adopts it still finds it. The
+  arena's chunks and the node ID table are reused by the next function:
+  the forest holds 21,087 nodes at most (the largest body plus the
+  17,169 top-level nodes) where it held 543,827.
+- **No semantic records are built.** `link_impl` leaves
+  `retained_semantic_mode` off for the application sources too.
+- A body is kept when it cannot be retracted safely: a nested body
+  (a generic instance or a lambda compiled inside another function is
+  released with the outermost one), a body during which a source was
+  opened (an on-demand runtime import: its nodes lie inside the range),
+  and a body with a statement walk that has not run. The script-mode
+  `main` and `kernel` bodies are not released at all.
+
+`--stats` prints `Released function bodies: N peak AST nodes: M` under
+the retained-node counts when the compile released. Its `Immediate
+statements:` line counts statement nodes, so under `--stats` each
+released body's statements are counted just before the release
+(`retained_released_statements`); a compile without `--stats` skips the
+count.
+
+### Who still needs the trees
+
+The consumers of the forest after lowering, and what each one gets:
+
+| Reader | What it needs | What happens |
+| --- | --- | --- |
+| `--safe` | Every application body and its semantic records, at the end of the compile (`safe_check_finish`) | The flag sets `retained_semantic_mode` before the first file; the compile keeps everything, as before |
+| The ownership checker without `--safe` | The same, as soon as the program uses a checked pointer type, a scoped `defer:`, a `fn[...]` contract or a `where` clause, which can be in the last import | See "The restart" below |
+| `w tree` (`compiler/retained_query.w`), `tools/wllvm.w` | The whole forest | They set `retained_query_mode`; kept |
+| `--ast-retain` | An explicit request | Kept |
+| `check --all-errors` | Recovery rolls the forest back to a checkpoint and continues | Kept |
+| The REPL, `wdbg`, `bin/wdbg`, the embedding API (`repl/embed.w`) | Their own retaining sessions | They do not go through `compiler_main`'s compile path, which is the only place that turns the release on; kept |
+| `check`, `deps`, `symbols`, `defhash` | Diagnostics, the import list, the symbol and type tables: none of them reads the forest | Released |
+| The inliner, generic instantiation, rotated loops, deferred statements | Source text: the retained copy of each file's bytes, not nodes | Unaffected; the source copies are not released |
+| `--keep-trees` | The pre-D2 behaviour, for comparing | Kept |
+
+### The restart
+
+The ownership checker is the one reader that cannot be known in
+advance. `type_safe_note` (`compiler/type_table.w`) is called at every
+construct that selects it; while bodies are being released it calls
+`keep_trees_required` (`compiler/compiler.w`), which runs the compiler
+again (`execve` of `/proc/self/exe` with the same arguments and an
+internal first argument). The second run keeps everything and sends its
+stdout and stderr to `/dev/null` until it is back at the same
+construct, so each diagnostic prints once and the image is the one a
+`--keep-trees` compile writes. Such a program pays for its prefix twice
+and holds its whole forest, as every program did before.
+
+Three limits follow from that mechanism:
+
+- **Linux and Android hosts only.** Without `/proc/self/exe` (macOS,
+  Windows and wasm hosts) the compile keeps its trees. Next step for
+  macOS: the path from `lib/__arch__/arm64_darwin/self_exe.w`, tested
+  on a Mac.
+- **A source that is not a regular file** (`/dev/stdin`, a pipe) can
+  only be read once. As the first application source it makes the
+  compile keep its trees from the start. Opened later, the compile
+  restarts right there, before reading it.
+- **Embedders never restart.** `link_impl` releases only when
+  `compiler_main` recorded the process's arguments.
+
+`tests/keep_trees_test.w` pins this from outside: same image and same
+diagnostics with and without `--keep-trees`, a warning before the first
+checked construct printed once, the checker's rejection still reported,
+and both pipe cases.
+
+### Result
+
+`bin/wv2 x64 --quiet w.w` (115,204 lines, 282 files), `bin/wv2` being
+the stage the pinned seed builds. Instructions are callgrind's; the
+"before" column is §15's table, measured before that section's fixes.
+
+| Mode | Instructions before | After D2 | Change |
+| --- | --- | --- | --- |
+| Default | 20,279,952,534 | 16,061,916,905 | -20.8% |
+| `check` | 19,094,617,762 | 14,868,932,983 | -22.1% |
+| `-O0` | 17,844,000,486 | 13,972,092,245 | -21.7% |
+| `--streaming` | 13,105,877,490 | 12,137,948,438 | -7.4% (§15's fixes) |
+
+The tree front end now costs 3,923,968,467 instructions more than
+streaming (32%), down from 7,174,075,044 (55%).
+
+| | Before | After D2 |
+| --- | --- | --- |
+| Heap high-water mark (`--stats`) | 261,058,976 bytes | 43,340,688 bytes |
+| Peak RSS | 243 to 249 MB | 40 MB |
+| Retained AST nodes at the end | 543,827 | 17,169 |
+| Retained arena | 166,964,520 bytes | 3,159,528 bytes (5 chunks at the peak) |
+
+The target was under 80 MB. `tools/wbench_budgets.txt` now holds the
+self-compile to 47,500 kB of heap, 44,500 kB of RSS and 7,250 lines per
+10^9 instructions: each about 9% from the measurement, so that a 10%
+regression fails.
+
+### What holds the remaining 41 MB
+
+`--memory-profile=8,100000` on the same compile (41,422,896 bytes at
+the peak):
+
+| Bytes at peak | Share | What |
+| --- | --- | --- |
+| 7,853,264 | 19.0% | A copy of every source file read, and its line starts (`retained_source_window`): what generics, the inliner and rotated loops re-read |
+| 7,440,808 | 18.0% | DWARF line, block and local tables |
+| 5,802,344 | 14.0% | Expression arena slabs |
+| 5,243,120 | 12.7% | The retained arena: five 1 MB chunks, the top-level nodes plus the largest body |
+| 4,194,880 | 10.1% | Code buffer |
+| 4,094,256 | 9.9% | Symbol table and its name index |
+| 1,783,232 | 4.3% | 55,726 small blocks allocated by `emit_block_ast_walk` and never freed |
+| 1,354,808 | 3.3% | Interned spellings |
+| 3,656,184 | 8.8% | Everything else |
+
+None of these grows with the number of nodes any more. The next
+candidates, should the ceiling need to come down further, are the
+source copies (a file whose last generic, inline candidate and loop
+have been compiled is not read again), the DWARF tables in modes that
+write no image, and the leaked block records.

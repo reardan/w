@@ -489,6 +489,9 @@ char* partial_output_path
 
 
 void error(char* s):
+	# A restarted compile never fails before its restart point; if it does,
+	# the failure must still be seen.
+	diag_mute_end()
 	if (partial_output_path != 0):
 		unlink(partial_output_path)
 		partial_output_path = 0

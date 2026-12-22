@@ -407,6 +407,7 @@ int* function_lifetime_identity(int* parameters, int result, int count):
 
 int* function_lifetime_order_types(int* parameters, int result, int count):
 	if (accept(c"where") == 0): return 0
+	type_safe_trees_note()
 	if ((ast_retain_mode == 0) || (retained_semantic_mode == 0) || (type_safe_entrypoint == 0)):
 		error(c"outlives clauses require the retained checked frontend")
 	if (count > sym_max_param_slots): error(c"outlives clauses support at most 10 parameters")

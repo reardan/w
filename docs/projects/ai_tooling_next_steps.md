@@ -1897,3 +1897,26 @@ at the formatting gate. Workaround: wrap the whole condition,
 `if ((a < b) || (a >= b)):`. Direction: let `w.pg`'s paren-free
 condition start with a parenthesised operand, and report the error at
 the line where the statement starts.
+
+## One timeout ends a `./wbuild tests` run (2026-12-22, #940)
+
+`./wbuild tests` stops at the first failed target unless `--keep-going` is
+passed. On a machine shared with other builds (load average above 20),
+`html_fragment_upstream_test` failed on its own 20 s Python subprocess
+timeout after 95 minutes, and the run ended with "1223 of 2057 targets
+not attempted". Nothing in the summary says that the remaining targets
+would have run with `--keep-going`, or that a rerun reuses the cached
+passes. Direction: name the flag in the "stopped early" line, and make
+`tests` (the pre-merge umbrella, where the full list of failures is the
+point) keep going by default.
+
+## `wtest changed` selects residue rules only for hot compiler files (2026-12-22, #940)
+
+For a diff of `compiler/symbol_table.w`, `compiler/type_table.w` and
+`compiler/ivopt.w`, `bin/wtest changed` printed the residue targets
+(`verify`, `parser_generator_w_test`, ...) and no unit target that
+exercises those tables, so the focused set had to be picked by hand from
+names. Its first run after a build also took more than ten minutes on a
+loaded machine while it filled `bin/.wtest_deps_cache`. Direction: let
+files under `compiler/` select the targets whose roots import them
+directly (`type_table_test`, `symbols_test`, `ivopt_test`).
