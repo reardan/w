@@ -66,6 +66,7 @@ module structures/bitset.w
 module structures/deque.w
 module structures/heap.w
 module structures/json.w
+module structures/json_scan.w
 module structures/json_codec.w
 
 # Runtime: the auto-imported container closure (structures/hash_table.w,

@@ -34,6 +34,14 @@ Parsed trees own their children; call json_free() on the root. Objects are backe
 built-in map, which iterates in insertion order, so serialization preserves
 the order keys were set (and a parse -> stringify round trip preserves the
 source's member order).
+
+The scanner half (whitespace, literals, escapes, the number grammar)
+lives in structures/json_scan.w, written once and instantiated here with
+the parser's char* input; structures/json_checked.w instantiates the
+same scanners with checked slices for programs compiled under --safe
+(docs/projects/safe_mode_adoption.md). This file stays raw: it is part
+of the compiler's own import graph, and the value tree needs constructs
+the checked subset does not have yet.
 */
 import lib.lib
 import lib.assert
@@ -41,6 +49,7 @@ import lib.container
 import structures.string
 import lib.float_text
 import structures.__arch__.json_float64
+import structures.json_scan
 
 
 struct json_value:
@@ -262,40 +271,13 @@ void json_fail(json_parser* p):
 	p.ok = 0
 
 
-int json_is_space(int c):
-	return (c == ' ') | (c == '\n') | (c == '\r') | (c == '\t')
-
-
-int json_is_digit(int c):
-	return (c >= '0') & (c <= '9')
-
-
-# Native int limits, computed by shifting a 1 into the sign bit so the
-# same code is right on the 32-bit and 64-bit targets.
-int json_int_min():
-	int low = 1
-	while (low > 0): low = low << 1
-	return low
-
-
-int json_int_max():
-	return 0 - (json_int_min() + 1)
-
-
-int json_hex_value(int c):
-	if ((c >= '0') && (c <= '9')): return c - '0'
-	if ((c >= 'a') && (c <= 'f')): return c - 'a' + 10
-	if ((c >= 'A') && (c <= 'F')): return c - 'A' + 10
-	return -1
-
-
 void json_append_hex_digit(string_builder* out, int value):
 	if (value < 10): string_append_char(out, '0' + value)
 	else: string_append_char(out, 'a' + value - 10)
 
 
 void json_skip_ws(json_parser* p):
-	while (json_is_space(p.input[p.index])): p.index = p.index + 1
+	p.index = json_scan_ws(p.input, p.index)
 
 
 int json_take(json_parser* p, int c):
@@ -320,6 +302,17 @@ int json_match(json_parser* p, char* word):
 	return 1
 
 
+# Consumes literal `word` (json_word_true() and friends) at p.index, or
+# fails the parse and leaves p.index where it was.
+int json_take_word(json_parser* p, int word):
+	int end = json_scan_word(p.input, p.index, word)
+	if (end < 0):
+		json_fail(p)
+		return 0
+	p.index = end
+	return 1
+
+
 char* json_take_string_data(string_builder* s):
 	char* data = s.data
 	free(s)
@@ -329,12 +322,7 @@ char* json_take_string_data(string_builder* s):
 # The four hex digits of a \uXXXX escape starting at input[at], or -1 on
 # a bad digit. Reads sequentially, so it never looks past a terminator.
 int json_hex4(json_parser* p, int at):
-	int value = 0
-	for i in range(4):
-		int digit = json_hex_value(p.input[at + i])
-		if (digit < 0): return -1
-		value = value * 16 + digit
-	return value
+	return json_scan_hex4(p.input, at)
 
 
 # Decode one \uXXXX escape with p.index at the 'u'. A high surrogate
@@ -343,37 +331,17 @@ int json_hex4(json_parser* p, int at):
 # p.index on the last consumed hex digit (the caller's loop advances past
 # it) and returns the code point, or -1 when the escape is malformed.
 int json_parse_u_escape(json_parser* p):
-	int unit = json_hex4(p, p.index + 1)
-	if (unit < 0): return -1
+	int escape = json_scan_u_escape(p.input, p.index)
+	if (escape < 0): return -1
 	p.index = p.index + 4
-	if ((unit < 0xd800) || (unit > 0xdfff)):
-		return unit
-	if (unit >= 0xdc00): return 0xfffd
-	# Nested so a string ending right after the escape never reads past
-	# the NUL terminator.
-	if (p.input[p.index + 1] == '\\'):
-		if (p.input[p.index + 2] == 'u'):
-			int low = json_hex4(p, p.index + 3)
-			if ((low >= 0xdc00) && (low <= 0xdfff)):
-				p.index = p.index + 6
-				return 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00)
-	return 0xfffd
+	if (escape >= json_escape_pair()):
+		p.index = p.index + 6
+		return escape - json_escape_pair()
+	return escape
 
 
 void json_append_utf8(string_builder* out, int cp):
-	if (cp < 0x80): string_append_char(out, cp)
-	else if (cp < 0x800):
-		string_append_char(out, 0xc0 | (cp >> 6))
-		string_append_char(out, 0x80 | (cp & 63))
-	else if (cp < 0x10000):
-		string_append_char(out, 0xe0 | (cp >> 12))
-		string_append_char(out, 0x80 | ((cp >> 6) & 63))
-		string_append_char(out, 0x80 | (cp & 63))
-	else:
-		string_append_char(out, 0xf0 | (cp >> 18))
-		string_append_char(out, 0x80 | ((cp >> 12) & 63))
-		string_append_char(out, 0x80 | ((cp >> 6) & 63))
-		string_append_char(out, 0x80 | (cp & 63))
+	for k in range(json_utf8_length(cp)): string_append_char(out, json_utf8_byte(cp, k))
 
 
 char* json_parse_string_raw(json_parser* p):
@@ -396,15 +364,7 @@ char* json_parse_string_raw(json_parser* p):
 				json_fail(p)
 				string_free(out)
 				return 0
-			if (c == '"'): string_append_char(out, '"')
-			else if (c == '\\'): string_append_char(out, '\\')
-			else if (c == '/'): string_append_char(out, '/')
-			else if (c == 'b'): string_append_char(out, 8)
-			else if (c == 'f'): string_append_char(out, 12)
-			else if (c == 'n'): string_append_char(out, '\n')
-			else if (c == 'r'): string_append_char(out, '\r')
-			else if (c == 't'): string_append_char(out, '\t')
-			else if (c == 'u'):
+			if (c == 'u'):
 				int cp = json_parse_u_escape(p)
 				if (cp < 0):
 					json_fail(p)
@@ -412,9 +372,12 @@ char* json_parse_string_raw(json_parser* p):
 					return 0
 				json_append_utf8(out, cp)
 			else:
-				json_fail(p)
-				string_free(out)
-				return 0
+				int plain = json_escape_byte(c)
+				if (plain < 0):
+					json_fail(p)
+					string_free(out)
+					return 0
+				string_append_char(out, plain)
 		else: string_append_char(out, c)
 		p.index = p.index + 1
 
@@ -456,48 +419,14 @@ int json_parse_float_bits(char* s, int width):
 # (and, on 8-byte-word targets, to float64 as well; see the header).
 json_value* json_parse_number(json_parser* p):
 	int start = p.index
-	int negative = 0
-	if (p.input[p.index] == '-'):
-		negative = 1
-		p.index = p.index + 1
-
-	if (json_is_digit(p.input[p.index]) == 0):
+	int scanned = json_scan_number(p.input, start)
+	if (scanned < 0):
+		# leave the index on the byte that broke the grammar
+		p.index = 0 - 1 - scanned
 		json_fail(p)
 		return 0
-
-	int int_max = json_int_max()
-	int value = 0      # exact integer value while it fits the int range
-	int overflow = 0
-	int is_float = 0
-
-	if (p.input[p.index] == '0'):
-		p.index = p.index + 1
-		if (json_is_digit(p.input[p.index])):
-			json_fail(p)
-			return 0
-	else:
-		while (json_is_digit(p.input[p.index])):
-			int digit = p.input[p.index] - '0'
-			if (overflow | (value > (int_max - digit) / 10)): overflow = 1
-			else: value = value * 10 + digit
-			p.index = p.index + 1
-
-	if (p.input[p.index] == '.'):
-		is_float = 1
-		p.index = p.index + 1
-		if (json_is_digit(p.input[p.index]) == 0):
-			json_fail(p)
-			return 0
-		while (json_is_digit(p.input[p.index])): p.index = p.index + 1
-
-	if ((p.input[p.index] == 'e') || (p.input[p.index] == 'E')):
-		is_float = 1
-		p.index = p.index + 1
-		if ((p.input[p.index] == '+') || (p.input[p.index] == '-')): p.index = p.index + 1
-		if (json_is_digit(p.input[p.index]) == 0):
-			json_fail(p)
-			return 0
-		while (json_is_digit(p.input[p.index])): p.index = p.index + 1
+	p.index = scanned >> 1
+	int is_float = scanned & 1
 
 	if (is_float):
 		# The JSON number grammar is a subset of float_text_parse's,
@@ -511,11 +440,7 @@ json_value* json_parse_number(json_parser* p):
 			result.has_float64 = 1
 		return result
 
-	if (overflow):
-		if (negative): return json_int(json_int_min())
-		return json_int(int_max)
-	if (negative): value = 0 - value
-	return json_int(value)
+	return json_int(json_number_int(p.input, start))
 
 
 json_value* json_parse_object(json_parser* p, int depth):
@@ -595,13 +520,13 @@ json_value* json_parse_value(json_parser* p, int depth):
 		return json_parse_array(p, depth + 1)
 	if (c == '"'): return json_parse_string_value(p)
 	if (c == 't'):
-		if (json_match(p, c"true")): return json_bool(1)
+		if (json_take_word(p, json_word_true())): return json_bool(1)
 		return 0
 	if (c == 'f'):
-		if (json_match(p, c"false")): return json_bool(0)
+		if (json_take_word(p, json_word_false())): return json_bool(0)
 		return 0
 	if (c == 'n'):
-		if (json_match(p, c"null")): return json_null()
+		if (json_take_word(p, json_word_null())): return json_null()
 		return 0
 	if ((c == '-') | json_is_digit(c)): return json_parse_number(p)
 	json_fail(p)
