@@ -938,12 +938,15 @@ int ast_expression_call(expression_ast* tree, int id, int depth):
 		previous = arg
 		count = count + 1
 
-	ast_expression_advance(tree)
+	# Recorded while ')' is still the current token, so the replayed
+	# diagnostic points at the call it closes and not at whatever token
+	# follows it (often the next statement's first).
 	if ((arity >= 0) && (count != arity)):
 		int event = expression_ast_add(tree, ast_warning, arity, count)
 		if (event < 0): return -1
 		tree.high[event] = 2
 		tree.value[event] = tree.value[id]
+	ast_expression_advance(tree)
 	tree.op[id] = 'C'
 	if (method): tree.op[id] = 'z'
 	if (generator): tree.op[id] = 'X'

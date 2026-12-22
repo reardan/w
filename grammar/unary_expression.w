@@ -486,12 +486,14 @@ int unary_expression_operand():
 				# field initializers run
 				push_slot()
 				int field_index = ctor_field_args(base)
-				expect(c")")
-				if ((field_index >= 0) && (field_index != type_num_args(base))):
+				# reported while ')' is still the current token, so the
+				# diagnostic points at this expression's own line
+				if (peek(c")") && (field_index >= 0) && (field_index != type_num_args(base))):
 					diag_part(c"new ")
 					diag_part(type_get_name(base))
 					diag_part(c" expects ")
 					type_error3(itoa(type_num_args(base)), c" arguments, got ", itoa(field_index))
+				expect(c")")
 				pop_eax_slot()
 
 		# eax holds the allocation's address; the expression's type is the

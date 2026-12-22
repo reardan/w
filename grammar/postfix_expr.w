@@ -277,6 +277,38 @@ void parse_variadic_element_argument(char* callee_name, int element_type, int ar
 	push_slot()
 
 
+# Where the ')' that closed the argument list being finished sits. The
+# arity checks run after that token is consumed, when the current token
+# already belongs to whatever follows the call (often the next
+# statement), so parse_call_suffix and its siblings note the position
+# just before they consume it and call_arity_error reports there. A call
+# with no argument list in the source (an operator overload) notes
+# nothing and reports at the current token.
+int call_close_noted
+int call_close_line_number
+int call_close_diag_line
+int call_close_diag_column
+
+
+void call_close_note():
+	call_close_noted = 1
+	call_close_line_number = line_number
+	call_close_diag_line = diag_token_line
+	call_close_diag_column = diag_token_column
+
+
+# Report an arity mismatch whose leading parts are already in the
+# diagnostic buffer; fatal selects error() over type_error().
+void call_arity_error(char* last_part, int fatal):
+	int noted = call_close_noted
+	call_close_noted = 0
+	if (noted == 0):
+		if (fatal): error(last_part)
+		else: type_error(last_part)
+	else if (fatal): error_at(last_part, call_close_line_number, call_close_diag_line, call_close_diag_column, c")")
+	else: type_error_at(last_part, call_close_line_number, call_close_diag_line, call_close_diag_column, c")")
+
+
 # Finish a call whose callee and arguments are already pushed: the arity
 # check, the call itself and the stack cleanup. Shared by
 # parse_call_suffix (arguments parsed from source) and the operator
@@ -292,14 +324,13 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 			# it outright instead of warning.
 			int callee_is_stub = 0
 			if (callee_sym >= 0): callee_is_stub = sym_is_asm_stub(callee_sym)
-			if (callee_is_stub): diag_part(c"function '")
-			else: diag_part(c"function '")
+			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects ")
 			diag_part(itoa(expected_args))
 			diag_part(c" arguments, got ")
-			if (callee_is_stub): error(itoa(passed_args))
-			else: type_error(itoa(passed_args))
+			call_arity_error(itoa(passed_args), callee_is_stub)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	# A known W callee (the call record for this base, unit A4) is one
@@ -374,6 +405,7 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 	int fixed_words_end = -1
 	if (w_variadic_fixed >= 0):
 		variadic_element_type = type_get_element_type(type_unqualified(sym_param_type(callee_sym, w_variadic_fixed)))
+	call_close_note()
 	if (accept(c")") == 0):
 		int more_args = 1
 		while (more_args):
@@ -385,6 +417,7 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 			passed_args = passed_args + 1
 			more_args = accept(c",")
 
+		call_close_note()
 		expect(c")")
 
 	if (w_variadic_fixed >= 0):
@@ -392,7 +425,9 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects at least ")
-			type_error3(itoa(w_variadic_fixed), c" arguments, got ", itoa(passed_args - variadic_values))
+			diag_part(itoa(w_variadic_fixed))
+			diag_part(c" arguments, got ")
+			call_arity_error(itoa(passed_args - variadic_values), 0)
 		finish_w_variadic_arguments(s, fixed_words_end, variadic_values)
 
 	# Missing trailing arguments whose parameters all carry defaults are
@@ -469,6 +504,7 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 	int* outer_record_types = c_variadic_record_types
 	c_variadic_record_types = cast(int*, malloc(extern_max_params * __word_size__))
 	int passed_args = 0
+	call_close_note()
 	if (accept(c")") == 0):
 		arg_classes[passed_args] = parse_variadic_call_argument(callee_sym, callee_name, passed_args, fixed_args)
 		passed_args = passed_args + 1
@@ -476,13 +512,17 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 			if (passed_args >= extern_max_params): error(c"too many arguments in variadic call")
 			arg_classes[passed_args] = parse_variadic_call_argument(callee_sym, callee_name, passed_args, fixed_args)
 			passed_args = passed_args + 1
+		call_close_note()
 		expect(c")")
 
 	if (passed_args < fixed_args):
 		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' expects at least ")
-		type_error3(itoa(fixed_args), c" arguments, got ", itoa(passed_args))
+		diag_part(itoa(fixed_args))
+		diag_part(c" arguments, got ")
+		call_arity_error(itoa(passed_args), 0)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	c_variadic_call_emit(callee_sym, passed_args, arg_classes, declared_return)

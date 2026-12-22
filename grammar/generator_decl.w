@@ -167,6 +167,7 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 	int s = stack_pos
 	push_slot() /* the generator function's address */
 	int passed_args = 0
+	call_close_note()
 	if (accept(c")") == 0):
 		int arg_type = expression()
 		arg_type = promote(arg_type)
@@ -187,6 +188,7 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 			if (loop_param_type >= 0): coerce_call_argument(loop_param_type, arg_type)
 			push_slot()
 			passed_args = passed_args + 1
+		call_close_note()
 		expect(c")")
 
 	# Missing trailing arguments whose parameters all carry defaults are
@@ -208,7 +210,10 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects ")
-			type_error3(itoa(expected_args), c" arguments, got ", itoa(passed_args))
+			diag_part(itoa(expected_args))
+			diag_part(c" arguments, got ")
+			call_arity_error(itoa(passed_args), 0)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	# Stack: argN .. arg1, fn. Call __w_gen_create(fn, argv, argc)

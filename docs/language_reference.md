@@ -303,7 +303,7 @@ lists their limits).
 |---|---|
 | Assigning to a `const` | error |
 | Writing through a pointer to const | error |
-| Wrong argument count | error **(#532)** |
+| Wrong argument count | error, reported at the `)` that closes the call's argument list **(#532)** |
 | `int` → pointer | error **(#532)** |
 | pointer → `int`, pointer ↔ unrelated pointer | warning |
 | `T*` → `const T*`, and `const T*` → `T*` | warning (both directions) |
