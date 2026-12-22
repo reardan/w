@@ -224,9 +224,13 @@ int wexec_timings_started_ms
 int wexec_timings_error
 char* wexec_remote_host          # --remote=<host>: run the requested targets there (issue #487)
 char* wexec_remote_dir_arg       # --remote-dir=<dir> on that host
+int wexec_cached                 # targets a cache hit (local or remote) completed this invocation
+int wexec_aggregates             # step-less targets completed without a cache hit
+map[char*, int] wexec_key_inputs # when set (bin/wbuildd watch): every file a cache key read
 
 
 void wexec_timings_record(char* name, char* status);
+void wexec_trace_add_blob_lines(map[char*, int] dest, char* blob);
 int wexec_collect_closure(char* name);
 int wexec_is_generated_output(char* path);
 
@@ -762,6 +766,7 @@ char* wexec_cache_key(char* name, json_value* target):
 			deps_hash_cstr(&h, root_archs[r])
 			deps_hash_cstr(&h, root_paths[r])
 			deps_hash_cstr(&h, keyed_entry.digest)
+			if (wexec_key_inputs != 0): wexec_trace_add_blob_lines(wexec_key_inputs, keyed_entry.blob)
 			r = r + 1
 
 	list[char*] files = new list[char*]
@@ -794,6 +799,7 @@ char* wexec_cache_key(char* name, json_value* target):
 	for char* path in files:
 		deps_hash_cstr(&h, path)
 		wexec_hash_file(&h, path)
+		if (wexec_key_inputs != 0): wexec_key_inputs[path] = 1
 	return deps_hash_hex(&h)
 
 
@@ -2281,9 +2287,11 @@ int wexec_launch(char* name, list[wexec_worker*] workers):
 				wexec_print_target_header(name, c" (cached)")
 				wexec_finished[name] = 1
 				wexec_completed = wexec_completed + 1
+				wexec_cached = wexec_cached + 1
 				if (wexec_timings_stream != 0): wexec_target_cache[name] = c"local"
 				return 0
 			if (wexec_cache_remote_try(name, key, target)):
+				wexec_cached = wexec_cached + 1
 				if (wexec_timings_stream != 0): wexec_target_cache[name] = c"remote"
 				return 0
 	json_value* steps = json_object_get(target, c"steps")
@@ -2291,6 +2299,7 @@ int wexec_launch(char* name, list[wexec_worker*] workers):
 		# Aggregate target: nothing to fork.
 		wexec_print_target_header(name, c"")
 		wexec_mark_finished(name, key)
+		wexec_aggregates = wexec_aggregates + 1
 		return 0
 	if (os_windows()):
 		if ((strcmp(name, c"wv2") == 0) && wexec_windows_compiler_present()):
