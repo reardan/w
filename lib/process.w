@@ -96,8 +96,8 @@ int process_path_readable(char* path):
 # "<dir>/<name>" for the first PATH entry that usable() accepts, or 0
 # when none does. Empty entries are skipped; an unset PATH searches
 # /usr/bin:/bin. On Windows the separator is ';', the default is
-# C:/Windows/System32, and "<dir>/<name>.exe" is tried before
-# "<dir>/<name>".
+# C:/Windows/System32, and each directory is tried for name with .exe,
+# .cmd and .bat appended before the bare name.
 char* process_which_by(char* name, process_path_check* usable):
 	int win = os_windows()
 	int i = 0
@@ -125,10 +125,16 @@ char* process_which_by(char* name, process_path_check* usable):
 			string_append_char(candidate, '/')
 			string_append(candidate, name)
 			if (win):
-				string_append(candidate, c".exe")
-				if (usable(candidate.data)): found = strclone(candidate.data)
-				candidate.length = candidate.length - 4
-				candidate.data[candidate.length] = 0
+				char*[3] extensions
+				extensions[0] = c".exe"
+				extensions[1] = c".cmd"
+				extensions[2] = c".bat"
+				for i in range(3):
+					if (found != 0): break
+					string_append(candidate, extensions[i])
+					if (usable(candidate.data)): found = strclone(candidate.data)
+					candidate.length = candidate.length - 4
+					candidate.data[candidate.length] = 0
 			if ((found == 0) && usable(candidate.data)): found = strclone(candidate.data)
 	string_free(candidate)
 	return found
@@ -267,32 +273,93 @@ void process_cmdline_append_arg(string_builder* s, char* arg):
 		string_append_char(s, '"')
 
 
-# Windows: build the flattened command-line string CreateProcessW expects.
-# The first token is path — the program the caller resolved — not argv[0],
+# 1 when text ends in suffix, ignoring ASCII case.
+int process_ends_with_nocase(char* text, char* suffix):
+	int at = strlen(text) - strlen(suffix)
+	if (at < 0): return 0
+	for i in range(strlen(suffix)):
+		int c = text[at + i]
+		if ((c >= 'A') && (c <= 'Z')): c = c + 32
+		if (c != suffix[i]): return 0
+	return 1
+
+
+# One argument of a batch file. cmd.exe expands %NAME% even in quotes and
+# knows no backslash escapes, so quotes are doubled and each % is followed
+# by an empty expansion. Returns 0 for a line break, which cmd.exe cannot
+# carry in an argument.
+int process_cmdline_append_batch(string_builder* s, char* arg):
+	string_append_char(s, '"')
+	int i = 0
+	int slashes = 0
+	while (arg[i] != 0):
+		int c = arg[i]
+		if ((c == 10) || (c == 13)): return 0
+		if (c == '"'):
+			for k in range(slashes): string_append_char(s, 92)
+			string_append_char(s, '"')
+		if (c == '%'): string_append(s, c"%%cd:~,")
+		if (c == 92): slashes = slashes + 1
+		else: slashes = 0
+		string_append_char(s, c)
+		i = i + 1
+	for k in range(slashes): string_append_char(s, 92)
+	string_append_char(s, '"')
+	return 1
+
+
+# Windows: build the flattened command-line string CreateProcessW expects,
+# or 0 when argv cannot be expressed.
+# The first token is path -- the program the caller resolved -- not argv[0],
 # because CreateProcessW locates the executable from the command line's
 # first token (lpApplicationName stays NULL to keep its .exe searching).
+#
+# Two programs do not parse arguments the usual way. A batch file runs
+# through cmd.exe with its arguments escaped for it, so their text is
+# never executed. For cmd.exe itself, what follows /c or /k is a command
+# line in its own syntax and passes unchanged, like sh -c.
 char* process_build_cmdline(char* path, char** argv):
 	string_builder* s = string_new()
-	process_cmdline_append_arg(s, path)
+	int batch = process_ends_with_nocase(path, c".cmd") || process_ends_with_nocase(path, c".bat")
+	int shell = process_ends_with_nocase(path, c"cmd.exe")
+	if (batch): string_append(s, c"cmd.exe /e:ON /v:OFF /d /s /c \"\"")
+	int program = s.length
+	if (batch): string_append(s, path)
+	else: process_cmdline_append_arg(s, path)
 	# CreateProcessW's command-line search does not accept '/' in the
 	# program token ("bin/wv2.exe" fails to spawn), unlike the file APIs;
 	# flip the separators in the program token only (arguments stay as
 	# given: W tools accept either).
-	int p = 0
+	int p = program
 	while (p < s.length):
 		if (s.data[p] == '/'): s.data[p] = 92
 		p = p + 1
+	if (batch): string_append_char(s, '"')
 	int i = 1
 	if (strv_get(argv, 0) == 0): i = 0
+	int raw = 0
+	int ok = 1
 	while (1):
 		char* arg = strv_get(argv, i)
 		if (arg == 0): break
 		string_append_char(s, ' ')
-		process_cmdline_append_arg(s, arg)
+		if (batch):
+			if (process_cmdline_append_batch(s, arg) == 0): ok = 0
+		else if (raw):
+			if (raw == 1): string_append_char(s, '"')
+			string_append(s, arg)
+			raw = 2
+		else:
+			process_cmdline_append_arg(s, arg)
+			if (shell && (process_ends_with_nocase(arg, c"/c") || process_ends_with_nocase(arg, c"/k"))): raw = 1
 		i = i + 1
+	if (batch || (raw == 2)): string_append_char(s, '"')
 	# Detach the data buffer; free the builder struct but keep the string.
 	char* result = s.data
 	free(s)
+	if (ok == 0):
+		free(result)
+		return 0
 	return result
 
 
@@ -420,7 +487,8 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	int job = 0
 	int* job_out = 0
 	if (opts.new_group): job_out = &job
-	int ok = win_spawn(cmdline, opts.env, opts.cwd, 1, 0, si, pi, job_out)
+	int ok = 0
+	if (cmdline != 0): ok = win_spawn(cmdline, opts.env, opts.cwd, 1, 0, si, pi, job_out)
 	free(cmdline)
 	free(si)
 	# The child holds its own copies of the NUL handles now (or was never

@@ -146,6 +146,38 @@ void test_child_environment_arguments_and_pid():
 	process_free(p)
 
 
+# Output of a program run to its end.
+char* rt_output(char* path, char* a, char* b, char* d):
+	char** argv = strv_new(5)
+	strv_set(argv, 0, path)
+	strv_set(argv, 1, a)
+	strv_set(argv, 2, b)
+	strv_set(argv, 3, d)
+	process_result* r = process_run(path, argv, 0, 0, 30000)
+	if (r == 0): return 0
+	char* text = strclone(r.stdout_text)
+	process_result_free(r)
+	return text
+
+
+void test_cmd_and_batch_arguments():
+	char* shell = c"C:/Windows/System32/cmd.exe"
+	char* text = rt_output(shell, c"/d", c"/c", c"echo \"a b\"&&echo second")
+	asserts(c"cmd.exe runs", text != 0)
+	assert_contains(text, c"\"a b\"")
+	assert_contains(text, c"second")
+	# A batch file's arguments are data: neither & nor %VAR% takes effect.
+	char* path = rt_path(c"args.cmd")
+	rt_write(path, c"@echo off\r\necho [%1]\r\necho [%2]\r\n")
+	text = rt_output(path, c"x&echo injected", c"%OS% 50%", 0)
+	asserts(c"batch file runs", text != 0)
+	assert_contains(text, c"[\"x&echo injected\"]")
+	# Wine's cmd.exe has no %name:~start,length% expansion, the escape.
+	if (GetProcAddress(LoadLibraryA(c"ntdll.dll"), c"wine_get_version") == 0): assert_contains(text, c"[\"%OS% 50%\"]")
+	asserts(c"line breaks are refused", rt_output(path, c"a\nb", 0, 0) == 0)
+	unlink(path)
+
+
 void test_poll_pipe():
 	process* p = rt_child(c"echo", c"x", 0, 0)
 	assert_equal(0, poll_single(p.stdout_fd, poll_in, 0) & poll_nval)

@@ -62,6 +62,7 @@ extern int CreateJobObjectW(int security, char* name)
 extern int AssignProcessToJobObject(int job, int process)
 extern int TerminateJobObject(int job, int exit_code)
 extern int GetConsoleCP()
+extern int SetNamedPipeHandleState(int pipe, int* mode, int max_collection, int collect_timeout)
 extern int AttachConsole(int pid)
 extern int SetStdHandle(int which, int handle)
 # The wide (UTF-16) entry points behind the UTF-8 file, directory and
@@ -837,6 +838,12 @@ int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flag
 			job_handle = 0
 	if (job != 0): *job = job_handle
 	return ok
+
+
+# Makes writes to a pipe return 0 bytes instead of waiting while it is full.
+void win_pipe_nowait(int pipe):
+	int mode = 1 /* PIPE_NOWAIT */
+	SetNamedPipeHandleState(pipe, &mode, 0, 0)
 
 
 int win_job_kill(int job):

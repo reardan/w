@@ -7,7 +7,6 @@ import lib.process
 c_lib "kernel32.dll"
 extern int InitializeProcThreadAttributeList(char* attributes, int count, int flags, int* size)
 extern int UpdateProcThreadAttribute(char* attributes, int flags, int attribute, int value, int size, int previous, int returned)
-extern int SetNamedPipeHandleState(int pipe, int* mode, int max_collection, int collect_timeout)
 
 
 const int pty_would_block = -11
@@ -83,7 +82,8 @@ process* pty_spawn_attached(int console, char* path, char** argv, char** envp, c
 	# when they are redirected; invalid handles make it open the terminal.
 	save_int32(&startup[60], 256)
 	for i in range(3): save_int64(&startup[80 + i * 8], -1)
-	int ok = win_spawn(command, envp, cwd, 0, 524288, &startup[0], &info[0], &job)
+	int ok = 0
+	if (command != 0): ok = win_spawn(command, envp, cwd, 0, 524288, &startup[0], &info[0], &job)
 	free(command)
 	free(attributes)
 	if (ok == 0): return 0
@@ -119,8 +119,7 @@ pty_session* pty_session_start(char* path, char** argv, char** envp, char* cwd, 
 		CloseHandle(input_write)
 		CloseHandle(output_read)
 		return 0
-	int nowait = 1 /* PIPE_NOWAIT: a full pipe writes 0 bytes */
-	SetNamedPipeHandleState(input_write, &nowait, 0, 0)
+	win_pipe_nowait(input_write)
 	process* child = pty_spawn_attached(console, path, argv, envp, cwd)
 	if (child == 0):
 		pty_console_close(console, input_write, output_read)
