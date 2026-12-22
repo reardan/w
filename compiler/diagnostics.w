@@ -1127,3 +1127,4 @@ void diag_code_table():
 	diag_code_row(c"W0437", c"script profile: runtime function '@' is not visible to addon code")
 	diag_code_row(c"W0438", c"script profile: debugger statements are not allowed")
 	diag_code_row(c"W0439", c"script profile: '@' is declared in a module outside this addon's import roots")
+	diag_code_row(c"W0460", c"test function '@' is defined outside a '_test.w' or fixture file [test-outside-test-file]")

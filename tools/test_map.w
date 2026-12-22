@@ -94,6 +94,11 @@ build. For a changed path P the emitted targets are the union of:
       - lib/ structures/ libs/ paths, and every deleted (missing) .w
         path anywhere -> metadata_check: package.wmeta declares module
         trees that must resolve to files.
+        Every changed .w file that exists -> metadata_check as well
+        (when the manifest has the target): its import rule
+        (tools/wmeta_test_gate.w) reads every .w file under the
+        package, so an added 'import lib.testing' anywhere can break
+        it.
         A deleted .w additionally -> tests, because importers of a
         deleted module no longer compile, so their closures cannot be
         computed.
@@ -2090,6 +2095,11 @@ int wtest_map_residue(char* path, int is_w, int exists):
 	if (is_w && exists):
 		wtest_add(path, c"parser_generator_w_test")
 		matched = 1
+	# The test hygiene gate's import rule reads every .w file. Guarded by
+	# the manifest lookup so a fixture manifest (-f) without the target
+	# does not fall back to 'tests'.
+	if (is_w && exists):
+		if (wtest_target_defs.get(c"metadata_check", 0) != 0): wtest_add(path, c"metadata_check")
 	if (is_w && (exists == 0)):
 		wtest_add(path, c"metadata_check")
 		wtest_add(path, c"tests")

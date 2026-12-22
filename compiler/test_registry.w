@@ -8,6 +8,13 @@ it works identically for ELF, Mach-O, and PE output and survives
 stripped binaries, replacing the ELF section-header walk that aborted
 on arm64_darwin with "No symbol table addr".
 
+Test hygiene gate (Rattle-gap plan unit T4): a registered test whose
+source file is neither a '*_test.w' file nor a fixture (a path with
+"fixture" in it) gets a warning, because a zero-argument test_* function
+in a library module is silently run as a test by every program that
+imports the module and lib.testing. The words 'test-gate: allow' in a
+comment on the function's definition line accept it where it stands.
+
 This file is compiled by the committed seed: only seed-understood
 syntax here.
 */
@@ -36,11 +43,80 @@ void test_registry_emit_call(char* name):
 	be_pop(3)
 
 
+int test_registry_contains(char* text, int length, char* word):
+	int word_length = strlen(word)
+	int i = 0
+	while (i + word_length <= length):
+		int j = 0
+		while ((j < word_length) && (text[i + j] == word[j])): j = j + 1
+		if (j == word_length): return 1
+		i = i + 1
+	return 0
+
+
+# May a registered test live in this source file?
+int test_registry_file_allowed(char* path):
+	if (ends_with(path, c"_test.w")): return 1
+	return test_registry_contains(path, strlen(path), c"fixture")
+
+
+# The hygiene gate for one registered test (symbol record t). The
+# diagnostic is repositioned at the definition, reopening its file so
+# the renderer can quote the line and the 'test-gate: allow' marker can
+# be read from it.
+void test_registry_check_file(char* name, int t):
+	int file_index = sym_decl_file_index(t)
+	if ((file_index < 0) || (sym_decl_line(t) < 1)): return;
+	char* path = debug_file_name(file_index)
+	if (test_registry_file_allowed(path)): return;
+	filename = path
+	file = open(filename, 0, 511)
+	getchar_reset(file)
+	line_number = sym_decl_line(t) - 1
+	diag_token_line = sym_decl_line(t)
+	diag_token_column = sym_decl_column(t)
+	token = name
+	int allowed = 0
+	int length = diag_context_collect()
+	if (length >= 0): allowed = test_registry_contains(diag_context_buffer, length, c"test-gate: allow")
+	if (allowed == 0):
+		diag_set_help(c"move it to a '_test.w' file, rename it, or mark the line '# test-gate: allow'")
+		diag_part(c"test function '")
+		diag_part(name)
+		warning(c"' is defined outside a '_test.w' or fixture file [test-outside-test-file]")
+	if (file >= 0): close(file)
+
+
+# Run the gate over every registered test, then put the tokenizer's
+# position back: the driver still reports from it after this.
+void w_test_registry_check_files():
+	char* saved_filename = filename
+	int saved_file = file
+	int saved_line_number = line_number
+	int saved_token_line = diag_token_line
+	int saved_token_column = diag_token_column
+	char* saved_token = token
+	int t = 0
+	while (t <= table_pos - 1):
+		char* name = table + t
+		t = t + strlen(table + t)
+		if (starts_with(name, c"test_")):
+			if (test_registry_is_test(t)): test_registry_check_file(name, t)
+		t = next_token(t)
+	filename = saved_filename
+	file = saved_file
+	line_number = saved_line_number
+	diag_token_line = saved_token_line
+	diag_token_column = saved_token_column
+	token = saved_token
+
+
 # Called once per batch compilation, after every user file, runtime
 # import, and queued generic instantiation has been compiled (the REPL
 # does not run tests and skips this).
-void test_registry_finish():
+void w_test_registry_finish():
 	if (sym_lookup(c"__w_run_tests") < 0): return;
+	w_test_registry_check_files()
 	be_function_define_declare(c"__w_test_main")
 	be_function_prologue()
 	int frame_words = be_frame_words()

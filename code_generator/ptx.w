@@ -1665,7 +1665,7 @@ void ptx_kernel_end(int nparams, int reserve_bytes):
 
 
 # Called once per batch compilation, after every user file has compiled
-# (compiler/compiler.w, next to test_registry_finish): synthesize
+# (compiler/compiler.w, next to w_test_registry_finish): synthesize
 # `char* __w_ptx_module()` returning the embedded NUL-terminated module
 # text, and honor --ptx=<path>. No-op for programs without kernels.
 void ptx_finish_module():

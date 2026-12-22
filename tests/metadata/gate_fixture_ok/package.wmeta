@@ -1,0 +1,8 @@
+# The test hygiene gate passes: only a fixture and a support
+# module reach lib.testing, and the product module imports none of them.
+package example.gate_ok
+version 1.0.0
+root .
+
+modules:
+	app

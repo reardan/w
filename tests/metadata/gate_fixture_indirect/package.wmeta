@@ -1,0 +1,9 @@
+# The test hygiene gate: a product module reaches lib.testing through a
+# helper and a test-support module. The fixture and the
+# support module themselves are allowed to.
+package example.gate_indirect
+version 1.0.0
+root .
+
+modules:
+	app

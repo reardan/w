@@ -11,7 +11,9 @@ Writing a test is covered in `AGENTS.md` and `CLAUDE.md`: create
 `tests/foo_test.w` (or `lib/foo_test.w` next to the module), import
 `lib.testing`, write zero-argument `test_*` functions, and add
 `# wbuild:` directives for expectations and extra steps
-(`tools/wbuildgen_lib.w` documents the vocabulary).
+(`tools/wbuildgen_lib.w` documents the vocabulary). Test functions and
+the `lib.testing` import belong in `*_test.w` files and fixtures only;
+[two gates](#tests-cannot-change-the-product) enforce that.
 
 ## CI partitions
 
@@ -243,6 +245,67 @@ is still counted. `lib/ci_skip.w` exposes the count as
 counted skip. Its strict-mode query is `capability_skip_strict()`
 (formerly `test_skip_strict()`, which the runner would have registered
 as a test).
+
+### Tests cannot change the product
+
+Importing `lib.testing` does two things to a program: it supplies
+`main()`, and it makes the compiler register every zero-argument
+`test_*` function it compiled, wherever the function is defined
+(`compiler/test_registry.w`). Two gates keep that inside the test
+files.
+
+**A warning for a misplaced test function.** When a registered test is
+defined in a file that is neither a `*_test.w` file nor a fixture (a
+path containing `fixture`), the compiler warns at the definition:
+
+```
+warning: test function 'test_misplaced' is defined outside a '_test.w' or fixture file [test-outside-test-file]
+ --> tests/test_gate/misplaced.w:8:6
+  = help: move it to a '_test.w' file, rename it, or mark the line '# test-gate: allow'
+```
+
+The JSON code is `W0460`. It is an ordinary warning, so `--strict`
+(which the self-host stages use) makes it an error. A function with
+parameters is never registered and never reported. To keep a test where
+it is, put `# test-gate: allow` in a comment on its definition line.
+`tests/test_gate_warning_fixture.w` and `test_gate_strict_fixture.w`
+(in `warning_test`) pin the text.
+
+The warning exists because the mistake is silent: a library helper
+named `test_something()` is run as a test by every test program that
+imports its module. The gate found three in the tree. `lib/ci_skip.w`'s
+`test_skip_strict()` is now `capability_skip_strict()`,
+`compiler/test_registry.w`'s `test_registry_finish()` is now
+`w_test_registry_finish()` (17 test programs import the compiler and
+ran it as a test), and `tests/tile_gpu.w` and `tests/tile_ops_gpu.w`
+are now `tile_gpu_test.w` and `tile_ops_gpu_test.w`.
+
+**An import rule in `metadata_check`.** `bin/wmeta check package.wmeta`
+also reads every `.w` file under the package and applies one rule
+(`tools/wmeta_test_gate.w`):
+
+> A source file that reaches `lib.testing` through its imports must be
+> a test (its name ends in `_test.w`), a fixture (its path contains
+> `fixture`) or a test-support module (its file is named `testing.w`).
+
+So a module that a non-test program imports cannot import
+`lib.testing`, directly or through a helper: that would hand the
+program the runner's `main()`. A support module such as
+`libs/extras/cache/testing.w` may import it, and then only tests,
+fixtures and other support modules may import the support module. The
+error names the import that leads to the runner:
+
+```
+wmeta: error: package.wmeta: helpers/util.w imports support.testing, which reaches lib.testing, but is not a '_test.w' file, a fixture or a 'testing.w' support module
+```
+
+The rule is textual. It follows `import a.b.c` lines that start in
+column 0 outside a block comment and resolves them to `a/b/c.w` under
+the package directory, skipping the top-level `bin/` and dot
+directories. It does not run the compiler, so it also covers files no
+build target compiles. `metadata_test` runs it on three small packages
+under `tests/metadata/gate_fixture_*`. `bin/wtest changed` selects
+`metadata_check` for every changed `.w` file.
 
 ### Heap checking with wgrind
 
@@ -719,3 +782,5 @@ targets for the complete stdin and expectation checks.
 - Leak checks that also catch `mmap`-backed resources (generator
   stacks, thread stacks).
 - Mutation testing and automatic shrinking of failing property cases.
+- Process per test on Windows (re-executing the test binary with an
+  exact-name filter), and isolation as the default in `./wbuild tests`.

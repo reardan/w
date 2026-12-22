@@ -1,0 +1,7 @@
+# The test hygiene gate: a product module imports lib.testing directly.
+package example.gate_direct
+version 1.0.0
+root .
+
+modules:
+	app

@@ -1993,7 +1993,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 
 	# Synthesize __w_test_main for lib/testing.w consumers now that every
 	# test_* function is compiled (compiler/test_registry.w, issue #147)
-	test_registry_finish()
+	w_test_registry_finish()
 
 	# Embed the PTX module behind __w_ptx_module (and honor --ptx=<path>)
 	# for programs that declared gpu kernels (code_generator/ptx.w)
