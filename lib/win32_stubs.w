@@ -52,6 +52,10 @@ int win_has_console():
 	return 0
 
 
+int win_attach_parent_console():
+	return 0
+
+
 int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flags, char* startup_info, char* process_info, int* job):
 	return 0
 
