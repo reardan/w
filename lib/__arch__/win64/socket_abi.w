@@ -4,8 +4,7 @@
 # through the reserved __arch__ path segment, so one import line binds
 # the right values for whichever target is being compiled.
 #
-# Linux-shaped values: lib/net.w has no Windows socket backend today,
-# so this module only keeps win64 cross-compiles of net.w importers
-# building; nothing exercises these values at runtime.
-# The values are lib/socket_abi_linux.w's.
+# The Winsock layer keeps the Linux numbering at its boundary, so the
+# values are lib/socket_abi_linux.w's.
 import lib.socket_abi_linux
+import lib.__arch__.sockets

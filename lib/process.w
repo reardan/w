@@ -185,7 +185,8 @@ struct process:
 	int stderr_fd    # parent's read end, -1 when not piped
 	int status       # raw wait4 status (Unix) or exit code (Windows), valid once reaped
 	int reaped
-	int win_handle   # Windows: HANDLE from CreateProcessA; 0 on Unix
+	int win_handle   # Windows: process HANDLE; 0 on Unix
+	int win_job      # Windows: job object of a new_group child, else 0
 
 
 # Upper bound for the child's close loop when close_range is missing
@@ -242,28 +243,38 @@ void process_close_fd_if_open(int fd):
 	if (fd >= 0): close(fd)
 
 
-# Append one argument, wrapped in double quotes when it contains
-# whitespace. Interior double quotes are not escaped (sufficient for
-# build-system use).
+# Append one argument quoted by the CommandLineToArgvW rules: wrapped in
+# double quotes when it is empty or holds whitespace, a double quote
+# escaped with a backslash, and the backslashes before one doubled.
 void process_cmdline_append_arg(string_builder* s, char* arg):
-	int has_space = 0
+	int quoted = arg[0] == 0
 	int j = 0
 	while (arg[j] != 0):
-		if ((arg[j] == ' ') || (arg[j] == 9)): has_space = 1
+		if ((arg[j] == ' ') || (arg[j] == 9)): quoted = 1
 		j = j + 1
-	if (has_space): string_append_char(s, '"')
-	string_append(s, arg)
-	if (has_space): string_append_char(s, '"')
+	if (quoted): string_append_char(s, '"')
+	int slashes = 0
+	j = 0
+	while (arg[j] != 0):
+		if (arg[j] == '"'):
+			for i in range(slashes + 1): string_append_char(s, 92)
+		if (arg[j] == 92): slashes = slashes + 1
+		else: slashes = 0
+		string_append_char(s, arg[j])
+		j = j + 1
+	if (quoted):
+		for i in range(slashes): string_append_char(s, 92)
+		string_append_char(s, '"')
 
 
-# Windows: build the flattened command-line string CreateProcessA expects.
+# Windows: build the flattened command-line string CreateProcessW expects.
 # The first token is path — the program the caller resolved — not argv[0],
-# because CreateProcessA locates the executable from the command line's
+# because CreateProcessW locates the executable from the command line's
 # first token (lpApplicationName stays NULL to keep its .exe searching).
 char* process_build_cmdline(char* path, char** argv):
 	string_builder* s = string_new()
 	process_cmdline_append_arg(s, path)
-	# CreateProcessA's command-line search does not accept '/' in the
+	# CreateProcessW's command-line search does not accept '/' in the
 	# program token ("bin/wv2.exe" fails to spawn), unlike the file APIs;
 	# flip the separators in the program token only (arguments stay as
 	# given: W tools accept either).
@@ -314,9 +325,9 @@ int process_win_pipe(int* parent_end, int* child_end, int child_is_read_end):
 	return 0
 
 
-# Windows process spawn: build STARTUPINFOA + PROCESS_INFORMATION buffers,
-# call CreateProcessA, and return a process* with win_handle set.
-# STARTUPINFOA on x64 is 104 bytes; PROCESS_INFORMATION is 24 bytes.
+# Windows process spawn: build STARTUPINFOW + PROCESS_INFORMATION buffers,
+# call CreateProcessW, and return a process* with win_handle set.
+# STARTUPINFOW on x64 is 104 bytes; PROCESS_INFORMATION is 24 bytes.
 process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	int stdin_parent = -1    # write end kept by parent
 	int stdin_child = -1     # read end given to child
@@ -341,7 +352,7 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 		process_win_close_if_open(stderr_child)
 		return 0
 
-	# STARTUPINFOA layout on x64 (104 bytes, all zeros except what we set):
+	# STARTUPINFOW layout on x64 (104 bytes, all zeros except what we set):
 	#   offset  0: cb (int32) = 104
 	#   offset 60: dwFlags (int32) = STARTF_USESTDHANDLES (0x100) when piping
 	#   offset 80: hStdInput  (int64 handle)
@@ -360,9 +371,12 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	if (opts.stdin_mode == process_null): use_handles = 1
 	if (opts.stdout_mode == process_null): use_handles = 1
 	if (opts.stderr_mode == process_null): use_handles = 1
+	# Without a console to share, an inherited stream has to be passed on
+	# explicitly.
+	if (win_has_console() == 0): use_handles = 1
 
 	# NUL-device handles opened for process_null streams; the parent
-	# closes them once CreateProcessA has duplicated them into the child.
+	# closes them once CreateProcessW has duplicated them into the child.
 	int null_stdin = -1
 	int null_stdout = -1
 	int null_stderr = -1
@@ -403,7 +417,10 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 		k = k + 1
 
 	char* cmdline = process_build_cmdline(path, argv)
-	int ok = CreateProcessA(0, cmdline, 0, 0, 1, 0, 0, opts.cwd, si, pi)
+	int job = 0
+	int* job_out = 0
+	if (opts.new_group): job_out = &job
+	int ok = win_spawn(cmdline, opts.env, opts.cwd, 1, 0, si, pi, job_out)
 	free(cmdline)
 	free(si)
 	# The child holds its own copies of the NUL handles now (or was never
@@ -413,7 +430,7 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	process_win_close_if_open(null_stderr)
 
 	if (ok == 0):
-		# CreateProcessA failed
+		# CreateProcessW failed
 		process_win_close_if_open(stdin_parent)
 		process_win_close_if_open(stdin_child)
 		process_win_close_if_open(stdout_parent)
@@ -425,6 +442,7 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 
 	int proc_handle = load_int64(pi)
 	int thread_handle = load_int64(pi + 8)
+	int process_id = load_int32(pi + 16)
 	free(pi)
 	# Close thread handle immediately — we only need the process handle.
 	CloseHandle(thread_handle)
@@ -434,8 +452,9 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	process_win_close_if_open(stderr_child)
 
 	process* p = new process()
-	p.pid = 0
+	p.pid = process_id
 	p.win_handle = proc_handle
+	p.win_job = job
 	p.stdin_fd = stdin_parent
 	p.stdout_fd = stdout_parent
 	p.stderr_fd = stderr_parent
@@ -614,7 +633,9 @@ int process_kill(process* p, int sig):
 # fails with ESRCH and only the direct child is signaled.
 int process_kill_group(process* p, int sig):
 	if (p.reaped): return 0
-	if (p.win_handle != 0): return process_kill(p, sig)
+	if (p.win_handle != 0):
+		if ((p.win_job != 0) && (win_job_kill(p.win_job) == 0)): return 0
+		return process_kill(p, sig)
 	kill(0 - p.pid, sig)
 	return kill(p.pid, sig)
 
@@ -737,6 +758,7 @@ void process_free(process* p):
 		if (process_try_wait(p) == process_status_running):
 			process_kill_group(p, sigkill)
 			process_wait(p)
+	if (p.win_job != 0): CloseHandle(p.win_job)
 	free(p)
 
 
@@ -879,7 +901,7 @@ process_result* process_run_windows_bytes(char* path, char** argv, spawn_options
 
 	int decoded = 0
 	if (timed_out):
-		process_kill(p, sigkill)
+		process_kill_group(p, sigkill)
 		process_wait(p)
 		decoded = process_status_timeout
 	else:
