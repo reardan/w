@@ -98,6 +98,18 @@ use them, and the lock-prefixed atomics are full
 barriers, so a critical section's stores are visible to the next
 holder.
 
+Lock levels: mutex_init_level(m, level) gives a mutex a place in the
+program's lock order, and every acquisition of a leveled mutex is then
+checked against the leveled mutexes the calling thread already holds
+(lib/lock_level.w; threads.md "Lock levels"). Locks are taken from the
+highest level to the lowest: taking a mutex whose level is not
+strictly below every held level traps with both acquisitions, on the
+first run that does it, with no second thread needed. The same record
+traps an unlock of a leveled mutex the thread does not hold and a
+thread function that returns while holding one. A mutex from
+mutex_init has level 0, is never checked or recorded, and pays one
+compare of that field per lock and unlock.
+
 Constraints (MVP; see threads.md for staging):
 - Any thread may call thread_spawn and thread_join. The spawn lock
   serializes the handoff globals, thread_heap_install is idempotent
@@ -142,7 +154,9 @@ API:
 	void thread_pool_shutdown()   # join + reclaim every pool worker
 
 	void mutex_init(wmutex* m)
+	void mutex_init_level(wmutex* m, int level)  # level > 0: order-checked
 	void mutex_lock(wmutex* m)
+	int mutex_try_lock(wmutex* m)  # 1 taken, 0 held; never blocks
 	void mutex_unlock(wmutex* m)   # only the locking thread may unlock
 	void cond_init(wcond* c)
 	void cond_wait(wcond* c, wmutex* m)  # call with m held, in a predicate loop
@@ -161,6 +175,7 @@ spawn-per-chunk path, whose own clone-failure fallback is inline.
 import lib.lib
 import lib.signal
 import lib.thread_heap
+import lib.lock_level
 
 
 # Worker body: fn(arg).
@@ -177,6 +192,13 @@ struct wthread:
 	int done         # 0 running, 1 worker function returned; futex target
 	int stack_base   # mmap base of the worker's 4MB stack (worker-computed)
 	int exited       # 1 until the kernel's exit-time CLEARTID store zeroes it
+
+
+# The leveled mutexes the calling thread holds (lib/lock_level.w): 0
+# until the thread's first leveled lock, which maps one page for it;
+# unmapped when the thread's function returns. Unleveled mutexes never
+# touch it.
+thread_local wlock_set* thread_held_locks
 
 
 # Spawn handoff: the zero-argument clone entry reads its wthread* here.
@@ -294,6 +316,10 @@ void thread_entry():
 	atomic_store(&thread_spawn_ack, 1)
 	thread_wake_word(&thread_spawn_ack)
 	t.func(t.arg)
+	# A leveled mutex this thread still holds can never be unlocked
+	# (only the locking thread may): trap instead of leaving its
+	# waiters asleep. Frees the thread's record otherwise.
+	if (cast(int, thread_held_locks) != 0): lock_level_finish(&thread_held_locks, 0)
 	# Hand the heap to the next thread spawned; blocks it still owns
 	# stay valid and can be freed from any thread.
 	thread_heap_detach()
@@ -652,15 +678,36 @@ void parallel_for(int start, int end, int nthreads, parallel_for_fn* func, void*
 # unlocked, 1 = locked with no waiters, 2 = locked with possible
 # waiters. On x64 the kernel sees the low 32 bits of the 8-byte word;
 # the 0/1/2 values live entirely there (little endian).
+#
+# level is the mutex's place in the lock order (lib/lock_level.w): 0,
+# what mutex_init gives, is unleveled and costs one compare per lock
+# and unlock. word stays the first field: a checked guard's address is
+# its mutex's lock word (lib/safe_thread.w).
 struct wmutex:
 	int word
+	int level
 
 
 void mutex_init(wmutex* m):
 	m.word = 0
+	m.level = 0
+
+
+# A mutex with a place in the lock order: a thread may take it only
+# while every leveled mutex it already holds has a strictly higher
+# level, so locks are taken from the highest level to the lowest.
+# Breaking the order traps (lib/lock_level.w). level <= 0 is unleveled.
+void mutex_init_level(wmutex* m, int level):
+	if (level < 0): level = 0
+	if (level != 0): lock_level_prepare()
+	m.word = 0
+	m.level = level
 
 
 void mutex_lock(wmutex* m):
+	# Leveled: check the order and record the hold before blocking, so
+	# the wrong order traps whether or not the mutex is free.
+	if (m.level != 0): lock_level_acquire(&thread_held_locks, cast(void*, m), m.level, 1)
 	# Fast path: 0 -> 1, one lock cmpxchg, no syscall.
 	int c = atomic_cas(&m.word, 0, 1)
 	while (c != 0):
@@ -676,7 +723,20 @@ void mutex_lock(wmutex* m):
 		c = atomic_cas(&m.word, 0, 2)
 
 
+# Take m if it is free: one lock cmpxchg 0 -> 1, as mutex_lock's fast
+# path. Returns 1 when taken, 0 when held. A leveled mutex taken this
+# way is recorded but its order is not checked: a try-lock never
+# waits, so it cannot be part of a deadlock, while the locks taken
+# after it are still checked against it.
+int mutex_try_lock(wmutex* m):
+	if (atomic_cas(&m.word, 0, 1) != 0): return 0
+	if (m.level != 0): lock_level_push(&thread_held_locks, cast(void*, m), m.level, 1)
+	return 1
+
+
 void mutex_unlock(wmutex* m):
+	# Leveled: the calling thread must hold m (traps otherwise).
+	if (m.level != 0): lock_level_release(thread_held_locks, cast(void*, m), m.level, 0)
 	# 1 -> 0: nobody waits, done without a syscall. 2 -> 1: waiters may
 	# exist — release the word and wake one, which retakes it as 2 (see
 	# mutex_lock), keeping the wake chain alive for the rest.
@@ -704,7 +764,14 @@ void cond_init(wcond* c):
 # predicate under the same mutex necessarily bumps seq after the
 # snapshot: either the bump lands before the park (FUTEX_WAIT returns
 # EAGAIN immediately) or the wake finds this waiter parked.
+#
+# Lock levels: the wait gives m up and takes it again, and that second
+# acquisition is checked like any other, so m must be the lowest
+# leveled mutex the thread holds. That is checked here, before the
+# wait, so the trap does not depend on the wakeup; the unlock and lock
+# below then drop and restore the thread's record of m.
 void cond_wait(wcond* c, wmutex* m):
+	if (m.level != 0): lock_level_check_wait(thread_held_locks, cast(void*, m), m.level, 0)
 	# Relaxed is enough: signalers bump seq outside the mutex, so the
 	# read must be atomic, but the predicate's ordering comes from m.
 	int observed = atomic_load_relaxed(&c.seq)

@@ -53,6 +53,7 @@ import lib.time
 import lib.event_loop
 import lib.io_wait
 import lib.container
+import lib.lock_level
 import structures.deque
 
 
@@ -142,6 +143,7 @@ struct task:
 	task_wait_queue* joiners   # tasks blocked in task_join, 0 until first join
 	void* group        # task_group* that owns it, 0 if none
 	void* sched        # task_scheduler*, see task_sched
+	wlock_set* held_locks      # leveled task_mutexes it holds (lib/task_sync.w), 0 until the first
 
 
 # Called after a task completes (lib/task_runtime.w counts outstanding
@@ -377,6 +379,7 @@ void task_reclaim(task_scheduler* s, task* t):
 	moved.slot = t.slot
 	list_remove_at[task*](s.tasks, last)
 	if (cast(int, t.joiners) != 0): free(cast(void*, t.joiners))
+	lock_level_discard(&t.held_locks)
 	free(cast(void*, t))
 
 
@@ -391,6 +394,9 @@ task_group_done_fn* task_group_done_hook
 # The body returned or fell off the end: gen_next already unmapped its
 # stack, so gen_free only releases the generator object here.
 void task_complete(task_scheduler* s, task* t):
+	# A leveled task_mutex the body still holds can never be released:
+	# trap (lib/lock_level.w). Frees the task's record otherwise.
+	if (cast(int, t.held_locks) != 0): lock_level_finish(&t.held_locks, 1)
 	t.state = task_state_done
 	s.active_count = s.active_count - 1
 	gen_free(t.gen)
@@ -482,6 +488,7 @@ task* task_spawn(task_scheduler* s, generator* g):
 	t.joiners = 0
 	t.group = 0
 	t.sched = cast(void*, s)
+	t.held_locks = 0
 	t.slot = s.tasks.length
 	s.tasks.push(t)
 	deque_push_back[task*](s.ready, t)
@@ -582,6 +589,7 @@ void task_scheduler_free(task_scheduler* s):
 		task* t = s.tasks[i]
 		if (cast(int, t.gen) != 0): gen_free(t.gen)
 		if (cast(int, t.joiners) != 0): free(cast(void*, t.joiners))
+		lock_level_discard(&t.held_locks)
 		free(cast(void*, t))
 		i = i + 1
 	list_free[task*](s.tasks)

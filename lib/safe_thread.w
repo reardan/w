@@ -138,7 +138,9 @@ int safe_thread_fork_join[E, T](E* entry, T left, T right):
 # Checked code can reach the payload only through a held guard:
 # - safe_mutex_new(own T* value) consumes the payload. The mutex is an
 #   ordinary owner: dropping it destroys the payload once (with T's own
-#   recursive owner cleanup), then the mutex.
+#   recursive owner cleanup), then the mutex. safe_mutex_new_level adds a
+#   lock level (lib/lock_level.w): locking then traps unless every leveled
+#   mutex the thread already holds has a strictly higher level.
 # - safe_mutex_lock(ref[a] WSafeMutex[T]*) blocks until the lock is free
 #   and returns own[a] WSafeGuard[T]*: the guard keeps the shared borrow of
 #   the mutex for as long as it lives, so the mutex cannot move or be
@@ -218,16 +220,27 @@ own WSafeMutex[T]* safe_mutex_new[T](own T* value):
 	return cast(own WSafeMutex[T]*, mutex)
 
 
+# safe_mutex_new with a lock level (mutex_init_level).
+own WSafeMutex[T]* safe_mutex_new_level[T](own T* value, int level):
+	__w_safe_mutex_storage* mutex = new __w_safe_mutex_storage
+	mutex_init_level(&mutex.lock, level)
+	mutex.value = cast(void*, value)
+	void** transferred = cast(void**, &value)
+	*transferred = cast(void*, 0)
+	return cast(own WSafeMutex[T]*, mutex)
+
+
 own[a] WSafeGuard[T]* safe_mutex_lock[T](ref[a] WSafeMutex[T]* mutex):
 	__w_safe_mutex_storage* raw = cast(__w_safe_mutex_storage*, mutex)
 	mutex_lock(&raw.lock)
 	return cast(own[a] WSafeGuard[T]*, raw)
 
 
-# One lock cmpxchg 0 -> 1, as mutex_lock's uncontended fast path.
+# One lock cmpxchg 0 -> 1, as mutex_lock's uncontended fast path. A
+# leveled mutex is recorded as held, without an order check.
 optown[a] WSafeGuard[T]* safe_mutex_try_lock[T](ref[a] WSafeMutex[T]* mutex):
 	__w_safe_mutex_storage* raw = cast(__w_safe_mutex_storage*, mutex)
-	if (atomic_cas(&raw.lock.word, 0, 1) != 0): return cast(optown[a] WSafeGuard[T]*, 0)
+	if (mutex_try_lock(&raw.lock) == 0): return cast(optown[a] WSafeGuard[T]*, 0)
 	return cast(optown[a] WSafeGuard[T]*, raw)
 
 

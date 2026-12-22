@@ -64,11 +64,24 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/page_size.w")): return c"3bb1e2cc78bf4dea25ab2c2b59af56be951f5b8fbf8de281710c5ab866c7f572"
 	if (ends_with(path, c"/lib/safe_foreign.w")): return c"bc265181309880ad5416d81d722a18b08cd0df30a4fb8ce3cf045aba52d5c18d"
 	if (ends_with(path, c"/lib/safe_buffer.w")): return c"4b8efc51230de13849f81ec1dfbcf27cd995c1f2e0df9c09aa3a6caeea283b12"
-	if (ends_with(path, c"/lib/safe_thread.w")): return c"a064d476124a979d8d340b57a08dc64b7c62179c17466078baa7f5cfbcc591fa"
+	# Lock levels (docs/projects/threads.md "Lock levels"): safe_mutex_new_level
+	# is safe_mutex_new with mutex_init_level, and safe_mutex_try_lock takes
+	# the word through mutex_try_lock (the same single cmpxchg) so a leveled
+	# mutex's guard is on record when its drop unlocks. Ownership unchanged.
+	if (ends_with(path, c"/lib/safe_thread.w")): return c"a2bbb048d7a92824e774cf1791649cabd0a7229998ab67e4c660b1e8ccdee926"
+	# The per-holder record of held levels: a thread's set is its own
+	# anonymous mapping (no heap block), entries stay below count/capacity,
+	# and the frame capture reads only frames whose return address lies in
+	# this image. Reached only once a mutex has a nonzero level.
+	if (ends_with(path, c"/lib/lock_level.w")): return c"53495dabb09bd4ccf7cb0c79ed1245b2d5c31f16b09668452d42d12937aee10b"
 	# #699 review fixes: cond_wait reads seq atomically, the spawn ack reset
 	# is an explicit relaxed store, and th_register clears a partial
 	# registration; no allocation, ownership or entry-point changes.
-	if (ends_with(path, c"/lib/thread.w")): return c"a73fd03167a42f4b152918f16ad7528dbcc9f0e74cd8c96dd9dd30b9884554f5"
+	# wmutex gains a level word after the lock word (0 from mutex_init:
+	# one compare per lock and unlock, nothing else); mutex_init_level and
+	# mutex_try_lock are new, and a leveled mutex is checked through
+	# lib/lock_level.w in lock, unlock, cond_wait and at thread exit.
+	if (ends_with(path, c"/lib/thread.w")): return c"076969e022540df138d181f38cbc15de65025546333aa99d0cda78cbee0ec82a"
 	# The handler thunk also passes SysV registers (wllvm); its page and
 	# allocation are unchanged. arm64 Darwin (signal_install_darwin) adds a
 	# per-call sigaction freed before return and, once per thread without

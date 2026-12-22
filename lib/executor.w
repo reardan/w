@@ -73,8 +73,12 @@ already returned finds the job alive and the waiter gone. Plain-thread
 waiters sleep on a condition variable instead.
 
 Locking. One wmutex per executor guards the queues and counters; it is
-never held across a task park, a job function, or a join. Linux
-x86/x64 only, like lib/thread.w and lib/task_runtime.w.
+never held across a task park, a job function, or a join. It is
+leveled (executor_lock_level; docs/projects/threads.md "Lock levels"):
+a completion is posted to the waiting task's inbox with the lock held
+(executor_notify_locked), so it sits above lib/task_runtime.w's inbox
+lock, and that is the only lock taken under it. Linux x86/x64 only,
+like lib/thread.w and lib/task_runtime.w.
 */
 import lib.lib
 import lib.assert
@@ -103,6 +107,11 @@ const int executor_job_queued = 1
 const int executor_job_running = 2
 const int executor_job_done = 3        # ran; value is the result
 const int executor_job_dropped = 4     # never ran; status says why
+
+
+# The executor lock's place in the lock order: above the scheduler
+# inbox lock (task_remote_lock_level) it posts completions through.
+const int executor_lock_level = 30
 
 
 type executor_fn = fn(void*) -> int
@@ -371,7 +380,7 @@ executor* executor_new(char* name, int max_workers, int max_queued, int max_byte
 	if (max_queued < 0): max_queued = 0
 	if (max_bytes < 0): max_bytes = 0
 	executor* ex = new executor()
-	mutex_init(&ex.lock)
+	mutex_init_level(&ex.lock, executor_lock_level)
 	cond_init(&ex.work)
 	cond_init(&ex.changed)
 	ex.name = name

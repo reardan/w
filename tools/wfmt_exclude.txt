@@ -38,6 +38,7 @@ lib/fs_flags_arm64.w
 lib/hex.w
 lib/lib.w
 lib/linux.w
+lib/lock_level.w
 lib/memory.w
 lib/memory_debug.w
 lib/memory_freelist.w

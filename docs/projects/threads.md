@@ -11,7 +11,9 @@ Status: **implemented** for Linux x86 and x86-64 (`lib/thread.w`,
 mutex/condvar (originally staged as item 3: `atomic_host_test`,
 `thread_mutex_test` + 64-bit twins), and the persistent worker pool
 behind `parallel_for` (the later staging item 2: `thread_pool_test` +
-64-bit twin). Everything still under Staging is open.
+64-bit twin), and lock levels checked at run time (see
+[Lock levels](#lock-levels); `lock_level_test`, `lock_level_trap_test` +
+64-bit twins). Everything still under Staging is open.
 
 Motivation: the `thread_create`/`stack_create` builtins existed only on
 the 32-bit x86 target, took a zero-argument function, and the only
@@ -306,6 +308,186 @@ producer-to-consumer and worker-to-main transfer, 300 spawn/join
 cycles, and allocating `parallel_for` callbacks. Threads created
 through `pthread_create` or the raw `thread_create` builtin have no
 heap and must not allocate.
+
+## Lock levels
+
+A mutex can be given a place in the program's lock order, and every
+acquisition is then checked against the locks the holder already has.
+This does not prevent a deadlock. It turns one that needs an unlucky
+schedule into a trap on the first run that takes two locks in the
+wrong order, on a single thread, with nobody to deadlock against. The
+bookkeeping is `lib/lock_level.w`; unit F2 of
+[the Rattle-gap plan](rattle_gap_plan.md).
+
+| Call | Effect |
+| --- | --- |
+| `mutex_init_level(wmutex* m, int level)` | A `wmutex` at `level`. `level <= 0` is the same as `mutex_init` |
+| `mutex_try_lock(wmutex* m)` | 1 when taken, 0 when held; never blocks. Works on any `wmutex` |
+| `task_mutex_new_level(int level)` | A `task_mutex` (`lib/task_sync.w`) at `level` |
+| `safe_mutex_new_level(own T* value, int level)` | A checked `WSafeMutex[T]` (`lib/safe_thread.w`) at `level` |
+
+**The rule.** Locks are taken from the highest level to the lowest. A
+blocking acquisition traps unless the new lock's level is strictly
+below the level of every leveled lock the holder has. Two locks at the
+same level have no order between them, so holding both traps as well,
+and so does locking a leveled mutex the thread already holds, which
+without the check is a self-deadlock.
+
+**Level 0 is unleveled.** A mutex from `mutex_init`, a zeroed global
+`wmutex` and a `task_mutex` from `task_mutex_new` are never checked
+and never recorded. They may be taken in any order, with or without
+leveled locks held. Existing code is unaffected until levels are
+assigned.
+
+**What else the record catches.**
+
+- Unlocking a leveled mutex the caller does not hold: a second unlock,
+  or an unlock from another thread or task.
+- A thread whose function returns while it holds a leveled mutex
+  (`thread_entry`'s return path), and a task whose body finishes
+  holding a leveled `task_mutex`. Nobody else may unlock it, so its
+  waiters would sleep forever.
+- `cond_wait` on a leveled mutex that is not the lowest one the thread
+  holds. The wait gives the mutex up and takes it again, and that
+  second acquisition has to obey the order. It is checked before the
+  wait, so the trap does not depend on the wakeup arriving. A
+  hand-written wait such as `executor_cond_wait_ms` unlocks and locks
+  through the public calls and is checked when it retakes.
+
+**Try-lock.** `mutex_try_lock`, `task_mutex_try_lock` and
+`safe_mutex_try_lock` record the lock but do not check its order. A
+try-lock never waits, so it cannot be an edge of a deadlock cycle. The
+locks taken after it are checked against it like any other held lock.
+
+**Who holds a lock.** A `wmutex` is held by a thread, and the record
+is a `thread_local` pointer (`thread_held_locks`). A `task_mutex` is
+held by a task, which can park while holding it and share its thread
+with other tasks, so its record is a field of the task
+(`task.held_locks`). The two are separate orders: a `task_mutex` level
+is never compared with a `wmutex` level. A leveled `task_mutex` taken
+and released by code outside any task is not checked, because there is
+no task to hold the record. One taken in a task and released
+elsewhere, or the reverse, traps.
+
+**The report.** Each trap prints a first line, where the conflicting
+lock was acquired, and the trace of the offending call, then exits
+with status 1:
+
+```
+lock order violation: taking level 2 while holding level 1
+level 1 was acquired at:
+  at mutex_lock (lib/thread.w:708)
+  at take_low (tests/lock_level_fixture.w:56)
+  at run_order (tests/lock_level_fixture.w:74)
+  at main (tests/lock_level_fixture.w:203)
+stack trace (most recent call first):
+  at mutex_lock (lib/thread.w:708)
+  at take_high (tests/lock_level_fixture.w:64)
+  at run_order (tests/lock_level_fixture.w:75)
+  at main (tests/lock_level_fixture.w:203)
+```
+
+| First line | When |
+| --- | --- |
+| `lock order violation: taking level N while holding level M` | A blocking lock out of order |
+| `lock level violation: unlocking level N, which this thread does not hold` | Unlock without the hold (`task` for a `task_mutex`) |
+| `lock level violation: thread exited while holding level N` | Thread function returned (`task finished` for a task) |
+| `lock level violation: waiting on level N while holding level M` | `cond_wait` on a mutex that is not the lowest held |
+| `lock level violation: waiting on level N, which this thread does not hold` | `cond_wait` without the mutex |
+
+Each held lock keeps the return addresses of the call that took it
+(eight frames). They are captured by following the frame-pointer chain
+directly, with no system call and no symbol lookup; names and lines
+are resolved only when a report is printed. The walk follows a frame
+only while its return address lies inside the program's own code, so a
+frame pushed by foreign code (a C callback) ends the capture. Both
+traces come from this walk and not from `print_stack_trace`, which
+keeps its register snapshot in one global buffer shared by all threads
+and whose fallback scan can leave a spawned thread's stack: on x86 a
+`print_stack_trace` call on a spawned thread dies with SIGBUS today
+(found while building this; not fixed here, since `lib/stack_trace.w`
+is outside this unit).
+
+**Cost.** An unleveled mutex pays one compare of its `level` field per
+lock and per unlock. Measured on the development machine, an
+uncontended lock/unlock pair takes 17 ns before and after the change,
+on x86 and on x64. A leveled pair takes about 50 ns on x64 and 60 ns
+on x86 with eight frames to capture: the scan of the held entries, the
+frame walk and the entry store on lock, a scan and a decrement on
+unlock. `wmutex` grows from one word to two. A thread's first leveled
+lock maps one page for its record, unmapped when the thread's function
+returns; a task's record is one `malloc`, freed when the task ends.
+Creating the first leveled lock of a process reads the program's
+section headers once (a few `mincore` calls) and allocates nothing, so
+a program that asserts a clean `W_DEBUG_ALLOC` leak report still gets
+one with leveled locks in use, which matters now that every executor
+and scheduler inbox carries a level.
+
+### The order assigned in the tree
+
+| Level | Constant | Lock | Taken while holding |
+| --- | --- | --- | --- |
+| 30 | `executor_lock_level` (`lib/executor.w`) | `executor.lock`: queues and counters of one executor | nothing in the library |
+| 20 | `task_xchan_lock_level` (`lib/task_runtime.w`) | `task_xchan.lock`: one cross-thread channel | nothing in the library |
+| 10 | `task_remote_lock_level` (`lib/task_runtime.w`) | `task_remote.lock`: one scheduler's inbox | an executor lock (`executor_notify_locked` posts a completion) or a channel lock (`task_xwaiter_fire` wakes a peer on another worker) |
+
+Those are the two places where the tree takes a mutex while holding
+another. The inbox lock is a leaf: its critical sections push to or
+swap a list and take nothing. An executor lock and a channel lock are
+never held together, and no code holds two executors' or two channels'
+locks at once, which the shared level now enforces. No library lock is
+held while user code runs: job functions, inbox callbacks and task
+bodies all run with the locks released.
+
+Library levels stay below 100. Give application locks levels of 100
+and up: an application lock may then be held across any call into the
+executor, a channel or the task runtime. An application lock at or
+below a library lock's level, held across a call that takes that
+library lock, traps.
+
+Left unleveled, with the reason:
+
+- The thread pool behind `parallel_for` has no mutex. Its mailboxes
+  are one-writer/one-waiter futex words.
+- `thread_spawn_lock_word` (taken under an executor lock when the
+  executor adds a worker) and `lib/thread_heap.w`'s `th_abandoned_lock`
+  and `th_debug_lock` are raw word locks, not `wmutex`. They are leaves
+  and outside this check.
+- `tools/wbuildd.w` and `tools/wvmd.w` are single-threaded event loops
+  and take no lock.
+- `libs/standard/cli/logging.w` holds one `task_mutex` per logger and
+  never takes a second lock under it.
+- Checked code: `safe_mutex_new` stays unleveled; `safe_mutex_new_level`
+  is there for a program that nests guards.
+
+### Limits
+
+- A level is checked only for threads made by `thread_spawn` and for
+  the main thread. A thread made with the raw `thread_create` builtin
+  shares its spawner's `thread_local` block
+  ([thread_local.md](thread_local.md)), and so its record; it must not
+  take leveled mutexes.
+- The record sees `wmutex` and `task_mutex` only. Semaphores and
+  events have no holder, and the raw word locks above are not covered.
+- Creating the first leveled lock calls `mincore` (through
+  `lib/stack_trace.w`). A `wvm` cell does not provide that system
+  call: it answers ENOSYS and notes it as unsupported, and reports
+  from inside the cell then carry no frames. The level check itself
+  still works. No cell fixture in the tree creates a leveled lock.
+- A level order is a stricter discipline than "no cycle": two locks
+  that are never part of a cycle still trap when taken against their
+  levels. That is the price of finding the problem without the second
+  thread.
+
+Asserted by `lock_level_trap_test` and `lock_level_trap_x64_test`
+(`tests/lock_level_fixture.w`: every report above on one thread or one
+task, with exit status 1 and both locations, and a `W_DEBUG_ALLOC` run
+that finds no heap block left by leveled locks), `lock_level_test` and
+`lock_level_64_test` (the clean cases: order, re-lock, any-order
+release, unleveled, try-lock, `cond_wait`, per-thread and per-task
+records, pool workers, handover between tasks), the leveled round in
+`safe_sync_runtime_test`, and `test_sync_58`/`test_sync_59` in
+`safe_sync_test`.
 
 ## Memory-order contract (what x86/x64 code may rely on today)
 
