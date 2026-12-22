@@ -22,6 +22,7 @@
 # the raw type and symbol identities its emission lowers, and every semantic
 # field of its nodes reads -1 (or 0 for text).
 import lib.lib
+import lib.malloc_profile
 import compiler.retained_semantic
 
 const int retained_module = 1
@@ -337,6 +338,8 @@ int retained_node_kind(int id):
 # Word-aligned bytes from the session arena.
 char* retained_arena_alloc(int size):
 	size = (size + __word_size__ - 1) & (0 - __word_size__)
+	# --memory-profile: the arena's chunks hide who filled them.
+	if (malloc_profile_on): malloc_profile_sub(size, 0)
 	int index = retained_arena_index
 	int offset = retained_arena_offset
 	if ((index < retained_arena_count) && (offset + size <= retained_arena_sizes[index])):

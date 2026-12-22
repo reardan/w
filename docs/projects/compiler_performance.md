@@ -733,3 +733,103 @@ pairs (was 30,267), 254 push/pop shuttles (was 13,850; the rest have a
 multi-instruction right operand or read the pushed temporary), 0
 `add eax,0` (was 573), 0 shift-by-`cl` of a constant (was 320).
 `tests/local_load_fold_test.w` pins the behavior.
+
+## 14. Where the memory goes (2026-12-22)
+
+§0 called memory "not a concern (8.9 MB peak RSS)". That was August. By
+December the self-compile peaked at 242 MB, 27 times more, while the
+same source through the older streaming front end (`--streaming`) still
+peaked at 23 MB. Nothing failed, because the benchmark gate compared
+against a baseline that was refreshed with each change and did not
+measure memory. `tools/wbench_budgets.txt` now holds absolute limits
+(docs/testing.md, "Budgets"); this section says what the memory was.
+
+### Method
+
+`w --memory-profile[=<depth>[,<rows>]]` installs
+`lib/malloc_profile.w` on the allocator's hooks (`malloc_hook_set`,
+`lib/memory.w`) before the first file is read, and prints, when the
+compile ends, what each allocation site held when the heap was at its
+largest. A site is the chain of `<depth>` callers of `malloc` (default
+4, at most 8), read off the frame-pointer chain and named from the
+compiler's own symbol table and line table. Bytes are heap footprint:
+the payload rounded up to 8 plus the allocator's two-word header.
+
+The retained forest is a pooled allocator (`retained_arena_alloc`,
+1 MB chunks), so its chunks alone would show as one site. The arena
+reports each of its allocations to the profiler
+(`malloc_profile_sub`), and the report adds a second table that splits
+the arena by who filled it.
+
+```sh
+./wbuild build
+bin/wv2 x64 --quiet --stats --memory-profile=8,100000 w.w -o /tmp/out 2> profile.txt
+```
+
+The run takes about 100 s (a per-site copy at each new peak, then the
+symbol lookups of the report). The profile accounted for 260,847,744
+of the 261,058,976 bytes of heap high-water mark `--stats` printed for
+the same run (99.9%): the rest was allocated before the profile
+started. `tests/malloc_profile_test.w` pins the accounting on a
+program with known allocations, and `compiler_cli_test` runs the flag.
+
+### What the 242 MB is
+
+Peak live heap of `bin/wv2 x64 w.w` (114,483 lines, 281 files), by
+what it holds. The first two columns are the profile's own figures;
+sites are grouped by the first caller outside the allocator and the
+container runtime.
+
+| Bytes at peak | Share | Cumulative | What | Where it is allocated |
+| --- | --- | --- | --- | --- |
+| 166,730,128 | 63.9% | 63.9% | The retained forest's arena (161 chunks of 1 MB), split below | `retained_arena_alloc`, `compiler/retained_ast.w` |
+| 34,673,376 | 13.3% | 77.2% | Semantic snapshot records of types: 52,037 `retained_type` records with three lists each (fields, parameters, constants), and the field records | `retained_type_note`, `grammar/retained_ast.w:82`, `:113` to `:115`, `:136` |
+| 15,154,728 | 5.8% | 83.0% | Semantic snapshot records of bindings (29,403 `retained_binding` records, two lists each) | `retained_binding_note`, `grammar/retained_ast.w:258`, `:260`, `:304` |
+| 8,388,624 | 3.2% | 86.2% | Node ID table: one word per node, 540,516 nodes, doubled to 1,048,576 entries | `retained_node_push`, `compiler/retained_ast.w:313` |
+| 7,844,048 | 3.0% | 89.2% | A copy of every source file read, and its line starts | `retained_source_reserve`, `retained_source_window`, `compiler/retained_ast.w` |
+| 7,439,512 | 2.9% | 92.1% | DWARF line, block and local tables | `code_generator/dwarf.w`, `dwarf_info.w` |
+| 5,802,344 | 2.2% | 94.3% | Expression arena slabs (the temporary trees expressions are parsed into) | `expression_ast_allocate`, `compiler/expression_ast.w:218` |
+| 4,197,552 | 1.6% | 95.9% | Code buffer | `resize_code`, `code_generator/code_emitter.w:143` |
+| 4,095,272 | 1.6% | 97.5% | Symbol table and its name index | `sym_declare`, `compiler/symbol_table.w` |
+| 4,522,160 | 1.7% | 99.2% | Everything else (about 3,500 sites, none above 1.8 MB) | |
+
+The arena, 166,630,384 bytes handed out, by who filled it:
+
+| Bytes | Share of the arena | Count | What | Where |
+| --- | --- | --- | --- | --- |
+| 56,224,960 | 33.7% | 77,745 groups | Expression operand columns: 22 words for each of 318,040 operands (176 bytes an operand on x64) | `retained_expression_note`, `grammar/retained_ast.w:372` |
+| 41,115,352 | 24.7% | 223,453 | Node records, 184 bytes each: every statement, local, declaration, function and expression group | `retained_record_new`, `compiler/retained_ast.w:527` |
+| 33,158,216 | 19.9% | 159,936 | Statement parse records, 207 bytes each: the statement as parsed, kept for its retained walk | `retained_parse_record`, `compiler/statement_ast.w:77` |
+| 24,740,720 | 14.8% | 75,214 groups | Semantic columns: 10 more words per operand | `retained_expression_semantics`, `grammar/retained_ast.w:391` |
+| 9,329,400 | 5.6% | 77,745 | Expression group headers, 120 bytes each | `retained_expression_note`, `grammar/retained_ast.w:347` |
+| 2,061,736 | 1.2% | | Copied literal text, token locations, initializers | `retained_text_copy` and others |
+
+Three things follow.
+
+- **The forest is never released.** Every function's tree stays until
+  the process exits: 541 K nodes at about 300 bytes each. A function's
+  tree is read once, when it is lowered, a statement at a time. After
+  that only two things read it: a retaining session (`w tree`, the
+  REPL, the debugger and the other in-process users of the forest), and
+  the ownership checker (`compiler/safe.w`, `safe_check_finish`), which
+  walks the whole forest at the end of a compile that used `--safe` or
+  a checked pointer.
+- **A third of the memory is for a check that does not run.**
+  `link_impl` turns `retained_semantic_mode` on for every compile after
+  the runtime prelude ("a later imported signature may introduce checked
+  pointers into an earlier body"), so every compile builds the semantic
+  columns (24.7 MB), the type records (34.7 MB) and the binding records
+  (15.2 MB) the checker would read. The compiler's own sources use no
+  checked pointers, so `safe_check_finish` returns on its first line.
+  There are 52,037 type records for a type table that allocated 5,254
+  entries: a record is rebuilt whenever its cached copy no longer
+  matches, and each new record allocates three lists, most of them
+  empty.
+- **What is left is small.** Without the forest and the semantic
+  records, the compile needs the source copies, the DWARF tables, the
+  expression slabs, the code and the symbol table: about 30 MB, close to
+  the streaming front end's 23 MB.
+
+So unit D2 of docs/projects/rust_gap_plan.md is a release of each
+function's tree once it is lowered, in compiles where neither reader
+can run, and not building the semantic records there.

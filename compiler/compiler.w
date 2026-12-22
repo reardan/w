@@ -1,5 +1,6 @@
 import lib.lib
 import lib.path
+import lib.malloc_profile
 import compiler.tokenizer
 import compiler.analysis
 import codegen
@@ -56,6 +57,8 @@ int stats_mode
 # absolute budgets of tools/wbench_budgets.txt (docs/testing.md).
 int stats_source_lines
 int stats_source_files
+# --memory-profile: the sites its report lists.
+int memory_profile_rows = 40
 
 # The tree query retains the entire implicit runtime and explicit input closure.
 int retained_query_mode
@@ -1061,6 +1064,20 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--stats") == 0):
 		if (apply): stats_mode = 1
 		return 1
+	# --memory-profile[=<depth>[,<rows>]]: what each allocation site held
+	# when the heap was largest (lib/malloc_profile.w), printed to stderr
+	# when the compile ends. A site is a chain of <depth> callers (default
+	# 4, at most 8); <rows> sites are listed (default 40).
+	if (starts_with(arg, c"--memory-profile") && ((arg[16] == 0) || (arg[16] == '='))):
+		if (apply && (malloc_profile_on == 0)):
+			int depth = 4
+			if (arg[16] == '='):
+				depth = atoi(arg + 17)
+				int comma = 17
+				while ((arg[comma] != 0) && (arg[comma] != ',')): comma = comma + 1
+				if (arg[comma] == ','): memory_profile_rows = atoi(arg + comma + 1)
+			malloc_profile_start(depth)
+		return 1
 	if (strcmp(arg, c"--stats-selfcheck") == 0):
 		if (apply): sym_index_selfcheck = 1
 		return 1
@@ -1245,6 +1262,7 @@ void help_shared_options():
 	println(c"  --link=<path>         link a shared library, repeatable")
 	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable")
 	println(c"  --syscall-abi=vmcall   emit an x64 static KVM cell executable")
+	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
 	println(c"  --stats-selfcheck     cross-check every symbol lookup against a linear scan")
 	println(c"  --no-regs, -O0        keep every local on the stack (no register promotion)")
 	println(c"  --no-cond-branch      materialize &&/||/! in conditions (no branch-on-flags chains); -O0 too")
@@ -1782,6 +1800,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			if (strcmp(*flag_arg, c"--ast-opt") == 0):
 				link_option(*flag_arg, 1)
 				ast_only_flag = *flag_arg
+			# The memory profile covers the runtime and every input too.
+			if (starts_with(*flag_arg, c"--memory-profile")): link_option(*flag_arg, 1)
 			# --no-asm covers the runtime and every input, whatever its position
 			if (strcmp(*flag_arg, c"--no-asm") == 0): link_option(*flag_arg, 1)
 			# Register promotion is whole-program too: the auto-imported
@@ -2143,6 +2163,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# them all.
 	if (stats_mode): sym_stats_dump()
 	if (stats_mode): memory_stats_dump()
+	if (malloc_profile_on): malloc_profile_report(2, memory_profile_rows)
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use
