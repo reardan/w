@@ -13,6 +13,7 @@ subset got in the way. The language rules themselves are in
 |---|---|---:|---:|---|
 | Content-Length framing | `lib/framing_scan.w`, `lib/framing_checked.w` | 163 + 179 | 0 | `lib/framing.w` (230 lines): the raw-pointer API its 7 importers call |
 | JSON | `structures/json_scan.w`, `structures/json_checked.w` | 229 + 205 | 0 | `structures/json.w` (716 lines): the value tree, the tree parser and the serializer |
+| Process arguments | `tests/safe_args_tool.w` (a checked command-line tool) over the audited `lib/safe_args.w` | 138 | 0 | nothing: `lib/safe_args.w` (36 lines) is audited runtime, pinned in `compiler/safe_runtime.w` |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
 had 262 lines and `structures/json.w` 791.
@@ -170,6 +171,45 @@ modules:
 It remains the right tool where a module has no unchecked callers on
 unsupported targets and wants a single implementation.
 
+## Arguments for checked programs
+
+A checked program reads its arguments through `lib/safe_args.w`. The
+module defines `main`, copies the argument vector into a
+`WOwnedBuffer[WByteString]`, and lends it to the function the program
+defines, `int safe_main(ref WArgs* args)`. The rules for users are in
+`docs/projects/safe_mode.md` ("Command-line arguments") and the
+soundness argument in `docs/projects/safe_mode_contracts.md` ("Audited
+process entry").
+
+`tests/safe_args_tool.w` is the checked command-line tool
+that shows it working: 138 lines, no `unsafe:` block, four subcommands.
+`sum` and `echo` use only the arguments, `json` passes each argument to
+`structures/json_checked.w`, and `frames` reads Content-Length messages
+from standard input through `lib/framing_checked.w`. `safe_args_test`
+compiles it with `--safe` and asserts its output for 14 argument
+vectors; `safe_args_runtime_test` builds it for every supported target.
+
+The mechanism needed one pin in `compiler/safe_runtime.w` and two rules
+in `compiler/safe.w`, both in `safe_check_finish`:
+
+- A function declared in an audited source and defined by the program
+  must have the declared contract (`safe: definition disagrees with its
+  audited declaration`). Without it, `int safe_main(own WArgs* args)`
+  compiled and released the arguments twice.
+- `main` cannot take or return a checked pointer (`safe: main cannot
+  take or return checked pointers`). This closes a hole that predates
+  the unit: `int main(own WByteString* text)` compiled under `--safe`
+  with no `unsafe:` and released the address the startup code passed.
+
+Two other designs were tried or considered and not used. An accessor
+that checked code calls (`safe_args()`) needs the startup code to save
+`argc` and `argv`, which means editing `lib/lib.w` and each target's
+startup shim, all pinned, plus an allowlist entry. An attested module
+(`import lib.safe_args unsafe "<sha256>"`) needs no pin, but its
+`main(int, int)` takes only scalars and is therefore callable from
+checked code with any address, and the import turns on the allocator
+provenance registry.
+
 ## Friction log
 
 Each entry: what was wanted, the diagnostic, the workaround used, and
@@ -288,6 +328,22 @@ covers it.
     view without one traps in the bounds check instead of reading on.
     Workaround: the copy. Owner: new (the shared scanners follow the
     unchecked API, which has a terminator and no length).
+
+17. **A checked tool has no text of its own.** Wanted: compare an
+    argument with `"sum"` and print a usage line. Entries 6 and 11
+    together leave a checked program without literals or `print`: the
+    tool compares command names byte by byte (`word_is(command, 's',
+    'u', 'm', 0, 0, 0)`), prints with `put_char`, and reports misuse by
+    exit status alone. Workaround: as described. Owner: #697 for the
+    literal; #698 for output.
+18. **The environment is not readable.** Wanted: `getenv` in a checked
+    tool. `lib/safe_args.w` lends the arguments only. Workaround: none
+    without `unsafe:`. Owner: new (the same module can lend a second
+    buffer once the entry contract carries it).
+19. **`check --safe` accepts a program with no `safe_main`.** A program
+    that imports `lib.safe_args` and defines no `safe_main` checks
+    clean and fails only when compiled (`function 'safe_main' is
+    declared but never defined`). Owner: new (tooling).
 
 ## Findings outside the checker
 

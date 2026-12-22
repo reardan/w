@@ -1565,6 +1565,62 @@ seconds and 116,704/116,704 KiB peak RSS. Compiler output and prior checked fixt
 bytes are identical. Every tracked W source stayed identical across the rebase
 onto the prerequisite's final proof commit. Existing coverage floors pass.
 
+## Command-line arguments
+
+A checked program cannot declare `main(int argc, char** argv)`: the
+argument vector is a raw pointer. `import lib.safe_args` supplies the entry
+point instead. The module defines `main`, copies each argument into a
+checked byte string, and calls the function the program defines:
+
+```w
+import lib.safe_args
+import lib.safe_buffer
+import lib.safe_owned_vector
+
+int safe_main(ref WArgs* args):
+	# Entry 0 is the program name.
+	for i in range(1, owned_buffer_length(args)):
+		ref byte[] text = byte_string_view(owned_buffer_get(args, i))
+		for j in range(text.length): put_char(text[j])
+		put_char('\n')
+	return 0
+```
+
+`WArgs` is `WOwnedBuffer[WByteString]`: one byte string per argument, with
+the bytes the process received, no terminator and no encoding guarantee. The
+arguments are lent for the duration of the call. `safe_main` can read them
+and copy what it keeps; it cannot add, remove or take them. Its result is
+the exit status. The program contains no `unsafe:` block for any of this.
+
+`safe_main` must have exactly this contract. A definition that takes
+ownership, a mutable or optional borrow, another type or no parameter is
+rejected with `safe: definition disagrees with its audited declaration`,
+with or without `--safe`, wherever the import stands in the file. A program
+that imports `lib.safe_args` cannot define `main` (`symbol redefined:
+'main'`) or call it (`safe: runtime call has no audited ownership
+contract`), and one that does not define `safe_main` does not build
+(`function 'safe_main' is declared but never defined`).
+
+Separately from this module, `main` cannot take or return a checked pointer
+(`safe: main cannot take or return checked pointers`): the startup code
+passes it two integers. `int main()` and `int main(int argc, int argv)`
+remain accepted; in the second form `argv` is an address that checked code
+cannot read.
+
+Trust binds to the pinned implementation, as for the other audited runtime
+sources: a changed or shadowed `safe_args.w` fails the runtime audit. The
+environment is not exposed yet.
+
+Validation: `safe_args_test` (x86 and x64) compiles the checked tool
+`tests/safe_args_tool.w` with `--safe`, runs it under the debug allocator
+with 14 argument vectors including empty arguments, spaces and bytes above
+127, and checks 5 accepted and 17 rejected entry forms with and without the
+flag, one form rejected only under `--safe`, and the pin.
+`safe_args_runtime_test` compiles the tool for x86, x64, win64,
+arm64_darwin, arm64 and wasm and runs the x86 and x64 builds with arguments;
+`safe_args_wasm_runtime_test` and `safe_args_arm64_runtime_test` run the
+wasm and arm64 builds.
+
 ## Typed object arenas
 
 `lib.safe_typed_arena` supplies opaque `own WTypedArena[T]*` owners. An arena

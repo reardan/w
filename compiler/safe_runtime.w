@@ -63,6 +63,11 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/not_android.w")): return c"0b7879e15efa239e400be597aea6bf591c1348a81c35c76b2fe598a194903032"
 	if (ends_with(path, c"/lib/page_size.w")): return c"3bb1e2cc78bf4dea25ab2c2b59af56be951f5b8fbf8de281710c5ab866c7f572"
 	if (ends_with(path, c"/lib/safe_foreign.w")): return c"bc265181309880ad5416d81d722a18b08cd0df30a4fb8ce3cf045aba52d5c18d"
+	# Defines main for checked command-line programs: it copies argv into
+	# checked byte strings and lends them to the program's safe_main. No
+	# checked-call entry points; safe.w holds safe_main to the declared
+	# contract (safe_audited_declaration_check).
+	if (ends_with(path, c"/lib/safe_args.w")): return c"17621044da3b0e995ef667f35e750782a441bf1a93cfd341c50390278f2a8a18"
 	if (ends_with(path, c"/lib/safe_buffer.w")): return c"4b8efc51230de13849f81ec1dfbcf27cd995c1f2e0df9c09aa3a6caeea283b12"
 	if (ends_with(path, c"/lib/safe_thread.w")): return c"a064d476124a979d8d340b57a08dc64b7c62179c17466078baa7f5cfbcc591fa"
 	# #699 review fixes: cond_wait reads seq atomically, the spawn ack reset
