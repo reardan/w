@@ -1945,3 +1945,31 @@ file was checked as part of the implicit closure, so the answer is
 right, but the message reads as if nothing was checked. Direction: for a
 root that the auto-import closure already compiled, say "checked as part
 of the auto-imported runtime" instead.
+## Safe-mode adoption friction (2026-12-22, #933)
+
+Met while porting `lib/framing.w` and `structures/json.w`
+(`docs/projects/safe_mode_adoption.md`):
+
+- **`check --safe` on a library reports a missing `main` in the wrong
+  place.** `bin/wv2 check --safe lib/framing_checked.w` fails with
+  `safe: main requires a checked implementation` at `lib/lib.w:1:1`, and
+  the excerpt under it is line 1 of `lib/framing_checked.w`.
+  `structures/json_checked.w` checks clean the same way: the error only
+  appears when the closure imports `lib/lib.w` explicitly. Direction:
+  let `check --safe` accept a root with no `main` (it is a check, not a
+  link), and print the excerpt from the file the location names.
+- **`wtest changed` keeps a root's failed import listing after the tree
+  is fixed.** `bin/wv2 deps` failed for `lib/framing_test.w` and
+  `lib/json_rpc_test.w` while `lib/framing.w` was mid-edit; the failure
+  went into `bin/.wtest_deps_cache`, and after the edit was finished
+  `framing_test`, `framing_64_test`, `json_rpc_test` and
+  `json_rpc_64_test` were still missing from the selection, with only
+  the generic "deps failed for N roots" warning. Removing the failed
+  entries from the cache brought them back. Direction: do not cache a
+  failed listing, or retry it when any changed file is named on stdin.
+- **`--available` does not see a runner behind `env`.** A step written
+  `env W_DEBUG_ALLOC=1 bin/wrun arm64 bin/x` (the shape of the checked
+  arm64 runtime tests) keeps its target in the `--available` selection
+  on a host without `qemu-aarch64-static`, and the run then fails with
+  `wrun: qemu-aarch64-static: command not found`. Direction: skip
+  leading `env NAME=value` words before matching the runner shape.

@@ -15,6 +15,8 @@ This is a bounded subset whose only concurrency is the audited
 legacy W code memory-safe. Unsupported operations produce errors. The broader
 design, including richer aggregates and broader lifetime contracts, is
 tracked in the [ownership and borrowing roadmap](safe_mode_roadmap.md).
+Library code already compiled under `--safe`, and the friction met porting
+it, is recorded in [safe mode adoption](safe_mode_adoption.md).
 
 ## Pointer contracts
 
