@@ -18,10 +18,11 @@
 #                          skipped where valgrind is not installed)
 #   advise_lines_per_sec   wall-clock lines per second: reported, never fails
 #
-# 'self' is bin/wv2 compiling w.w for x86 (114,411 lines on 2026-12-22).
-# Measured that day: heap 254,621 kB, peak RSS 248,808 kB, 6,189 lines per
-# 10^9 instructions (18,484,588 kIr), 42,300 lines per second.
+# 'self' is bin/wv2 compiling w.w for x86 (114,882 lines on 2026-12-22).
+# Measured that day: heap 257,863 kB, peak RSS 252,068 kB, 42,300 lines per
+# second, and 6,578 lines per 10^9 instructions (17,464,352 kIr) after the
+# lookup fixes of docs/projects/compiler_performance.md §15 (6,189 before).
 self max_heap_kb 277000
 self max_rss_kb 271000
-self min_lines_per_ginstr 5630
+self min_lines_per_ginstr 5980
 self advise_lines_per_sec 38000

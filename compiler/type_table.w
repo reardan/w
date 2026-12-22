@@ -400,12 +400,21 @@ int type_canonical(int type_index):
 	if (type_index < 0):
 		return type_index
 	int guard = 0
-	# One type_get_alias_target() per hop: the condition used to call it
-	# and then the body called it again for the same index.
-	int target = type_get_alias_target(type_index)
-	while ((target >= 0) && (guard < 100)):
+	# type_get_alias_target() per hop, written out: this runs eleven
+	# million times in a self-compile and nearly every call ends on its
+	# first record, which is not an alias (§15 of
+	# docs/projects/compiler_performance.md). The result is the last
+	# index as stored, not its type_real().
+	while (guard < 100):
+		int real = type_index
+		if (real < -1): real = 0 - real - 2
+		if (real < 0): return type_index
+		type_rec* t = cast(type_rec*, type_records[real])
+		int kind = t.kind
+		if ((kind != type_kind_alias) && (kind != 20) && (kind != 31) && (kind != 32)): return type_index
+		int target = t.alias_target
+		if (target < 0): return type_index
 		type_index = target
-		target = type_get_alias_target(type_index)
 		guard = guard + 1
 	return type_index
 

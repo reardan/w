@@ -833,3 +833,87 @@ Three things follow.
 So unit D2 of docs/projects/rust_gap_plan.md is a release of each
 function's tree once it is lowered, in compiles where neither reader
 can run, and not building the semantic records there.
+
+## 15. What the tree front end costs in time (2026-12-22)
+
+The same source compiles through two front ends: the default one, which
+parses each expression and statement into a tree, retains it and lowers
+from the retained forest, and `--streaming`, the older one that emits
+while it parses. Both produce the same image, so the difference between
+their profiles is the cost of the trees. Measured with callgrind on
+`bin/wv2 x64 --quiet w.w` (114,481 lines), `bin/wv2` being the stage the
+pinned seed builds:
+
+| Mode | Instructions | CPU time |
+| --- | --- | --- |
+| Default | 20,279,952,534 | 2.55 to 2.63 s |
+| `check` (no output file) | 19,094,617,762 | 2.34 to 2.48 s |
+| `-O0` | 17,844,000,486 | 2.27 to 2.29 s |
+| `--streaming` | 13,105,877,490 | 1.44 s |
+
+The default costs 7,174,075,044 instructions more than streaming, 55%.
+
+### Method
+
+```sh
+valgrind --tool=callgrind --callgrind-out-file=cg.default   bin/wv2 x64 --quiet w.w -o /tmp/a
+valgrind --tool=callgrind --callgrind-out-file=cg.streaming bin/wv2 x64 --quiet --streaming w.w -o /tmp/b
+callgrind_annotate --threshold=100 --inclusive=yes cg.default     # and cg.streaming
+nm -n bin/wv2                                                     # names for the addresses
+```
+
+callgrind does not read the compiler's symbol table, so its function
+column is an address; `nm -n` gives the function that contains it. The
+table subtracts each function's inclusive cost under `--streaming` from
+its cost under the default. Inclusive costs are exact for the functions
+listed, none of which is recursive.
+
+### Where the extra 7.2 G goes
+
+| Function | Extra instructions (inclusive) | Share of the extra | What it does | Fix or reason |
+| --- | --- | --- | --- | --- |
+| `retained_expression_semantics` | 1,361,886,308 | 19.0% | Builds ten semantic columns for every operand of every expression: four `retained_type_note` calls, a binding note and up to three interned strings each | Fix, in D2: these records are read only by the ownership checker and by tree queries. A compile where neither can run does not build them |
+| `ast_expression_replay_recorded` | 1,119,382,423 | 15.6% | After an expression has parsed into its tree, replays its tokens through the streaming lexer's actions for identifier diagnostics and literal decoding. 528 M of it is `sym_lookup`, 145,304 calls at 3,600 instructions each | Partly fixed here: a lookup hashed its name twice (below). The replay itself goes when the streaming grammar is retired (D5): it exists so both front ends report the same diagnostics |
+| `retained_function_parameters`, `retained_function_prototype_parameters` | 869,142,162 | 12.1% | Semantic binding records for each function's parameters | Fix, in D2, as the first row |
+| `retained_local_note` | 506,047,473 | 7.1% | A node and a semantic binding record for every local | Fix, in D2: the binding record is not built |
+| `ast_expression_boundary` (352 M of it `ast_expression_root_end`) | 448,810,400 | 6.3% | Scans the bytes of each expression to find where it ends before it is parsed | Reason: the tree parser needs the extent to snapshot the lexer and bound its arena. It goes with the streaming grammar, when the tree parser no longer has to hand a failed root back |
+| `retained_expression_note`, less its semantics | 432,162,897 | 6.0% | Copies each expression's 22 node columns from the temporary arena into the retained arena | Reason: the retained copy is what emission reads. D2 releases it per function, which bounds the memory but not this copy |
+| `retained_walk_phase`, `retained_emit_point_current`, `retained_emit_point_save` | 480,112,551 | 6.7% | Bookkeeping of the retained statement walk: where emission stands in the source for each walked statement | Reason: needed by retained emission. 74 M of it is `strcmp` on file names in `retained_emit_point_current`, a candidate for an interned comparison |
+| `malloc` | 438,676,786 | 6.1% | 420,559 more `__w_alloc` calls, mostly the three lists of each retained type record and the two of each binding record | Fix, in D2, with the semantic records |
+| `retained_emit_semantic_check` | 226,668,199 | 3.2% | Compares each expression group's columns against its semantic copy before emitting | Fix, in D2 |
+| `retained_declaration_note` | 225,934,846 | 3.1% | A node and a semantic binding for every top-level declaration | Fix, in D2, for the binding |
+| `retained_source_window` | 186,718,978 | 2.6% | Copies every source byte read and records line starts | Reason: retained re-parses (generics, rotated loops) read this copy instead of reopening the file |
+
+The rows marked D2, leaving out `malloc` (their inclusive costs already
+count it), sum to 3,189,678,988 instructions, 44.5% of the extra: close
+to half of what the tree front end costs over streaming is building
+records for a check that does not run in that compile.
+
+### Fixes that are not specific to the tree front end
+
+The same profiles showed three costs both front ends pay. Each is fixed
+in the commit that added this section; `verify` and `verify_x64` hold
+(the images are byte-identical fixpoints).
+
+| Change | Before | Why it was slow |
+| --- | --- | --- |
+| `sym_probe_exact`, `sym_lookup_quiet` and `sym_record_live` read the name index with one `get` instead of `in` followed by an index | 1,381,123 key hashes at 946 instructions each (SipHash on the seed's code generator), 6.4% of the compile | Every lookup hashed its name twice |
+| `type_canonical` walks the alias chain itself instead of calling `type_get_alias_target` per hop | 11.6 million calls, 1.48 G between the two functions | Nearly every call ends on its first record, so the call and its repeated `type_real` were the cost |
+| `ivopt` classifies each interned name as a keyword once | 4,775,763 `iv_keyword_kind` calls, 242 M of `strcmp` | A token's kind was found by comparing its text against 44 keywords on every query |
+
+| Mode | Before | After | Change |
+| --- | --- | --- | --- |
+| Default | 20,279,952,534 | 18,924,463,518 | -6.7% |
+| `--streaming` | 13,105,877,490 | 12,134,747,010 | -7.4% |
+
+Two more were found and left:
+
+- **The build ID is 1.19 G, 5.8% of a default compile and 9% of a
+  streaming one.** `elf_fill_build_id` hashes the 4 MB image with SHA-256
+  (63,619 blocks at 18,600 instructions a block; `rotr` is a call per
+  rotation on the seed's code generator). A faster hash would change
+  every binary's build ID; a faster `lib/sha256.w` would not. Neither is
+  done here. `check` should not hash at all (D4).
+- **`rs_scan_body` is 1.8 G in both modes**, the register allocator's
+  pre-scan of each function body. It is the largest single item left
+  and has not been looked at.

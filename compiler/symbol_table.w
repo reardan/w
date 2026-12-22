@@ -303,8 +303,11 @@ int sym_probe(char* name):
 
 int sym_probe_exact(char* name):
 	if (sym_name_index == 0): return -1
-	if ((name in sym_name_index) == 0): return -1
-	int p = sym_name_index[name]
+	# One hashed probe: an absent name reads as the end of a chain. The
+	# 'in' test and the read after it hashed the name twice, 0.8 G of a
+	# 20 G self-compile between this and sym_lookup_quiet
+	# (docs/projects/compiler_performance.md §15).
+	int p = sym_name_index.get(name, -1)
 	while (p >= 0):
 		int off = sym_index_offset(p)
 		if (off < table_pos): return off
@@ -320,8 +323,7 @@ int sym_probe_exact(char* name):
 int sym_record_live(char* name, int t):
 	if ((t < 0) || (t >= table_pos)): return 0
 	if (sym_name_index == 0): return 0
-	if ((name in sym_name_index) == 0): return 0
-	int p = sym_name_index[name]
+	int p = sym_name_index.get(name, -1)
 	while (p >= 0):
 		if (sym_index_offset(p) == t): return 1
 		p = load_int(sym_index_prev + p * 4)
@@ -359,12 +361,11 @@ int sym_lookup_quiet(char* s):
 	sym_lookup_calls = sym_lookup_calls + 1
 	int found = -1
 	if (sym_name_index != 0):
-		if (s in sym_name_index):
-			int p = sym_name_index[s]
-			if (p >= 0):
-				sym_lookup_steps = sym_lookup_steps + 1
-				found = sym_index_offset(p)
-				if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
+		int p = sym_name_index.get(s, -1)
+		if (p >= 0):
+			sym_lookup_steps = sym_lookup_steps + 1
+			found = sym_index_offset(p)
+			if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
 	if (sym_index_selfcheck):
 		if (found != sym_index_scan(s)): error(c"symbol index: name index and scan disagree")
 	return found
