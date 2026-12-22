@@ -76,6 +76,13 @@ char* rt_child_value(process* p, char* key):
 	return value
 
 
+void test_drive_paths():
+	assert_strings_equal(c"C:/", path_dirname(c"C:/"))
+	assert_strings_equal(c"C:/", path_dirname(c"C:/dir/"))
+	assert_strings_equal(c"C:/dir", path_dirname(c"C:/dir/name"))
+	assert_strings_equal(c".", path_dirname(c"name"))
+
+
 void test_stat_and_chmod():
 	char* path = rt_path(c"stat.txt")
 	unlink(path)
