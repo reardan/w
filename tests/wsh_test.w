@@ -15,9 +15,12 @@
 # wbuild: step="bin/wv2 wsh.w -o bin/wsh"
 # wbuild: target=wsh_x64 dep=wv2 input=wsh.w output=bin/wsh_x64
 # wbuild: step="bin/wv2 x64 wsh.w -o bin/wsh_x64"
+import lib.env
 import lib.testing
 import lib.process
 import lib.file
+import lib.path
+import lib.str
 import structures.json
 
 
@@ -83,6 +86,30 @@ void test_wsh_session_state():
 	wsh_case(c"-c", c"cd ''", 0, 1, c"")
 	wsh_case(c"-c", c"cd /; pwd", 0, 0, c"/\n")
 	wsh_case(c"-c", c"export WSH_TEST_VALUE=shared; printenv WSH_TEST_VALUE", 0, 0, c"shared\n")
+
+
+# An installed wsh starts outside the W tree: $W_IMPORT_ROOT names it.
+void test_wsh_outside_the_tree():
+	char* repo = cast(char*, malloc(4096))
+	asserts(c"getcwd", getcwd(repo, 4096) > 0)
+	spawn_options* opts = spawn_options_new()
+	opts.cwd = c"/"
+	opts.stdin_mode = process_null
+	for int arch in range(2):
+		char* name = c"bin/wsh"
+		if (arch): name = c"bin/wsh_x64"
+		char** argv = strv_new(3)
+		strv_set(argv, 0, c"wsh")
+		strv_set(argv, 1, c"-c")
+		strv_set(argv, 2, c"echo outside | wc -c")
+		opts.env = env_copy_with(env_current(), c"W_IMPORT_ROOT", repo)
+		process_result* result = process_run(path_join(repo, name), argv, opts, 0, 30000)
+		asserts(c"wsh launched", result != 0)
+		assert_strings_equal(c"8\n", result.stdout_text)
+		assert_equal(0, result.status)
+		opts.env = env_copy_with(env_current(), c"W_IMPORT_ROOT", c"")
+		result = process_run(path_join(repo, name), argv, opts, 0, 30000)
+		assert_equal(1, contains(result.stderr_text, c"cannot locate 'structures/hash_table.w'"))
 
 
 void test_wsh_native_pipeline():

@@ -605,9 +605,13 @@ file is then looked up (`compiler/compiler.w`, `compile_relative_path`):
    `/`, as `<dir>/a/b.w`.
 3. **Unchanged fallback:** the compiler binary's own directory (from
    `argv[0]`), then each parent.
+4. `$W_IMPORT_ROOT/a/b.w`, when that variable holds an absolute path. It is
+   for programs that embed the compiler (`wsh`, the REPL) and are installed
+   away from the W tree; it never overrides a file found by steps 1-3, and
+   an import gated by `--profile=script` does not use it.
 
-With no roots, steps 2-3 are the whole search, so every existing build
-resolves exactly as before. The roots apply to every import: user
+With no roots, steps 2-4 are the whole search, so every build that worked
+without `W_IMPORT_ROOT` resolves exactly as before. The roots apply to every import: user
 imports, the auto-imported container runtime (`structures/hash_table.w`,
 `structures/w_list.w` and their imports) and the on-demand runtimes
 (JSON, template strings, prelude, `var`). A root that holds e.g.
