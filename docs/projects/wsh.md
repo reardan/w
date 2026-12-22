@@ -15,7 +15,8 @@ Build and start it from the repository root:
 A terminal session uses the REPL line editor and `sh>` prompt. `:quit`
 exits; `:help` describes the shared REPL commands. `./bin/wsh --help`
 prints command-line help without starting a session. Run from the
-repository root so the runtime compiler can find W library sources.
+repository root so the runtime compiler can find W library sources, or set
+`W_IMPORT_ROOT` to the absolute path of a W tree to run it from anywhere.
 
 For scripts, use `-c` or pipe input:
 

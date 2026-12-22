@@ -657,7 +657,8 @@ seeds — is `docs/release.md`.
   file.w`; `check` and `symbols` accept both spellings too) — resolving
   `lib/__arch__/` imports for the selected target.
 - Imports resolve from the working directory and its parents, then from
-  the compiler binary's directory. `--import-root <dir>` (repeatable,
+  the compiler binary's directory, then `$W_IMPORT_ROOT` (an absolute
+  path; for an installed `wsh` or REPL). `--import-root <dir>` (repeatable,
   earlier roots win; accepted the same way by compile, `check`, `deps`
   and `symbols`) searches explicit roots first. With roots,
   `deps --json` reports shadowed duplicates as `"shadows"`.

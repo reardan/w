@@ -306,6 +306,9 @@ walk inside a root -- and the first root holding the file wins. Only when
 no root does, the default search below runs unchanged (the working
 directory and every parent, then the compiler binary's directory and
 every parent), so with no roots every import resolves exactly as before.
+A program that embeds the compiler (wsh, the REPL) usually runs outside
+the W tree and takes no such option, so one more root comes from the
+environment, after everything else: import_root_from_env.
 
 import_roots_scan (called by link_impl before the auto-imported container
 runtime compiles) collects the roots from the whole argument list, makes
@@ -491,6 +494,15 @@ int import_path_opens(char* path):
 	return 1
 
 
+# $W_IMPORT_ROOT, the last place an import is looked for, as exactly
+# <root>/fn; 0 when unset or not absolute. It names an installed W tree,
+# so it never overrides a file that the default search finds.
+char* import_root_from_env():
+	char* root = env_get(c"W_IMPORT_ROOT")
+	if (root == 0 || path_is_absolute(root) == 0): return 0
+	return root
+
+
 # deps --json with roots: every file this import could resolve to -- each
 # root's <root>/fn, then the default search's first hit -- minus the
 # first (the one the compile takes) goes to deps_pending_shadows. A
@@ -576,6 +588,10 @@ int compile_relative_path(char* fn):
 			free(bin_dir)
 			return 1
 		free(bin_dir)
+
+	char* env_root = import_root_from_env()
+	if (env_root != 0):
+		if (compile_joined(env_root, fn)): return 1
 
 	# Point the diagnostic at the import statement when an importing
 	# file is current; at cold start (the auto-imported container

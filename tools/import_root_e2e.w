@@ -16,7 +16,8 @@ that 'deps --json' reports the shadowed duplicate; that relative roots
 resolve against the invocation's working directory (runs from bin/ and
 from outside the checkout with absolute roots); that diagnostics name
 the resolved file inside the root; and the error paths (a root that is
-no directory, a missing value, an import found nowhere). Every child is
+no directory, a missing value, an import found nowhere); and that
+$W_IMPORT_ROOT is searched last. Every child is
 spawned through lib/process.w with an argv vector and a cwd (no shell,
 issue #323).
 
@@ -36,6 +37,7 @@ import structures.string
 
 char* REPO
 char* WV2
+char* ENV_ROOT = c""
 int FAILED = 0
 
 
@@ -54,7 +56,8 @@ void fail(char* desc, char* what):
 
 # Runs bin/wv2 with the space-separated words of line (a word starting
 # with '@' gets the checkout's absolute path in place of the '@', so
-# the root path itself may contain spaces) from cwd. The x86 target is
+# the root path itself may contain spaces) from cwd, with W_IMPORT_ROOT
+# set to ENV_ROOT ("" for none). The x86 target is
 # explicit unless the case selects x64: the cases assert word=4 and the
 # x86 per-arch module.
 process_result* wv2(char* cwd, char* line):
@@ -81,6 +84,7 @@ process_result* wv2(char* cwd, char* line):
 		k = k + 1
 	spawn_options* opts = spawn_options_new()
 	opts.cwd = cwd
+	opts.env = env_copy_with(env_current(), c"W_IMPORT_ROOT", ENV_ROOT)
 	process_result* r = process_run(WV2, argv, opts, 0, 300000)
 	free(opts)
 	return r
@@ -211,6 +215,20 @@ int main():
 	r = wv2(REPO, strjoin(c"check --quiet --import-root ", strjoin(A, c" tests/import_roots/missing_main.w")))
 	expect_status(c"missing module", r, 1)
 	expect_in(c"missing module", c"stderr", r.stderr_text, c"cannot locate 'ir_absent.w' (searched the import roots, the current directory and every parent)")
+
+	# $W_IMPORT_ROOT supplies what no other place has, loses to a root
+	# that has the module, and is ignored unless absolute
+	ENV_ROOT = path_join(REPO, A)
+	r = wv2(REPO, c"deps --import-root tests/import_roots/b tests/import_roots/main.w")
+	expect_status(c"W_IMPORT_ROOT", r, 0)
+	expect_in(c"W_IMPORT_ROOT", c"stdout", r.stdout_text, c"\ntests/import_roots/b/ir_mod.w\n")
+	expect_in(c"W_IMPORT_ROOT", c"stdout", r.stdout_text, c"\ntests/import_roots/a/ir_pkg/__arch__/x86/ir_arch.w\n")
+	expect_not_in(c"W_IMPORT_ROOT", c"stdout", r.stdout_text, c"tests/import_roots/a/ir_mod.w")
+	ENV_ROOT = A
+	r = wv2(REPO, c"check --quiet --import-root tests/import_roots/b tests/import_roots/main.w")
+	expect_status(c"relative W_IMPORT_ROOT", r, 1)
+	expect_in(c"relative W_IMPORT_ROOT", c"stderr", r.stderr_text, c"cannot locate 'ir_pkg/")
+	ENV_ROOT = c""
 
 	# Bad roots fail before anything compiles
 	r = wv2(REPO, c"check --json --import-root tests/import_roots/nope tests/import_roots/main.w")
