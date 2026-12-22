@@ -195,12 +195,15 @@ void test_kill_group():
 	int n = read(p.stdout_fd, &ready[0], 1)
 	while ((n == 1) && (ready[0] != '@')): n = read(p.stdout_fd, &ready[0], 1)
 	assert_equal(1, n)
+	assert_equal(0, kill(p.pid, 0))
+	int pid = p.pid
 	assert_equal(0, process_kill_group(p, sigkill))
 	int start = process_monotonic_ms()
 	while (n > 0): n = read(p.stdout_fd, &ready[0], 1)
 	assert_equal(0, n)
 	asserts(c"the grandchild did not run to its end", process_monotonic_ms() - start < 15000)
 	process_free(p)
+	assert_equal(-3, kill(pid, 0))
 
 
 void test_sockets():

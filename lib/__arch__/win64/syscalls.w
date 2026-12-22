@@ -62,6 +62,7 @@ extern int CreateJobObjectW(int security, char* name)
 extern int AssignProcessToJobObject(int job, int process)
 extern int TerminateJobObject(int job, int exit_code)
 extern int GetConsoleCP()
+extern int OpenProcess(int access, int inherit, int pid)
 extern int SetNamedPipeHandleState(int pipe, int* mode, int max_collection, int collect_timeout)
 extern int AttachConsole(int pid)
 extern int SetStdHandle(int which, int handle)
@@ -737,8 +738,23 @@ int dup2(int oldfd, int newfd):
 	return -1
 
 
+# Signal 0 asks whether pid is running; every other signal ends it.
 int kill(int pid, int sig):
-	return -1
+	if (pid <= 0): return -1
+	# SYNCHRONIZE to probe, PROCESS_TERMINATE to end it.
+	int access = 1048576
+	if (sig != 0): access = 1
+	int handle = OpenProcess(access, 0, pid)
+	if (handle == 0):
+		int code = GetLastError()
+		if (code == 5): return -1 /* exists, but not ours */
+		return -3
+	int result = 0
+	if (sig != 0):
+		if (cast(int32, TerminateProcess(handle, 1)) == 0): result = -1
+	else if (cast(int32, WaitForSingleObject(handle, 0)) == 0): result = -3
+	CloseHandle(handle)
+	return result
 
 
 # No Unix fd inheritance or process groups here: pipe2 ignores its flags,
@@ -808,7 +824,8 @@ int win_attach_parent_console():
 # Windows open a console window for it. With job non-null the child
 # starts inside a new job object, stored there, whose termination takes
 # every descendant. extra_flags are further CREATE_* / STARTUPINFOEX
-# bits. Returns 1 on success.
+# bits; CREATE_NO_WINDOW among them asks for that behavior from a parent
+# with a console too. Returns 1 on success.
 int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flags, char* startup_info, char* process_info, int* job):
 	char* wide_cmd = win_wide(cmdline)
 	if (wide_cmd == 0): return 0

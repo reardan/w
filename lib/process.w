@@ -170,6 +170,8 @@ struct spawn_options:
 	int stderr_mode
 	int new_group    # 1 = child leads its own process group (see the header)
 	int keep_fds     # 1 = child inherits non-close-on-exec fds above 2
+	int no_console   # 1 = on Windows, the child does not share this
+					 # process's console, so closing that leaves it running
 
 
 spawn_options* spawn_options_new():
@@ -181,6 +183,7 @@ spawn_options* spawn_options_new():
 	opts.stderr_mode = process_inherit
 	opts.new_group = 0
 	opts.keep_fds = 0
+	opts.no_console = 0
 	return opts
 
 
@@ -488,7 +491,9 @@ process* process_spawn_windows(char* path, char** argv, spawn_options* opts):
 	int* job_out = 0
 	if (opts.new_group): job_out = &job
 	int ok = 0
-	if (cmdline != 0): ok = win_spawn(cmdline, opts.env, opts.cwd, 1, 0, si, pi, job_out)
+	int flags = 0
+	if (opts.no_console): flags = 134217728 /* CREATE_NO_WINDOW */
+	if (cmdline != 0): ok = win_spawn(cmdline, opts.env, opts.cwd, 1, flags, si, pi, job_out)
 	free(cmdline)
 	free(si)
 	# The child holds its own copies of the NUL handles now (or was never
