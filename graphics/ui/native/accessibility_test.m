@@ -80,11 +80,55 @@ int main(void) {
         assert([[widgets[4] accessibilityRole] isEqualToString:NSAccessibilityProgressIndicatorRole]);
         assert([widgets[1] accessibilityPerformPress]);
         assert(w_access_next(handle, metadata, bytes, 32) == 1 && metadata[0] == 4 && metadata[1] == 8);
+        // A node keeps its object while its id keeps its role; text areas
+        // answer AppKit's text attributes in UTF-16 units.
+        const char *text = "ab\n\xf0\x9f\x98\x80""c";
+        const float boxes[20] = {0, 0, 10, 20, 10, 0, 10, 20, 20, 0, 0, 20, 0, 20, 20, 20, 20, 20, 10, 20};
+        WAccessNode *kept = nil;
+        for (int round = 0; round < 2; ++round) {
+            w_access_begin(handle);
+            assert(w_access_add(handle, 1, 0, 1, 0, 0));
+            assert(w_access_add(handle, 9, 1, 8, 64 | 512, 2 | 16));
+            assert(w_access_text(handle, 9, 2, text, 8));
+            w_access_bounds(handle, 9, 0, 0, 30, 40);
+            w_access_state(handle, 9, 0, 4, 3, round ? 4 : 3);
+            w_access_boxes(handle, 9, boxes, 5);
+            assert(w_access_commit(handle, 9));
+            WAccessNode *area = [view.accessibilityChildren[0] accessibilityChildren][0];
+            if (round) assert(area == kept);
+            kept = area;
+        }
+        assert(kept.isAccessibilityFocused);
+        assert([kept.accessibilityRole isEqualToString:NSAccessibilityTextAreaRole]);
+        assert([kept accessibilityNumberOfCharacters] == 6);
+        assert(NSEqualRanges([kept accessibilitySelectedTextRange], NSMakeRange(3, 2)));
+        assert([[kept accessibilitySelectedText] isEqualToString:@"😀"]);
+        assert([kept accessibilityInsertionPointLineNumber] == 1);
+        assert(NSEqualRanges([kept accessibilityRangeForLine:0], NSMakeRange(0, 3)));
+        assert(NSEqualRanges([kept accessibilityRangeForLine:1], NSMakeRange(3, 3)));
+        assert([kept accessibilityRangeForLine:2].location == NSNotFound);
+        assert([[kept accessibilityStringForRange:NSMakeRange(0, 2)] isEqualToString:@"ab"]);
+        assert([kept accessibilityStringForRange:NSMakeRange(5, 9)] == nil);
+        assert(NSEqualRanges([kept accessibilityVisibleCharacterRange], NSMakeRange(0, 6)));
+        assert([kept logicalFrameForRange:NSMakeRange(3, 2)].size.width == 20);
+        assert([kept logicalFrameForRange:NSMakeRange(6, 0)].size.width == 0);
+        assert([kept isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedTextRange:)]);
+        [kept setAccessibilitySelectedTextRange:NSMakeRange(5, 1)];
+        assert(w_access_next(handle, metadata, bytes, 32) == 1);
+        assert(metadata[0] == 9 && metadata[1] == 16 && metadata[2] == 3 && memcmp(bytes, "4 5", 3) == 0);
+        w_access_announce(handle, "saved", 5, 1);
+        w_access_begin(handle);
+        assert(w_access_add(handle, 1, 0, 1, 0, 0));
+        assert(w_access_add(handle, 2, 1, 6, 64, 1));
+        assert(w_access_commit(handle, 2));
+        assert(!kept.isAccessibilityElement);
+        WAccessNode *published = [view.accessibilityChildren[0] accessibilityChildren][0];
+        assert(![published isAccessibilitySelectorAllowed:@selector(accessibilitySelectedTextRange)]);
         // A malformed staging tree leaves the currently published tree intact.
         w_access_begin(handle);
         assert(!w_access_add(handle, 4, 999, 6, 0, 1));
         assert(!w_access_commit(handle, 0));
-        assert([view.accessibilityChildren[0] accessibilityChildren][0] == dialog);
+        assert([view.accessibilityChildren[0] accessibilityChildren][0] == published);
         w_access_close(handle);
         assert(view.accessibilityChildren.count == 0);
         assert(!disabled.isAccessibilityEnabled);

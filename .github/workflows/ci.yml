@@ -703,13 +703,13 @@ jobs:
       - name: Cross-compile the bootstrap and the darwin test binaries
         run: |
           ./wbuild wv2 arm64_darwin_smoke_test crash_darwin graphics_darwin \
-            graphics_cocoa_input_darwin net_darwin pac_darwin \
+            graphics_cocoa_input_darwin graphics_ui_accessibility_darwin net_darwin pac_darwin \
             safe_darwin_contract_test safe_darwin_contract_native_compile_test safe_darwin_runtime_compile_test
           ./bin/wv2 arm64_darwin w.w -o bin/wv2_darwin_bootstrap
           # tar keeps the executable bits that upload-artifact drops.
           tar -czf darwin_bins.tgz bin/wv2_darwin_bootstrap bin/*darwin*test \
             bin/graphics_gl_smoke_darwin bin/graphics_cocoa_input_darwin \
-            bin/net_darwin bin/crash_darwin_fixture bin/crash_darwin_pac_fixture
+            bin/graphics_ui_accessibility_darwin bin/net_darwin bin/crash_darwin_fixture bin/crash_darwin_pac_fixture
 
       - name: Upload darwin binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -754,6 +754,14 @@ jobs:
         run: |
           set -o pipefail
           tools/mac/run_darwin_tests.sh 2>&1 | tee -a wbuild.log
+
+      # The NSAccessibility companion needs Apple's clang, so this is the
+      # only job that builds it: its contract tests, then the W smoke test.
+      - name: Build and test the accessibility companion
+        run: |
+          set -o pipefail
+          tools/mac/build_accessibility.sh 2>&1 | tee -a wbuild.log
+          tools/mac/run_darwin_tests.sh bin/graphics_ui_accessibility_darwin 2>&1 | tee -a wbuild.log
 
       - name: Report skips
         if: always()
