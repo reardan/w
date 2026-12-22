@@ -80,11 +80,13 @@ or assignments. `# nolint` suppresses it like the other lint rules.
 `--json` writes one NDJSON record per diagnostic on stdout, lint
 findings and ordinary compiler diagnostics alike
 (`docs/projects/ai_tooling.md` "Output format" has the original seven
-fields). AST completion plan unit C3.2 appended four more; the
-human-readable output is byte-identical with or without them.
+fields). AST completion plan unit C3.2 appended four more, and
+`w explain` (docs/projects/diagnostics_explain.md) the optional
+`explain`; the human-readable output is byte-identical with or without
+them.
 
 ```json
-{"file": "/src/a.w", "line": 5, "column": 9, "severity": "error", "message": "Cannot find symbol: 'countr'", "token": "countr", "arch": "x86", "code": "W0001", "end_line": 5, "end_column": 15, "help": "did you mean 'counter'?", "related": [{"file": "/src/a.w", "line": 1, "column": 5, "message": "'counter' is declared here"}]}
+{"file": "/src/a.w", "line": 5, "column": 9, "severity": "error", "message": "Cannot find symbol: 'countr'", "token": "countr", "arch": "x86", "code": "W0001", "end_line": 5, "end_column": 15, "help": "did you mean 'counter'?", "explain": "docs/diagnostics/W0001.md", "related": [{"file": "/src/a.w", "line": 1, "column": 5, "message": "'counter' is declared here"}]}
 ```
 
 - `code`: a stable identifier for the message's shape, `W` plus four
@@ -110,6 +112,15 @@ human-readable output is byte-identical with or without them.
   position, not a token), end-of-file warnings, `<command-line>`
   records (`0, 0`). Hosts without `statx` (darwin, win64, wasm compilers)
   trust the token text.
+- `explain`: optional, after `help` and before `related`. The path of
+  the file that explains the diagnostic, relative to the tree that holds
+  `docs/diagnostics/` (the working directory or a parent, else the
+  compiler's own tree): `docs/diagnostics/W0001.md`, or for a code that
+  covers several messages the entry for this message,
+  `docs/diagnostics/W0413-use-after-move.md`. Absent when no
+  explanation has been written, when no `docs/diagnostics/` is found,
+  and from an embedder that does not install the lookup (the REPL).
+  `./bin/wv2 explain <code>` prints the same file.
 - `related`: always present, usually `[]`. Each entry is
   `{file, line, column, message}` for a declaration the diagnostic is
   about. Today:

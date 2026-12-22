@@ -1251,6 +1251,7 @@ void help_link():
 	println(c"  tree          inspect owned module trees and semantic identities (NDJSON)")
 	println(c"  reduce        minimize a source file using an interestingness predicate")
 	println(c"  inspect       list ELF sections/symbols or disassemble a function")
+	println(c"  explain       explain a diagnostic code (docs/diagnostics/)")
 	println(c"")
 	help_selectors()
 	println(c"")

@@ -603,6 +603,17 @@ void diag_span(char* file, int line, int column, char* token):
 	diag_end_column = end_column
 
 
+# Optional "explain" field of a --json record: when nonzero,
+# hook(code, message) returns the repo-relative path of the file that
+# explains the diagnostic (docs/diagnostics/W0005.md), or 0 when none
+# has been written. compiler_main sets it to compiler/explain.w's
+# explain_path_for; this module stays dependency-free, and an embedder
+# with its own main simply emits no such field.
+int diag_explain_hook
+
+type __diag_explain_callback = fn(char*, char*) -> char*
+
+
 void diag_write_related():
 	diag_write_json_string(c"related")
 	diag_write_cstr(c": [")
@@ -645,7 +656,8 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", arch)
 	diag_write_cstr(c", ")
-	diag_write_json_field(c"code", diag_code_for(message))
+	char* code = diag_code_for(message)
+	diag_write_json_field(c"code", code)
 	diag_span(file, line, column, token)
 	diag_write_cstr(c", ")
 	diag_write_json_int_field(c"end_line", diag_end_line)
@@ -654,6 +666,11 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 	if (diag_help_text != 0):
 		diag_write_cstr(c", ")
 		diag_write_json_field(c"help", diag_help_text)
+	if (diag_explain_hook != 0):
+		char* explain = (cast(__diag_explain_callback*, diag_explain_hook))(code, message)
+		if (explain != 0):
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"explain", explain)
 	diag_write_cstr(c", ")
 	diag_write_related()
 	diag_write_cstr(c"}\x0a")

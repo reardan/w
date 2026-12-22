@@ -708,7 +708,9 @@ how the gate proves an answer came from the daemon.
   ~1.2s → ~2ms on the x86_64 host this was built on). Which answers an
   event drops is decided by a module graph (below); only a C header
   (`.h`/`.c`, the compiler's only non-`.w` inputs via `import c`)
-  edited, `bin/wv2` or `bin/wtest` replaced, or an inotify queue
+  edited, a file in `docs/diagnostics/` changed (a record's `explain`
+  field says which explanations exist), `bin/wv2` or `bin/wtest`
+  replaced, or an inotify queue
   overflow (which also re-walks the watches) still drops the whole
   memo. Requests whose closure cannot be pinned down — several roots,
   an absolute, `..` or dot-directory path, a root whose `deps` fails

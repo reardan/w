@@ -52,6 +52,11 @@ Use the toolchain's structured tools instead of raw compile/test cycles:
    (`compiler/`, `grammar/`, `code_generator/`) don't compile standalone; check
    `w.w` instead. (An automatic post-edit check hook built on this surface
    is maintained with the external integration tools, out of this repo.)
+   Each record has a stable `code`; `./bin/wv2 explain W0005` (or
+   `./bin/wv2 explain '<message text>'`) prints what the diagnostic means,
+   a minimal program that produces it and the fix, from
+   `docs/diagnostics/`. A record's `explain` field names that file when
+   it exists (`docs/projects/diagnostics_explain.md`).
 2. **Pick tests from the diff**, don't guess:
    `git diff --name-only HEAD | ./bin/wtest changed` prints the focused build
    targets (`./wbuild wtest` builds it; `./wbuild test_changed` runs them directly).
@@ -119,12 +124,34 @@ Use the toolchain's structured tools instead of raw compile/test cycles:
    / `stop` manage it; see `docs/projects/wbuildd.md`.
 
 Detailed how-tos live in `.cursor/skills/` (`w-check-diagnostics`,
-`w-select-tests`, `w-debug-wdbg`, `w-repl-explore`); path-scoped guardrails in
+`w-select-tests`, `w-debug-wdbg`, `w-repl-explore`, `w-safe-mode`); path-scoped guardrails in
 `.cursor/rules/`. The editor/agent integration layer built on these surfaces
 (the `w-toolchain`/`w-index`/`w-debug` MCP servers, the `wlsp` LSP server,
 the `windex` semantic index, and the post-edit check hook) moved out of
 this repo in July 2026 — use the shell commands above directly when
 working in this repo.
+
+### What to copy
+Start a new file from the one in the tree that already does the same job.
+Each of these is small, current and covered by a test.
+
+| Task | Copy from | What it shows |
+| --- | --- | --- |
+| A command-line tool | `tools/wvdiff.w` | Arguments, usage text, exit statuses, streams; `# wbuild: binary=` builds it |
+| A tool with its own build steps | `tools/wpack.w` | `# wbuild: binary=... input=... output=` and `step=` lines; the logic in a `_lib.w` its test imports |
+| A unit test | `tests/heap_test.w` | `import lib.testing`, `test_*` functions, the `# wbuild: x64` twin |
+| A compile-error fixture | `tests/did_you_mean_symbol_fixture.w` | `# expect_fail`, `# expect_stderr:` and `# reject_stderr:` lines, run by `bin/wfixture` |
+| An end-to-end test of a tool or the compiler | `tools/import_root_e2e.w` | Spawns `bin/wv2` through `lib/process.w`, checks status and output; owns its target with `# wbuild: target=` |
+| A parser of untrusted input | `structures/json.w` | Explicit parser state, a nesting limit (`json_max_depth`), failure returned as 0 instead of a partial tree |
+| A TCP server on tasks | `examples/web/task_echo_server.w` | One task per connection with `lib/task.w` and `lib/task_io.w`, framed messages |
+| Work split across threads | `tests/parallel_for_test.w` | `parallel_for` from `lib/thread.w`; workers write only caller-owned cells |
+| A program checked by `--safe` | `tests/safe_owned_buffer_runtime_fixture.w` | `own`/`ref` contracts, moves, a minimal `unsafe:` block around raw calls |
+| An audited module behind `--safe` | `lib/safe_vector.w` | Raw storage inside, checked contracts on every function that reaches it |
+| A generic container | `structures/heap.w` | `struct heap[T]`, generic functions, iteration, traps on misuse; tested by `tests/heap_test.w` |
+| A sum type with `match` | `tests/sum_types_test.w` | Payload variants, construction, exhaustive `match` |
+| C interop | `tests/c_import_libc_test.w` | `c_import` of system headers and calls into libc |
+| A `graphics.ui` app | `graphics/ui/demo.w` | The poll, draw, swap loop around a shared form (`graphics/ui/demo_shared.w`) |
+| A diagnostic explanation | `docs/diagnostics/W0005.md` | The four sections `bin/diagnostics_check` verifies |
 
 ### Non-obvious gotchas
 - The `bin/` output directory is `.gitignore`d; `./wbuild` creates it itself.

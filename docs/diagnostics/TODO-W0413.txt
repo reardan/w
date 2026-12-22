@@ -1,0 +1,162 @@
+safe: a checked session binding cannot be redeclared in the entry that declared it
+safe: a checked session owner must be held or moved on every path of an entry
+safe: a lock guard owner must name its mutex lifetime (own[a] WSafeGuard[T]*)
+safe: access to global or untracked storage
+safe: allocation requires a pointer-free sized value
+safe: an address must initialize a checked reference
+safe: an entry that is not run cannot declare checked session bindings
+safe: arithmetic requires scalar operands
+safe: array storage cannot be copied; pass a shared slice
+safe: array storage cannot escape by value
+safe: atomic load cannot use release or acq_rel ordering
+safe: atomic memory order must be a memory_order_* constant
+safe: atomic store cannot use acquire or acq_rel ordering
+safe: audited cleanup or provenance implementation is missing
+safe: audited destructor implementation is missing
+safe: audited destructor resolved to a different implementation
+safe: audited destructor signature differs from its contract
+safe: audited foreign hook requires a definition in its type's module
+safe: audited foreign hook requires void hook(Type*)
+safe: audited iterator implementation is missing
+safe: audited module differs from its attestation
+safe: audited module function has a raw signature; call it inside an unsafe block
+safe: borrowed aggregate descriptor fields cannot be borrowed
+safe: borrowed aggregate field initialized twice
+safe: borrowed aggregate lifetime arity must match its named reference groups
+safe: borrowed aggregate representation mismatch
+safe: borrowed aggregate requires a checked value or complete constructor
+safe: borrowed aggregate requires every field to be initialized
+safe: borrowed aggregate requires scalar fields and named shared-reference groups
+safe: borrowed aggregate shape is too deeply nested
+safe: borrowed aggregates require a value constructor
+safe: borrowed owner field requires a named owner
+safe: budget arena outlives the budget it borrows
+safe: call arity must match its contract
+safe: call has no checked implementation
+safe: callable contract is too deeply nested
+safe: checked calls must remain outside unsafe blocks
+safe: checked contracts support at most 32 expanded lifetime slots
+safe: checked debugger locals are read-only views at a stop; assign them in the program
+safe: checked field replacement requires a tracked owner
+safe: checked function values cannot escape into raw or scalar values
+safe: checked function values require ordinary W functions
+safe: checked pointer/slice representation mismatch
+safe: checked pointers cannot escape into raw or scalar values
+safe: checked pointers in aggregates require one named shared-reference group
+safe: checked pointers require bounds checks
+safe: checked session bindings are unavailable while another entry or a debugger stop is active
+safe: checked session bindings cannot be declared while another entry or a debugger stop is active
+safe: checked session bindings cannot be replaced by a nested or unrun entry
+safe: checked session declaration has no symbol
+safe: checked session state was not analyzed
+safe: checked slice iteration takes one variable
+safe: checked slice ranges require inline descriptor lowering
+safe: compare-exchange failure ordering cannot be release or acq_rel
+safe: conflicting access during call argument evaluation
+safe: declarations require a lexical block
+safe: external owner data requires a lifetime contract
+safe: fork-join entry must be fn[](T) -> int for a ref or refmut pointer T
+safe: function value disagrees with its quantified contract
+safe: function value requires a matching quantified contract
+safe: functions, templates and nested forms cannot use a checked session binding; pass it as an argument
+safe: generic calls require a concrete ownership contract
+safe: generic specialization disagrees with its concrete contract
+safe: global and function values are not supported
+safe: hash iteration requires a present container
+safe: hash iteration values require a matching shared reference
+safe: incompatible borrowed aggregate types
+safe: incompatible hash iteration key type
+safe: incompatible iterator variable type
+safe: incompatible opaque collection types
+safe: incompatible owned-storage iteration variable type
+safe: incompatible plain aggregate types
+safe: incompatible record slice iteration variable type
+safe: increment requires a scalar place
+safe: indirect calls require a quantified fn[...] contract
+safe: indirect calls require an ownership contract
+safe: injected runtime has no audited implementation
+safe: invalid aggregate projection
+safe: invalid borrowed aggregate initializer
+safe: invalid owned aggregate initializer
+safe: invalid owner projection
+safe: invalid plain aggregate initializer
+safe: iterator begin, done and next must return int
+safe: iterator cursor must have type int
+safe: iterator operation has no checked implementation
+safe: iterator operation has wrong arity
+safe: iterator operations require a shared container reference
+safe: iterator requires a checked container; bind allocations to a named owner first
+safe: iterator values must be scalars or shared references
+safe: keyed map operations must be fn[](ref K*) -> int and fn[](ref K*, ref K*) -> int for its key type
+safe: keyed map requires an audited WKeyedMap specialization
+safe: labeled owner requires borrowed field groups and supported owned fields
+safe: mutable borrowed aggregate requires scalar fields and named reference groups
+safe: new storage must initialize an owner
+safe: only Linux x86, x64 and arm64, win64, arm64_darwin and wasm targets are supported
+safe: opaque collection metadata is not accessible
+safe: opaque collections require an audited constructor
+safe: optional replacement cannot create a reborrow cycle
+safe: owned aggregate destruction exceeds 256 expanded allocations
+safe: owned aggregate destruction exceeds the session destructor bound
+safe: owned aggregate field initialized twice
+safe: owned aggregate requires a heap constructor
+safe: owned aggregate requires every field to be initialized
+safe: owned field replacement cannot create a reborrow cycle
+safe: owned fields cannot borrow their containing owner
+safe: owned-storage iteration requires a named owner or a borrow
+safe: owned-storage iteration requires a present container; test and bind the optional owner first
+safe: owned-storage iteration requires a shared reference variable
+safe: owned-storage iteration requires a shared reference variable through a shared container
+safe: owner assignment requires a plain binding
+safe: owner lifetime arity must match its borrowed field groups
+safe: owner lifetimes require a record with borrowed fields
+safe: owner projection requires a lifetime contract
+safe: owner projection requires a local or parameter
+safe: owner replacement cannot create a reborrow cycle
+safe: owner requires new storage or an ownership transfer
+safe: owner-returning function must return an owner on every path
+safe: partial move requires a stable unique owner path
+safe: partial move requires a tracked owned-child path
+safe: plain aggregate field initialized twice
+safe: plain aggregate requires every field to be initialized
+safe: range and switch expressions require scalar values
+safe: range variable must have type int
+safe: record slice iteration requires a shared reference variable or an exclusive reference to a mutable slice
+safe: recursive owned aggregate destruction is not supported
+safe: redefinition changes a checked function contract that existing callers rely on
+safe: reference assignment is not supported
+safe: reference requires an address or checked pointer
+safe: reference return requires a value
+safe: reference-returning function must return a reference on every path
+safe: return, goto, defer and yield are not supported in an entry item that uses checked session bindings
+safe: returned lifetime must name a borrowed parameter
+safe: returning slices requires an explicit lifetime contract
+safe: runtime implementation differs from its audited contract
+safe: scoped thread argument 
+safe: session destructor implementation is missing
+safe: shared slice iteration requires a shared reference variable
+safe: slice iteration requires a scalar or shared reference variable
+safe: this checked session binding was discarded after a runtime fault
+safe: this entry makes the rest of the checked session unreachable
+safe: thread entry must be fn[](own T*) -> int for its transferred payload
+safe: thread payload 
+safe: unnamed borrowed aggregate group
+safe: unnamed nested owner field group
+safe: unnamed owner field group
+safe: unsupported checked function value
+safe: unsupported control flow
+safe: unsupported control flow or deferred operation
+safe: unsupported deferred expression representation
+safe: unsupported expression fallback
+safe: unsupported expression operation
+safe: unsupported iteration representation
+safe: unsupported jump representation
+safe: unsupported multiple-expression statement
+safe: unsupported owner transfer
+safe: unsupported range representation
+safe: unsupported reference-bearing projection
+safe: unsupported return representation
+safe: unsupported statement child
+safe: unsupported statement representation
+safe: unsupported storage projection
+safe: unsupported switch representation

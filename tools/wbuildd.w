@@ -88,8 +88,10 @@ Warm state, and how each piece is invalidated:
   (or, for a new path P, read bin/P, the compiler's fallback search
   root that P would now shadow); every cached closure resolved each
   import at its first candidate, so nothing else can move. A C header
-  (.h/.c) edited, bin/wv2 itself rebuilt or an inotify queue overflow
-  still drops the whole memo. Requests whose closure cannot be pinned
+  (.h/.c) edited, a file in docs/diagnostics/ changed (the "explain"
+  field of a check --json record says which explanations exist),
+  bin/wv2 itself rebuilt or an inotify queue overflow still drops the
+  whole memo. Requests whose closure cannot be pinned
   down (more than one root, an absolute, '..' or dot-directory path, a
   root whose deps run fails) are simply never cached, so they always
   run the compiler: correct, just not warm.
@@ -725,6 +727,9 @@ void wbd_handle_event(inotify_event* ev):
 			wbd_hashes_forget_under(sub)
 			if (wbd_in_bin(dir) == 0): wbd_manifest_drop()
 			wbd_invalidate_under(sub)
+			# docs/diagnostics/ appearing or vanishing changes every
+			# record's "explain" field (see below).
+			if ((strcmp(sub, c"docs") == 0) || (strcmp(sub, c"docs/diagnostics") == 0)): wbd_clear_all(c"diagnostic explanations changed")
 		if (ev.mask & IN_CREATE): wbd_watch_tree(sub)
 		if (ev.mask & (IN_MOVED_FROM() | IN_MOVED_TO())): wbd_rewatch_pending = 1
 		free(sub)
@@ -768,8 +773,11 @@ void wbd_handle_event(inotify_event* ev):
 			if (strcmp(ev.name, c"wexec") == 0):
 				if (ev.mask & (IN_MOVED_TO() | IN_CREATE | IN_CLOSE_WRITE)): wbd_stale = 1
 		return
-	# C-import headers are the compiler's only non-.w inputs.
+	# C-import headers are the compiler's only non-.w source inputs.
 	if (ends_with(ev.name, c".h") || ends_with(ev.name, c".c")): wbd_clear_all(c"C header or source changed")
+	# The "explain" field of a check --json record depends on which
+	# explanations exist (compiler/explain.w).
+	if (strcmp(dir, c"docs/diagnostics") == 0): wbd_clear_all(c"diagnostic explanation changed")
 	if (strcmp(ev.name, c"build.base.json") == 0): wbd_prewarm_schedule(1500)
 
 

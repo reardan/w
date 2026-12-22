@@ -2,6 +2,7 @@
 # This is a process entry API: call once with the original argc/argv.
 import compiler.compiler
 import compiler.coverage_exec
+import compiler.explain
 import debugger.wdbg
 import lib.crash
 import tools.reduce
@@ -37,6 +38,8 @@ export int compiler_main(int argc, int argv):
 	# wdbg_main later replaces these handlers with its own post-mortem
 	# ones for the --debug path.
 	crash_handler_install()
+	# The "explain" field of 'check --json' records (compiler/explain.w)
+	diag_explain_hook = cast(int, explain_path_for)
 	if (argc >= 3):
 		# 'w x64 check f.w': the target selector may precede the
 		# subcommand word. Record it for link_impl and dispatch on the
@@ -55,6 +58,7 @@ export int compiler_main(int argc, int argv):
 		# arguments do not participate in compiler target-selector shifting.
 		if (strcmp(*first_arg, c"reduce") == 0): return reduce_main(argc, argv)
 		if (strcmp(*first_arg, c"inspect") == 0): return inspect_main(argc, argv)
+		if (strcmp(*first_arg, c"explain") == 0): return explain_main(argc, argv)
 		int subcommand = subcommand_of(*first_arg)
 		if (subcommand == 1): return check_main(argc, argv)
 		if (subcommand == 2): return deps_main(argc, argv)
