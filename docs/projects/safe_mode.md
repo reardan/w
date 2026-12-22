@@ -2584,7 +2584,10 @@ functions. Compilation and structured checking run the same analysis before
 an output file is published.
 
 Ownership errors use diagnostic family `W0413`, with source spans and related
-ownership/borrow locations. Safety errors do not depend on `--strict`.
+ownership/borrow locations. The plain output prints each related location as
+a `= note: file:line:column: ownership or borrow originates here` line under
+the error's source context, and `--json` carries it in the record's `related`
+array. Safety errors do not depend on `--strict`.
 Compiler sessions reset mode state; incremental option fingerprints include
 `safe_mode`. Existing source closures and compiler-content hashes invalidate
 build results when a contract, implementation or compiler changes.

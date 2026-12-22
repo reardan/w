@@ -433,15 +433,14 @@ int sym_decl_column(int t):
 
 # A ':=' local is declared after its initializer, so its record carries
 # the position of the token after the initializer (which is also where
-# 'w check --lint' reports it unused). Under --json only, the name's own
-# position is kept here for related notes (C3.2), keyed by record
-# offset; sym_declare zeroes a reused offset's entry.
+# 'w check --lint' reports it unused). The name's own position is kept
+# here for related notes (C3.2), keyed by record offset; sym_declare
+# zeroes a reused offset's entry.
 map[int, int] sym_inferred_lines
 map[int, int] sym_inferred_columns
 
 
 void sym_note_inferred_location(int t, int line, int column):
-	if (diag_json == 0): return
 	if (sym_inferred_lines == 0):
 		sym_inferred_lines = new map[int, int]
 		sym_inferred_columns = new map[int, int]
@@ -453,7 +452,7 @@ void sym_note_inferred_location(int t, int line, int column):
 # to the next --json diagnostic (compiler/diagnostics.w, C3.2). Symbols
 # with no source location (runtime stubs, c_import) attach nothing.
 void sym_note_related(int t, char* lead, char* name, char* tail):
-	if ((diag_json == 0) || (t < 0)): return
+	if (t < 0): return
 	int file_index = sym_decl_file_index(t)
 	if ((file_index < 0) || (sym_decl_line(t) < 1)): return
 	int line = sym_decl_line(t)
@@ -1032,12 +1031,11 @@ void sym_not_found_error(char* s):
 	diag_part(token)
 	if (repl_recovery == 0):
 		if (sym_defined_later_in_file(s)):
-			if (diag_json):
-				char* later = strjoin(c"'", s)
-				char* note = strjoin(later, c"' is defined here")
-				diag_related_add(filename, sym_later_line, sym_later_column, note)
-				free(later)
-				free(note)
+			char* later = strjoin(c"'", s)
+			char* note = strjoin(later, c"' is defined here")
+			diag_related_add(filename, sym_later_line, sym_later_column, note)
+			free(later)
+			free(note)
 			error3(c"': declared later in this file -- forward-declare it with a prototype ('type ", s, c"(params);') before this point")
 	error(c"'")
 

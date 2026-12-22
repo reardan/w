@@ -422,11 +422,12 @@ diagnostic is about -- the definition a redefinition collides with, the
 similar name a "Cannot find symbol" suggests, the function whose
 parameter or return type a mismatch was checked against -- attaches it
 with diag_related_add() right before warning()/error(). The note rides
-only in the --json record's "related" array: human output is unchanged
-and the note is only recorded under --json at all. diag_clear() drops
-pending notes, so a warning suppressed while --all-errors resynchronises
-after an error, or in a defhash replay, cannot leak its note onto the
-next diagnostic.
+in the --json record's "related" array, and the human-readable printer
+(compiler/tokenizer.w's diag_human) prints the same entries under the
+source context, one '= note: file:line:column: message' line each
+(rust_gap_plan W0.3). diag_clear() drops pending notes, so a warning
+suppressed while --all-errors resynchronises after an error, or in a
+defhash replay, cannot leak its note onto the next diagnostic.
 
 Poisoned symbols (check --all-errors, C3.1): when a declaration or
 statement fails, compiler/analysis.w recovers in process and does not
@@ -449,7 +450,7 @@ int diag_related_count
 
 
 void diag_related_add(char* file, int line, int column, char* message):
-	if ((diag_json == 0) || (file == 0) || (message == 0)): return
+	if ((file == 0) || (message == 0)): return
 	if (diag_related_count >= diag_related_max): return
 	if (diag_related_files == 0):
 		diag_related_files = cast(char**, malloc(diag_related_max * __word_size__))

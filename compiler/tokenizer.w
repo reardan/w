@@ -402,6 +402,25 @@ void diag_human(char* severity, char* s):
 		diag_out(itoa(diag_token_column))
 	put_error(10)
 	diag_context_print(severity, width)
+	# The related locations the --json record carries (compiler/
+	# diagnostics.w, "Related notes"), one compact line each.
+	for i in range(diag_related_count):
+		diag_style(c"1;34")
+		diag_spaces(width + 1)
+		put_error('=')
+		diag_reset()
+		diag_style(c"1")
+		diag_out(c" note")
+		diag_reset()
+		diag_out(c": ")
+		diag_out(diag_related_files[i])
+		put_error(':')
+		diag_out(itoa(diag_related_lines[i]))
+		put_error(':')
+		diag_out(itoa(diag_related_columns[i]))
+		diag_out(c": ")
+		diag_out(diag_related_messages[i])
+		put_error(10)
 	if (diag_help_text != 0):
 		diag_style(c"1;34")
 		diag_spaces(width + 1)

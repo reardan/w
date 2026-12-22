@@ -611,7 +611,11 @@ seeds — is `docs/release.md`.
   clean file produces no output at all.
 - Human-readable diagnostics follow rustc's layout: a `error:`/`warning:`
   header, a `--> file:line:col` location line, the source line behind a
-  line-number gutter with the offending token underlined, and an optional
+  line-number gutter with the offending token underlined, a
+  `= note: file:line:col: message` line for each related location (the
+  declaration a mismatch was checked against, the borrow a `--safe`
+  conflict is with; the same entries as the `--json` record's `related`
+  array), and an optional
   `= help: did you mean '...'?` line for misspelled symbols, struct fields
   and type names. They are colored when stderr is a terminal; `NO_COLOR`
   turns that off and `FORCE_COLOR` forces it on for a pipe.

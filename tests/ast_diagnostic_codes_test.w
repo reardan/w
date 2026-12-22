@@ -314,8 +314,10 @@ void test_all_errors_notes_do_not_leak():
 	diag_codes_cleanup(path)
 
 
-# Human-readable diagnostics are unchanged: no code, span or note.
-void test_human_output_has_no_json_fields():
+# Human-readable diagnostics carry no code or end position, and print
+# each related entry as a '= note: file:line:column: message' line
+# (rust_gap_plan W0.3).
+void test_human_output_prints_related_notes():
 	char* path = diag_codes_write(c"int f(int a):\n\treturn a\nint f(int b):\n\treturn b\n")
 	char** args = strv_new(4)
 	strv_set(args, 0, c"bin/wv2")
@@ -328,7 +330,9 @@ void test_human_output_has_no_json_fields():
 	assert_strings_equal(c"", result.stdout_text)
 	assert_contains(result.stderr_text, c"error: symbol redefined: 'f'")
 	assert_lacks(result.stderr_text, c"W0002")
-	assert_lacks(result.stderr_text, c"previous definition")
+	assert_lacks(result.stderr_text, c"end_column")
+	assert_contains(result.stderr_text, c"  = note: ")
+	assert_contains(result.stderr_text, c".w:1:5: previous definition of 'f' is here\n")
 	process_result_free(result)
 	diag_codes_cleanup(path)
 
