@@ -210,6 +210,56 @@ startup shim, all pinned, plus an allowlist entry. An attested module
 checked code with any address, and the import turns on the allocator
 provenance registry.
 
+## Checked share
+
+`bin/wsafe_share` (`tools/wsafe_share.w`; build it with `./wbuild
+wsafe_share`) reports how much of the tree is compiled under `--safe`.
+`./wbuild safe_share` runs it, and is part of `tests`. On this tree it
+prints, under a `### Checked share` heading:
+
+| Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
+|---|---:|---:|---:|---:|
+| Libraries and tools | 5 | 483 | 0 | 0.0 |
+| Tests and fixtures | 25 | 2056 | 48 | 23.3 |
+| All | 30 | 2539 | 48 | 18.9 |
+
+29 build targets compile or check 54 roots under `--safe`. Not counted,
+because the checker trusts them: 58 audited runtime files and 2 attested
+modules.
+
+`--files` adds a row per counted file with one target that checks it.
+The output is Markdown and short enough for a CI job summary: a job
+that runs `./wbuild wsafe_share` and then `bin/wsafe_share --files >>
+"$GITHUB_STEP_SUMMARY"` publishes it. That workflow step is not in
+`.github/workflows/ci.yml` yet.
+
+What the numbers mean:
+
+- A source is counted when some build target has a step that runs the
+  compiler with `--safe`, to compile or to `check`, on a root whose
+  import closure (`bin/wv2 deps`) contains it. A step marked
+  `expect_fail` is a rejection fixture and is skipped.
+- Sources the checker trusts are not counted: the audited runtime pinned
+  in `compiler/safe_runtime.w`, and modules a program imports with an
+  attestation.
+- Code lines are lines that are neither blank nor comments. An `unsafe:`
+  block is a code line that begins with `unsafe:`.
+- "Tests and fixtures" are sources under a `tests/` directory or named
+  `*_test.w` or `*_fixture.w`; everything else is "Libraries and tools".
+
+What it does not see: a compile that a test program starts itself (the
+`safe_*_test` drivers write and compile several hundred generated
+sources, and `safe_opt_diff_test` recompiles every runtime fixture),
+because those are not manifest steps; and checked types compiled
+without the flag.
+
+The row to move is "Libraries and tools". It holds five files: the
+framing and JSON scanners and their checked readers described above,
+and `lib/safe.w`. On the tree before this work the same report gave
+1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
+files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
+overall.
+
 ## Friction log
 
 Each entry: what was wanted, the diagnostic, the workaround used, and
