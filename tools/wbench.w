@@ -1,6 +1,6 @@
 # wbuild: binary=wbench
 # wbuild: target=wbench_compare dep=wbench dep=wv2
-# wbuild: step="bin/wbench -n 1 --write-baseline bin/wbench_results.txt --compare tools/wbench_baseline.txt"
+# wbuild: step="bin/wbench -n 1 --write-baseline bin/wbench_results.txt --compare tools/wbench_baseline.txt --budgets tools/wbench_budgets.txt" timeout=1800000
 # wbuild: target=wbench_compare_test tag=tests dep=wbench dep=wv2
 # wbuild: step="bin/wbench -n 1 --only prelude --compare tests/wbench/baseline_generous.txt" expect_stdout="prelude     ok" expect_stdout="wbench: no regression against tests/wbench/baseline_generous.txt" reject_stdout="REGRESSION"
 # wbuild: step="bin/wbench -n 1 --only prelude --compare tests/wbench/baseline_regressed.txt" expect_fail expect_stdout="prelude     REGRESSION: sym_lookup calls" expect_stdout="prelude     REGRESSION: records visited" expect_stdout="prelude     REGRESSION: output bytes" expect_stdout="wbench: 1 workload(s) regressed"
@@ -10,6 +10,15 @@
 # wbuild: step="bin/wbench -n 1 --only prelude --write-baseline bin/wbench_baseline_roundtrip.txt"
 # wbuild: step="bin/wbench -n 1 --only prelude --compare bin/wbench_baseline_roundtrip.txt" expect_stdout="prelude     ok"
 # wbuild: step="bin/wbench -n 1 --only prelude --compare tests/wbench/no_such_baseline.txt" expect_fail expect_stderr="wbench: cannot read baseline"
+# wbuild: step="bin/wbench -n 1 --only prelude --compare tests/wbench/baseline_heap_regressed.txt" expect_fail expect_stdout="prelude     REGRESSION: heap kB" expect_stdout="wbench: 1 workload(s) regressed"
+# wbuild: step="bin/wbench -n 1 --only prelude --no-valgrind --budgets tests/wbench/budgets_generous.txt" expect_stdout="prelude     budget ok: heap " expect_stdout="prelude     budget ok: peak RSS " expect_stdout="prelude     budget skipped: lines per 10^9 instructions" expect_stdout="prelude     advisory ok: " expect_stdout="wbench: within budget (tests/wbench/budgets_generous.txt)" reject_stdout="OVER BUDGET"
+# wbuild: step="bin/wbench -n 1 --only prelude --kir 1000000 --budgets tests/wbench/budgets_generous.txt" expect_stdout="prelude     budget ok: " expect_stdout=" lines per 10^9 instructions >= 1 (" expect_stdout="wbench: within budget" reject_stdout="OVER BUDGET" reject_stdout="skipped"
+# wbuild: step="bin/wbench -n 1 --only prelude --kir 1000000 --budgets tests/wbench/budgets_tight.txt" expect_fail expect_stdout="prelude     OVER BUDGET: heap " expect_stdout="prelude     OVER BUDGET: peak RSS " expect_stdout="prelude     OVER BUDGET: " expect_stdout=" lines per 10^9 instructions < 1000000000 (" expect_stdout="prelude     ADVISORY (not a failure): " expect_stdout="wbench: 3 budget(s) exceeded"
+# wbuild: step="bin/wbench -n 1 --only prelude --no-valgrind --budgets tests/wbench/budgets_tight.txt" expect_fail expect_stdout="budget skipped: lines per 10^9 instructions" expect_stdout="wbench: 2 budget(s) exceeded"
+# wbuild: step="bin/wbench -n 1 --only prelude --budgets tests/wbench/budgets_unknown_measure.txt" expect_fail expect_stderr="wbench: unknown budget measure in tests/wbench/budgets_unknown_measure.txt: prelude max_speed 3"
+# wbuild: step="bin/wbench -n 1 --only prelude --budgets tests/wbench/no_such_budgets.txt" expect_fail expect_stderr="wbench: cannot read budgets tests/wbench/no_such_budgets.txt"
+# wbuild: target=wbench_budget_test tag=tests dep=wbench dep=wv2
+# wbuild: step="bin/wbench -n 1 --only self --budgets tools/wbench_budgets.txt" expect_stdout="self        budget ok: heap " expect_stdout="self        budget ok: peak RSS " expect_stdout="wbench: within budget (tools/wbench_budgets.txt)" reject_stdout="OVER BUDGET" timeout=1800000
 # wbuild: step="bin/wbench --programs --only sum --size 1000 -n 1 --no-valgrind --prefix bin/wbench_test_prog_ --compare tests/bench/fixtures/baseline_generous.txt" expect_stdout="sum.x86" expect_stdout="sum.x64" expect_stdout="ok (bytes" expect_stdout="wbench: no regression against tests/bench/fixtures/baseline_generous.txt" reject_stdout="REGRESSION"
 # wbuild: step="bin/wbench --programs --only sum --size 1000 -n 1 --no-valgrind --prefix bin/wbench_test_prog_ --compare tests/bench/fixtures/baseline_regressed.txt" expect_fail expect_stdout="sum.x86     REGRESSION: output bytes" expect_stdout="sum.x64     REGRESSION: output bytes" expect_stdout="wbench: 2 workload(s) regressed"
 # wbuild: step="bin/wbench --programs --only sum --size 1000 -n 1 --no-valgrind --prefix bin/wbench_test_prog_ --compare tests/bench/fixtures/baseline_ir_regressed.txt" expect_stdout="kIr skipped" expect_stdout="wbench: no regression" reject_stdout="REGRESSION"
@@ -26,20 +35,24 @@
 #	bin/wbench [<compiler>] [-n <runs>] [--only <workload>]
 #	           [--write-baseline <file>]
 #	           [--compare <file> [--tolerance <pct>] [--time-factor <x>]]
+#	           [--budgets <file> [--no-valgrind]]
 #
 # Runs a fixed set of workloads through <compiler> (default bin/wv2) and
 # reports, per workload, the symbol-lookup counters from 'w --stats', the
-# size of the produced executable, and the best wall time of -n runs
+# size of the produced executable, the compiler's peak memory (its
+# allocator's high-water mark and its peak resident set, both from
+# --stats), the source lines it read, and the best wall time of -n runs
 # (default 3). --only restricts the run to one workload.
 #
 # Regression tracking (docs/testing.md, "Performance"):
 # --write-baseline records the results to <file> (one line per workload:
-# "<name> <calls> <visits> <bytes> <ms>", '#' comments allowed);
+# "<name> <calls> <visits> <bytes> <ms> <heap kB> <rss kB>", '#' comments
+# allowed; a five-field line from before the memory columns still reads);
 # tools/wbench_baseline.txt is the committed baseline. --compare reads a
-# baseline and fails (exit 1) when a workload's calls, records visited or
-# output bytes exceed the baseline by more than --tolerance percent
-# (default 10). Those three are deterministic, so the check is exact on
-# any machine. Wall time is machine- and load-dependent, so it is only
+# baseline and fails (exit 1) when a workload's calls, records visited,
+# output bytes or heap high-water mark exceed the baseline by more than
+# --tolerance percent (default 10). Those four are deterministic, so the
+# check is exact on any machine. Wall time is machine- and load-dependent, so it is only
 # reported unless --time-factor <x> is given, which also fails when the
 # best time exceeds x times the baseline's (plus 50 ms of slack for tiny
 # workloads). `./wbuild wbench_compare` runs the comparison against the
@@ -58,6 +71,27 @@
 # the sym<N> pair are generated files that add N symbols each, which is
 # what the cost is actually quadratic in. See
 # docs/projects/compiler_performance.md.
+#
+# Budgets (docs/testing.md, "Budgets"): a baseline moves with every
+# intended change, so comparing against it cannot see slow erosion.
+# --budgets <file> checks absolute limits that no baseline refresh moves
+# (tools/wbench_budgets.txt, lines "<workload> <measure> <limit>") and
+# fails (exit 1) when one is exceeded:
+#
+#	max_heap_kb            ceiling on the allocator's high-water mark (exact)
+#	max_rss_kb             ceiling on the peak resident set (to a few pages)
+#	min_lines_per_ginstr   floor on source lines compiled per 10^9
+#	                       instructions: the workload is run once more under
+#	                       callgrind when valgrind is on PATH, and the check
+#	                       is skipped (reported, not failed) when it is not
+#	                       or --no-valgrind is given
+#	advise_lines_per_sec   floor on wall-clock lines per second: reported
+#	                       only, a slow or loaded machine never fails it
+#
+# A measure the compiler did not report (a compiler from before --stats
+# printed it) counts as exceeded: a budget must not pass on no data.
+# --kir <n> takes n as every workload's instruction count in thousands
+# instead of measuring it, for wbench_compare_test's fixtures.
 #
 # Program benchmarks (docs/projects/register_allocation_pgo.md §5):
 #
@@ -112,6 +146,12 @@ struct bench_result:
 	int calls
 	int visits
 	int bytes          # size of the produced executable
+	int lines          # source lines the compiler read, -1 when not reported
+	int heap_kb        # allocator high-water mark in kB, -1 when not reported
+	int rss_kb         # peak resident set in kB, -1 when not reported
+	int kir            # callgrind Ir / 1000 (budget runs only), -1 when not measured
+	char* top          # the hottest functions of that run, or 0
+	char* source       # the workload's source file
 	char* failure
 
 
@@ -142,6 +182,12 @@ bench_result* bench_run(char* compiler, char* source, char* out_path, int runs):
 	r.calls = -1
 	r.visits = -1
 	r.bytes = -1
+	r.lines = -1
+	r.heap_kb = -1
+	r.rss_kb = -1
+	r.kir = -1
+	r.top = 0
+	r.source = source
 	r.failure = c"?"
 	for i in range(runs):
 		char** full = strv_new(7)
@@ -169,6 +215,10 @@ bench_result* bench_run(char* compiler, char* source, char* out_path, int runs):
 		if ((r.best_ms < 0) || (elapsed < r.best_ms)): r.best_ms = elapsed
 		r.calls = bench_field(result.stderr_text, c"sym_lookup calls")
 		r.visits = bench_field(result.stderr_text, c"records visited")
+		r.lines = bench_field(result.stderr_text, c"source lines")
+		int heap = bench_field(result.stderr_text, c"heap high-water bytes")
+		if (heap >= 0): r.heap_kb = heap / 1024
+		r.rss_kb = bench_field(result.stderr_text, c"peak RSS kB")
 		process_result_free(result)
 		if (r.visits < 0):
 			r.failure = c"no --stats counters in the compiler's stderr"
@@ -204,7 +254,13 @@ void bench_report(char* label, bench_result* r):
 	print(c"   records visited ")
 	print(itoa(r.visits))
 	print(c"   bytes ")
-	println(itoa(r.bytes))
+	print(itoa(r.bytes))
+	print(c"   heap ")
+	print(itoa(r.heap_kb))
+	print(c" kB   peak RSS ")
+	print(itoa(r.rss_kb))
+	print(c" kB   lines ")
+	println(itoa(r.lines))
 
 
 # Generate a file with n functions, each referencing the one before it, so
@@ -236,13 +292,23 @@ struct bench_entry:
 	bench_result* result
 
 
-# One baseline line: "<name> <calls> <visits> <bytes> <ms>".
+# One baseline line: "<name> <calls> <visits> <bytes> <ms> <heap kB>
+# <rss kB>"; heap_kb and rss_kb are -1 for a five-field line.
 struct bench_base:
 	char* name
 	int calls
 	int visits
 	int bytes
 	int ms
+	int heap_kb
+	int rss_kb
+
+
+char* prog_concat3(char* a, char* b, char* d):
+	char* ab = strjoin(a, b)
+	char* out = strjoin(ab, d)
+	free(ab)
+	return out
 
 
 # Leading/trailing blanks and a trailing CR stripped (a new string).
@@ -257,6 +323,7 @@ char* bench_trim(char* s):
 void bench_baseline_error(char* path, char* what, char* line):
 	print2(c"wbench: ")
 	print2(what)
+	print2(c" ")
 	print2(path)
 	if (line != 0):
 		print2(c": ")
@@ -265,13 +332,14 @@ void bench_baseline_error(char* path, char* what, char* line):
 	exit(2)
 
 
-# The non-blank, non-comment lines of a baseline file, each split into
-# its whitespace-separated fields (exactly `fields` of them). Exits 2
+# The non-blank, non-comment lines of a baseline or budgets file (kind
+# names it in the messages), each split into its whitespace-separated
+# fields (`fields` of them, or `more_fields` when that is not 0). Exits 2
 # when the file cannot be read or a line is malformed: a corrupt
 # baseline must not compare as "no regression".
-list[list[char*]] bench_read_rows(char* path, int fields):
+list[list[char*]] bench_read_rows(char* path, int fields, int more_fields, char* kind):
 	char* text = file_read_text(path)
-	if (text == 0): bench_baseline_error(path, c"cannot read baseline ", 0)
+	if (text == 0): bench_baseline_error(path, strjoin(c"cannot read ", kind), 0)
 	list[list[char*]] rows = new list[list[char*]]
 	for char* line in split(text, '\x0a'):
 		char* t = bench_trim(line)
@@ -279,20 +347,26 @@ list[list[char*]] bench_read_rows(char* path, int fields):
 		list[char*] f = new list[char*]
 		for char* piece in split(t, ' '):
 			if (piece[0] != 0): f.push(piece)
-		if (f.length != fields): bench_baseline_error(path, c"malformed baseline line in ", t)
+		if ((f.length != fields) && ((more_fields == 0) || (f.length != more_fields))):
+			bench_baseline_error(path, prog_concat3(c"malformed ", kind, c" line in"), t)
 		rows.push(f)
 	return rows
 
 
 list[bench_base*] bench_read_baseline(char* path):
 	list[bench_base*] out = new list[bench_base*]
-	for list[char*] f in bench_read_rows(path, 5):
+	for list[char*] f in bench_read_rows(path, 5, 7, c"baseline"):
 		bench_base* b = new bench_base()
 		b.name = f[0]
 		b.calls = atoi(f[1])
 		b.visits = atoi(f[2])
 		b.bytes = atoi(f[3])
 		b.ms = atoi(f[4])
+		b.heap_kb = -1
+		b.rss_kb = -1
+		if (f.length == 7):
+			b.heap_kb = atoi(f[5])
+			b.rss_kb = atoi(f[6])
 		out.push(b)
 	return out
 
@@ -309,7 +383,7 @@ void bench_write_file(char* path, string_builder* s):
 
 void bench_write_baseline(char* path, list[bench_entry*] entries):
 	string_builder* s = string_new()
-	string_append(s, c"# wbench baseline: <workload> <sym_lookup calls> <records visited> <output bytes> <best ms>\x0a")
+	string_append(s, c"# wbench baseline: <workload> <sym_lookup calls> <records visited> <output bytes> <best ms> <heap high-water kB> <peak RSS kB>\x0a")
 	string_append(s, c"# Regenerate with: bin/wbench --write-baseline <this file> (docs/testing.md)\x0a")
 	for bench_entry* e in entries:
 		if (e.result.ok == 0): continue
@@ -322,6 +396,10 @@ void bench_write_baseline(char* path, list[bench_entry*] entries):
 		string_append(s, itoa(e.result.bytes))
 		string_append(s, c" ")
 		string_append(s, itoa(e.result.best_ms))
+		string_append(s, c" ")
+		string_append(s, itoa(e.result.heap_kb))
+		string_append(s, c" ")
+		string_append(s, itoa(e.result.rss_kb))
 		string_append(s, c"\x0a")
 	bench_write_file(path, s)
 
@@ -361,6 +439,12 @@ int bench_compare_one(bench_entry* e, bench_base* b, int tolerance, int time_fac
 	if (bench_over(r.bytes, b.bytes, tolerance)):
 		bench_flag(e.name, c"output bytes", r.bytes, b.bytes)
 		bad = 1
+	# The heap mark is exact like the counters; a baseline or a compiler
+	# from before it was reported has none to compare.
+	int heap_gated = (r.heap_kb >= 0) && (b.heap_kb >= 0)
+	if (heap_gated && bench_over(r.heap_kb, b.heap_kb, tolerance)):
+		bench_flag(e.name, c"heap kB", r.heap_kb, b.heap_kb)
+		bad = 1
 	if ((time_factor > 0) && (r.best_ms > b.ms * time_factor + 50)):
 		bench_flag(e.name, c"wall time ms", r.best_ms, b.ms)
 		bad = 1
@@ -375,6 +459,11 @@ int bench_compare_one(bench_entry* e, bench_base* b, int tolerance, int time_fac
 		print(itoa(r.bytes))
 		print(c" vs ")
 		print(itoa(b.bytes))
+		if (heap_gated):
+			print(c", heap kB ")
+			print(itoa(r.heap_kb))
+			print(c" vs ")
+			print(itoa(b.heap_kb))
 		print(c", ms ")
 		print(itoa(r.best_ms))
 		print(c" vs ")
@@ -475,6 +564,13 @@ char* prog_annotate        # callgrind_annotate path, or 0
 char* prog_nm              # nm path, or 0
 
 
+void prog_find_tools(int no_valgrind):
+	if (no_valgrind): return
+	prog_valgrind = process_which(c"valgrind")
+	prog_annotate = process_which(c"callgrind_annotate")
+	prog_nm = process_which(c"nm")
+
+
 # The corpus: tests/bench/<name>.w for each name, 'self' handled apart.
 list[char*] prog_names():
 	list[char*] names = new list[char*]
@@ -489,13 +585,6 @@ list[char*] prog_names():
 	names.push(c"strcmp_sort")
 	names.push(c"self")
 	return names
-
-
-char* prog_concat3(char* a, char* b, char* d):
-	char* ab = strjoin(a, b)
-	char* out = strjoin(ab, d)
-	free(ab)
-	return out
 
 
 prog_result* prog_fail(prog_result* r, char* why):
@@ -777,7 +866,7 @@ void prog_report(prog_entry* e):
 
 list[prog_base*] prog_read_baseline(char* path):
 	list[prog_base*] out = new list[prog_base*]
-	for list[char*] f in bench_read_rows(path, 5):
+	for list[char*] f in bench_read_rows(path, 5, 0, c"baseline"):
 		prog_base* b = new prog_base()
 		b.key = prog_concat3(f[0], c".", f[1])
 		b.bytes = atoi(f[2])
@@ -894,12 +983,155 @@ void prog_check_outputs(list[prog_entry*] entries):
 				println(c"'")
 
 
+/* Budgets (--budgets): absolute limits, see the header. */
+
+# One budgets line: "<workload> <measure> <limit>".
+struct bench_budget:
+	char* name
+	char* measure
+	int limit
+
+
+list[bench_budget*] bench_read_budgets(char* path):
+	list[bench_budget*] out = new list[bench_budget*]
+	for list[char*] f in bench_read_rows(path, 3, 0, c"budgets"):
+		bench_budget* b = new bench_budget()
+		b.name = f[0]
+		b.measure = f[1]
+		b.limit = atoi(f[2])
+		int known = (strcmp(b.measure, c"max_heap_kb") == 0) || (strcmp(b.measure, c"max_rss_kb") == 0)
+		known = known || (strcmp(b.measure, c"min_lines_per_ginstr") == 0) || (strcmp(b.measure, c"advise_lines_per_sec") == 0)
+		if (known == 0): bench_baseline_error(path, c"unknown budget measure in", prog_concat3(f[0], c" ", prog_concat3(f[1], c" ", f[2])))
+		out.push(b)
+	return out
+
+
+# The workload once more under callgrind, for its instruction count.
+void bench_measure_kir(char* compiler, char* name, bench_result* r):
+	char** argv = strv_new(6)
+	strv_set(argv, 0, compiler)
+	strv_set(argv, 1, c"x86")
+	strv_set(argv, 2, c"--quiet")
+	strv_set(argv, 3, r.source)
+	strv_set(argv, 4, c"-o")
+	strv_set(argv, 5, c"bin/wbench_out")
+	prog_result* measured = prog_result_new()
+	prog_measure_ir(measured, argv, 6, compiler, prog_concat3(c"bin/wbench_", name, c".callgrind"))
+	free(cast(char*, argv))
+	r.kir = measured.kir
+	r.top = measured.top
+
+
+void bench_budget_line(char* name, char* verdict):
+	print(name)
+	bench_pad(name, 10)
+	print(c"  ")
+	print(verdict)
+
+
+# A ceiling: now must not exceed limit. Returns 1 when it does, or when
+# the compiler reported no value.
+int bench_budget_ceiling(char* name, char* what, int now, int limit):
+	if (now < 0):
+		bench_budget_line(name, c"OVER BUDGET: ")
+		print(what)
+		println(c" was not reported by the compiler (--stats)")
+		return 1
+	if (now > limit): bench_budget_line(name, c"OVER BUDGET: ")
+	else: bench_budget_line(name, c"budget ok: ")
+	print(what)
+	print(c" ")
+	print(itoa(now))
+	if (now > limit): print(c" kB > ")
+	else: print(c" kB <= ")
+	println(itoa(limit))
+	return now > limit
+
+
+# Source lines compiled per 10^9 instructions: lines * 10^6 / kIr, kept
+# inside a 32-bit word by dividing kIr first.
+int bench_lines_per_ginstr(int lines, int kir):
+	int mir = kir / 1000
+	if (mir < 1): mir = 1
+	return lines * 1000 / mir
+
+
+# Checks one budget line against its workload's result; returns 1 when
+# the budget is exceeded.
+int bench_budget_one(bench_budget* b, bench_entry* e):
+	bench_result* r = e.result
+	if (strcmp(b.measure, c"max_heap_kb") == 0): return bench_budget_ceiling(e.name, c"heap", r.heap_kb, b.limit)
+	if (strcmp(b.measure, c"max_rss_kb") == 0): return bench_budget_ceiling(e.name, c"peak RSS", r.rss_kb, b.limit)
+	if (r.lines < 0):
+		bench_budget_line(e.name, c"OVER BUDGET: ")
+		println(c"source lines were not reported by the compiler (--stats)")
+		return 1
+	if (strcmp(b.measure, c"advise_lines_per_sec") == 0):
+		int ms = r.best_ms
+		if (ms < 1): ms = 1
+		int rate = r.lines * 1000 / ms
+		if (rate < b.limit): bench_budget_line(e.name, c"ADVISORY (not a failure): ")
+		else: bench_budget_line(e.name, c"advisory ok: ")
+		print(itoa(rate))
+		print(c" lines per second of wall clock, floor ")
+		println(itoa(b.limit))
+		return 0
+	if (r.kir < 0):
+		bench_budget_line(e.name, c"budget skipped: lines per 10^9 instructions (floor ")
+		print(itoa(b.limit))
+		if (prog_valgrind == 0): println(c"): valgrind is not on PATH or --no-valgrind was given")
+		else: println(c"): the callgrind run failed")
+		# A valgrind that is there and fails is a broken gate, not a
+		# machine without one.
+		return prog_valgrind != 0
+	int rate = bench_lines_per_ginstr(r.lines, r.kir)
+	if (rate < b.limit): bench_budget_line(e.name, c"OVER BUDGET: ")
+	else: bench_budget_line(e.name, c"budget ok: ")
+	print(itoa(rate))
+	if (rate < b.limit): print(c" lines per 10^9 instructions < ")
+	else: print(c" lines per 10^9 instructions >= ")
+	print(itoa(b.limit))
+	print(c" (")
+	print(itoa(r.lines))
+	print(c" lines, ")
+	print(itoa(r.kir))
+	println(c" kIr)")
+	if (r.top != 0):
+		print(c"              top: ")
+		println(r.top)
+	return rate < b.limit
+
+
+# Returns the process exit status: 0, or 1 when a budget is exceeded.
+int bench_budgets(char* path, char* compiler, list[bench_entry*] entries, int forced_kir):
+	list[bench_budget*] budgets = bench_read_budgets(path)
+	println(c"")
+	print(c"budgets from ")
+	print(path)
+	println(c" (absolute limits; refreshing a baseline does not move them)")
+	int exceeded = 0
+	for bench_entry* e in entries:
+		if (e.result.ok == 0): continue
+		for bench_budget* b in budgets:
+			if (strcmp(b.name, e.name) != 0): continue
+			if ((strcmp(b.measure, c"min_lines_per_ginstr") == 0) && (e.result.kir < 0)):
+				if (forced_kir >= 0): e.result.kir = forced_kir
+				else if (prog_valgrind != 0): bench_measure_kir(compiler, e.name, e.result)
+			exceeded = exceeded + bench_budget_one(b, e)
+	if (exceeded > 0):
+		print(c"wbench: ")
+		print(itoa(exceeded))
+		println(c" budget(s) exceeded (budgets are not baselines: fix the regression, or change the limit with the reason stated in the pull request)")
+		return 1
+	print(c"wbench: within budget (")
+	print(path)
+	println(c")")
+	return 0
+
+
 int prog_main(char* compiler, char* compiler64, char* arch, int runs, char* only, char* size, int no_valgrind, char* prefix, char* write_path, char* compare_path, int tolerance, int time_factor):
 	if (compare_path != 0): prog_read_baseline(compare_path)
-	if (no_valgrind == 0):
-		prog_valgrind = process_which(c"valgrind")
-		prog_annotate = process_which(c"callgrind_annotate")
-		prog_nm = process_which(c"nm")
+	prog_find_tools(no_valgrind)
 	if (compiler64 == 0):
 		if (prog_file_size(c"bin/wv2_64") > 0): compiler64 = c"bin/wv2_64"
 	int want_x86 = (strcmp(arch, c"both") == 0) || (strcmp(arch, c"x86") == 0)
@@ -972,6 +1204,8 @@ int main(int argc, int argv):
 	char* size = 0
 	int no_valgrind = 0
 	char* prefix = c"bin/wbench_prog_"
+	char* budgets_path = 0
+	int forced_kir = -1
 	int i = 1
 	while (i < args_count()):
 		char* a = args_get(i)
@@ -1011,11 +1245,17 @@ int main(int argc, int argv):
 			i = i + 1
 			size = args_get(i)
 		elif (strcmp(a, c"--no-valgrind") == 0): no_valgrind = 1
+		elif ((strcmp(a, c"--budgets") == 0) && has_next):
+			i = i + 1
+			budgets_path = args_get(i)
+		elif ((strcmp(a, c"--kir") == 0) && has_next):
+			i = i + 1
+			forced_kir = atoi(args_get(i))
 		elif ((strcmp(a, c"--prefix") == 0) && has_next):
 			i = i + 1
 			prefix = args_get(i)
 		elif (a[0] == '-'):
-			println2(c"usage: wbench [<compiler>] [-n <runs>] [--only <workload>] [--write-baseline <file>] [--compare <file> [--tolerance <pct>] [--time-factor <x>]]")
+			println2(c"usage: wbench [<compiler>] [-n <runs>] [--only <workload>] [--write-baseline <file>] [--compare <file> [--tolerance <pct>] [--time-factor <x>]] [--budgets <file> [--no-valgrind]]")
 			println2(c"       wbench --programs [--compiler <path>] [--compiler64 <path>] [--arch x86|x64|both] [-n <runs>] [--only <name>] [--size <n>] [--no-valgrind] [--prefix <path-prefix>] [--write-baseline <file>] [--compare <file> ...]")
 			return 2
 		else: compiler = a
@@ -1025,6 +1265,9 @@ int main(int argc, int argv):
 	# Read the baseline first: a missing file should fail before minutes
 	# of benchmarking, not after.
 	if (compare_path != 0): bench_read_baseline(compare_path)
+	if (budgets_path != 0):
+		bench_read_budgets(budgets_path)
+		prog_find_tools(no_valgrind)
 
 	println(c"wbench: compile-speed benchmark (best of the runs; counters are exact)")
 	print(c"compiler: ")
@@ -1058,4 +1301,6 @@ int main(int argc, int argv):
 	int status = 0
 	if (write_path != 0): bench_write_baseline(write_path, entries)
 	if (compare_path != 0): status = bench_compare(compare_path, entries, tolerance, time_factor)
+	if (budgets_path != 0):
+		if (bench_budgets(budgets_path, compiler, entries, forced_kir) != 0): status = 1
 	return status

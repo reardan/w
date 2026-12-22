@@ -1,0 +1,27 @@
+# wbench budgets: absolute limits on the compiler's own compile cost
+# (docs/testing.md, "Budgets"; enforced by `./wbuild wbench_budget_test`
+# in `tests` and by `./wbuild wbench_compare` in the CI performance job).
+#
+# These are BUDGETS, not baselines. tools/wbench_baseline.txt is refreshed
+# with every intended change, which is how the self-compile went from 10 MB
+# to 242 MB between October and December 2026 without failing a gate. The
+# numbers here do not move with a refresh and `bin/wbench` never writes this
+# file. Raising a ceiling or lowering a floor needs the reason stated in the
+# pull request that does it. Tightening a limit after an improvement needs
+# none, and is how the improvement is kept: set it to the new measurement
+# plus (or, for a floor, minus) about 9%, so that a 10% regression fails.
+#
+# <workload> <measure> <limit>
+#   max_heap_kb            the compiler's allocator high-water mark, in kB (exact)
+#   max_rss_kb             the compiler's peak resident set, in kB (exact to a few pages)
+#   min_lines_per_ginstr   source lines compiled per 10^9 instructions (callgrind;
+#                          skipped where valgrind is not installed)
+#   advise_lines_per_sec   wall-clock lines per second: reported, never fails
+#
+# 'self' is bin/wv2 compiling w.w for x86 (114,411 lines on 2026-12-22).
+# Measured that day: heap 254,621 kB, peak RSS 248,808 kB, 6,189 lines per
+# 10^9 instructions (18,484,588 kIr), 42,300 lines per second.
+self max_heap_kb 277000
+self max_rss_kb 271000
+self min_lines_per_ginstr 5630
+self advise_lines_per_sec 38000

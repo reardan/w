@@ -351,18 +351,22 @@ runs it on every push and PR and applies the changed-lines rule
 (an empty program, which still compiles the auto-imported container
 runtime), `sym1000` and `sym4000` (generated programs with many
 symbols) and `self` (`w.w`). For each workload it reports
-`sym_lookup` calls, records visited, the output size in bytes and the
-best wall time.
+`sym_lookup` calls, records visited, the output size in bytes, the
+compiler's peak memory (the allocator's high-water mark and the peak
+resident set), the source lines read and the best wall time. The
+counters, the memory figures and the line count come from the
+compiler's own `--stats` output.
 
 ```sh
-./wbuild wbench_compare                          # compare against tools/wbench_baseline.txt
-bin/wbench --compare tools/wbench_baseline.txt   # same, by hand
+./wbuild wbench_compare                          # compare against tools/wbench_baseline.txt, check tools/wbench_budgets.txt
+bin/wbench --compare tools/wbench_baseline.txt   # the comparison, by hand
 bin/wbench --write-baseline tools/wbench_baseline.txt   # refresh the baseline
+bin/wbench --only self --budgets tools/wbench_budgets.txt   # the absolute budgets (./wbuild wbench_budget_test)
 ```
 
-`--compare` fails (exit 1) when a workload's calls, records visited or
-output bytes are more than `--tolerance` percent (default 10) above the
-baseline. These three numbers are deterministic, so the check gives
+`--compare` fails (exit 1) when a workload's calls, records visited,
+output bytes or heap high-water mark are more than `--tolerance` percent
+(default 10) above the baseline. These four numbers are deterministic, so the check gives
 the same result on any machine and under any load. Wall time is only
 reported. Pass `--time-factor <x>` to also fail when the best time is
 more than x times the baseline's (with 50 ms of slack). Use it only
@@ -371,8 +375,9 @@ when comparing against a baseline recorded on the same machine.
 
 The **Performance regressions** CI job runs `wbench_compare` on every
 pull request, push to `main`, and manual workflow run, using
-`tools/wbench_baseline.txt`. It fails on deterministic counter/size
-growth above 10%; wall time remains diagnostic because hosted runners
+`tools/wbench_baseline.txt` and `tools/wbench_budgets.txt`. It fails on
+deterministic counter/size/heap growth above 10% and on a budget that is
+exceeded; wall time remains diagnostic because hosted runners
 vary in speed. Its job summary shows the comparison, and the
 `compiler-performance` artifact retains the log, measured
 `bin/wbench_results.txt`, and committed baseline for 14 days, including
@@ -385,8 +390,43 @@ change, re-run `--write-baseline` (default `-n 3` on an idle machine,
 so the recorded times are meaningful) and commit the new
 `tools/wbench_baseline.txt` with the change. The commit message should
 say why the numbers moved. `wbench_compare_test` (in `tests`) checks
-the compare logic itself against fixture baselines in `tests/wbench/`
-and `tests/bench/fixtures/`.
+the compare and budget logic itself against fixture baselines and
+budgets in `tests/wbench/` and `tests/bench/fixtures/`.
+
+### Budgets (absolute limits)
+
+A baseline that is refreshed with every intended change cannot see slow
+erosion: each step is within tolerance of the one before. Between
+October and December 2026 the self-compile went from about 10 MB to
+242 MB of peak memory and from about 0.5 s to over 2 s without failing
+a gate (docs/projects/rust_gap_plan.md, W0.1). `tools/wbench_budgets.txt`
+therefore holds absolute limits that a refresh does not move, and
+`bin/wbench --budgets <file>` fails (exit 1) when one is exceeded:
+
+| Measure | Meaning | Kind |
+| --- | --- | --- |
+| `max_heap_kb` | The allocator's high-water mark: what the free-list allocator obtained from the OS, less the untouched tail of its last growth step. It never returns memory, so this is the heap's peak. | Exact for a given compiler and input |
+| `max_rss_kb` | The compiler's peak resident set (`VmHWM`), which also counts the image, the stack and anything mapped without the allocator. | Exact to a few pages |
+| `min_lines_per_ginstr` | Source lines compiled per 10^9 instructions. The workload is run once more under callgrind. Where valgrind is not installed (or with `--no-valgrind`) the check is reported as skipped and does not fail. | Within about 0.1% (the map seed is random per process) |
+| `advise_lines_per_sec` | Wall-clock lines per second. Reported, never a failure: it depends on the machine and its load. | Advisory |
+
+Each line of the file is `<workload> <measure> <limit>`. A measure the
+compiler did not report counts as exceeded, so a budget cannot pass on
+missing data, and an unknown measure name stops the run.
+
+The budgets are enforced in two places: `wbench_budget_test` (in
+`tests`, so in the CI test shards, where valgrind is installed) runs
+the `self` workload against them, and `wbench_compare` (the CI
+performance job) checks them after the baseline comparison. The
+performance job has no valgrind today, so it enforces the two memory
+ceilings and reports the throughput floor as skipped.
+
+These are budgets, not baselines. Do not refresh them with a change
+that regresses them: fix the regression, or raise the limit in the same
+pull request and state the reason there. After an improvement, tighten
+the limit to the new measurement plus about 9% (minus, for the floor),
+so that a 10% regression fails; the file's header records the
+measurement each limit came from.
 
 ### The benchmark corpus (run-time performance)
 

@@ -32,7 +32,7 @@
 # wbuild: step="bin/wv2 --no-direct-calls tests/cli_probe.w -o bin/cli_flagged"
 # wbuild: step="bin/wv2 --inline tests/cli_probe.w -o bin/cli_flagged"
 # wbuild: step="bin/wv2 --no-inline tests/cli_probe.w -o bin/cli_flagged"
-# wbuild: step="bin/wv2 --stats tests/cli_probe.w -o bin/cli_flagged"
+# wbuild: step="bin/wv2 --stats tests/cli_probe.w -o bin/cli_flagged" expect_stderr="sym_lookup calls: " expect_stderr="source lines: " expect_stderr=" files: " expect_stderr="heap high-water bytes: " expect_stderr=" peak RSS kB: "
 # wbuild: step="bin/wv2 wasm --wasm-acc=globals tests/cli_probe.w -o bin/cli_probe.wasm"
 # wbuild: step="bin/wv2 wasm --wasm-acc=locals tests/cli_probe.w -o bin/cli_probe.wasm"
 #

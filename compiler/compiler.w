@@ -50,6 +50,12 @@ int quiet_mode
 # given input, so it is the figure to compare when changing lookup, and
 # the one a test can assert; wall time is too noisy to gate on.
 int stats_mode
+# --stats input size: the newlines of every file compiled (root, imports and
+# the auto-imported runtime), counted once per file when its parse ends.
+# With the allocator figures below it is what bin/wbench turns into the
+# absolute budgets of tools/wbench_budgets.txt (docs/testing.md).
+int stats_source_lines
+int stats_source_files
 
 # The tree query retains the entire implicit runtime and explicit input closure.
 int retained_query_mode
@@ -178,7 +184,52 @@ int compile_attempt(char* fn):
 	retained_parent = -1
 	program()
 	retained_parent = outer_retained_parent
+	stats_source_lines = stats_source_lines + line_number
+	stats_source_files = stats_source_files + 1
 	return 1
+
+
+# The process's peak resident set in kB (VmHWM of /proc/self/status), or -1
+# where there is no /proc (darwin, win64, wasm).
+int stats_peak_rss_kb():
+	int fd = open(c"/proc/self/status", 0, 0)
+	if (fd < 0): return -1
+	char* text = cast(char*, malloc(4096))
+	int n = read(fd, text, 4095)
+	close(fd)
+	if (n < 0): n = 0
+	text[n] = 0
+	int value = -1
+	int at = 0
+	while ((text[at] != 0) && (starts_with(text + at, c"VmHWM:") == 0)): at = at + 1
+	if (text[at] != 0):
+		int i = at + 6
+		while ((text[i] == ' ') || (text[i] == 9)): i = i + 1
+		if ((text[i] >= '0') && (text[i] <= '9')):
+			value = 0
+			while ((text[i] >= '0') && (text[i] <= '9')):
+				value = value * 10 + (text[i] - '0')
+				i = i + 1
+	free(text)
+	return value
+
+
+# --stats: what the compile read and what it cost in memory. "heap
+# high-water bytes" is the free-list allocator's bump mark: everything it
+# obtained from the OS less the untouched tail of its last growth step. The
+# allocator never returns memory, so this is the most the process ever
+# held in its heap, and it is exact for a given input and compiler. The
+# peak resident set also counts the image, the stack and anything mapped
+# behind the allocator's back, and can move by a few pages between runs
+# and kernels.
+void memory_stats_dump():
+	print_int0(c"source lines: ", stats_source_lines)
+	print_int0(c" files: ", stats_source_files)
+	print_error(c"\x0a")
+	print_int0(c"heap high-water bytes: ", malloc_heap_total - (malloc_heap_end - malloc_heap_ptr))
+	int rss = stats_peak_rss_kb()
+	if (rss >= 0): print_int0(c" peak RSS kB: ", rss)
+	print_error(c"\x0a")
 
 
 # Normalize path separators in-place: replace every '\' (92) with '/' (47).
@@ -2091,6 +2142,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# deps_main, symbols_main, defhash_main), so one call here covers
 	# them all.
 	if (stats_mode): sym_stats_dump()
+	if (stats_mode): memory_stats_dump()
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use

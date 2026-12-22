@@ -1,0 +1,3 @@
+# wbench_compare_test fixture: a measure wbench does not know must stop
+# the run instead of being skipped.
+prelude max_speed 3
