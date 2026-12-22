@@ -338,6 +338,23 @@ int rename(char* oldpath, char* newpath):
 	return 0
 
 
+# Renames only while newpath does not exist (MoveFile never replaces), the
+# atomic no-replace placement link(2) gives on POSIX. -17 (EEXIST) when it
+# does.
+int win_rename_new(char* oldpath, char* newpath):
+	char* wide_old = win_wide_path(oldpath)
+	char* wide_new = win_wide_path(newpath)
+	int ok = 0
+	int code = 2
+	if ((wide_old != 0) && (wide_new != 0)):
+		ok = cast(int32, MoveFileW(wide_old, wide_new))
+		if (ok == 0): code = GetLastError()
+	win_wide_free(wide_old)
+	win_wide_free(wide_new)
+	if (ok == 0): return win_errno(code)
+	return 0
+
+
 # FlushFileBuffers forces the file's buffered data to disk, the
 # kernel32 equivalent of fsync(2).
 int fsync(int file):

@@ -60,6 +60,10 @@ int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flag
 	return 0
 
 
+int win_rename_new(char* oldpath, char* newpath):
+	return -38
+
+
 int win_job_kill(int job):
 	return -1
 

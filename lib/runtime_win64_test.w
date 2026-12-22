@@ -104,6 +104,20 @@ void test_stat_and_chmod():
 	assert_equal(0, unlink(path))
 
 
+void test_rename_new():
+	char* old = rt_path(c"new-old.txt")
+	char* target = rt_path(c"new-target.txt")
+	rt_write(target, c"kept")
+	# The no-replace rename refuses an existing name, then takes a free one.
+	rt_write(old, c"new")
+	assert_equal(-17, win_rename_new(old, target))
+	rt_expect_text(target, c"kept")
+	unlink(target)
+	assert_equal(0, win_rename_new(old, target))
+	assert_equal(-2, win_rename_new(old, target))
+	unlink(target)
+
+
 void test_rename_and_open_flags():
 	char* old = rt_path(c"old.txt")
 	char* target = rt_path(c"target.txt")
