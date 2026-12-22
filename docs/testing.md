@@ -162,12 +162,87 @@ with `--filter` on Windows is not done: the filter is a substring
 match, so it would need an exact-name form first, and `lib/process.w`
 would join every test's import closure.
 
-`lib/forked_child.w` holds the supervision this mode uses: wait for a
-forked child with a deadline, collect what it writes to a pipe, and
-decode how it ended.
+`lib/forked_child.w` holds the supervision both this mode and
+`expect_trap` use: wait for a forked child with a deadline, collect
+what it writes to a pipe, and decode how it ended.
 `tests/testing_isolate_test.w` drives two fixtures through the mode on
 x86 and x64; `testing_isolate_arm64_test` and
 `testing_isolate_wasm_test` cover arm64 and the wasm fallback.
+
+### Tests that expect a trap
+
+A bounds trap, a missing map key or a failed assertion ends the
+process, so a test cannot simply call the code and look at the result.
+`expect_trap` (in `lib/expect_trap.w`, which `lib.testing` imports)
+runs a function in a forked child and checks how it ended:
+
+```w
+import lib.testing
+
+
+void reads_past_the_end():
+	int[4] cells
+	int i = 7
+	cells[i] = 1
+
+
+void test_index_is_checked():
+	expect_trap(reads_past_the_end, c"index out of range: index 7, length 4")
+```
+
+- `expect_trap(fn, text)`: `fn` is a zero-argument function and `text`
+  a `char*` substring. The child's stdout and stderr go to a pipe. The
+  check passes only if the child ended abnormally (a non-zero exit
+  status or a fatal signal) **and** its output contains `text`. `c""`
+  accepts any output, which is how to expect a bare signal death.
+- If `fn` returns, the check fails with
+  `the function was expected to trap with '...' but it returned normally`.
+  If it trapped with other text, the message says how it ended
+  (`exited with status 1`, `was killed by signal 11 (SIGSEGV)`). Either
+  way the child's output is printed between
+  `--- what the function printed (N bytes) ---` and
+  `--- end of its output ---`, followed by the usual stack trace, and
+  the test fails like any `lib/assert.w` assertion.
+- `expect_exit(fn, status)` is the same check for a function that must
+  end the process with one exact exit status. A function that returns
+  counts as status 0.
+- `fn` runs in a copy of the test's process, so nothing it changes is
+  visible afterwards. It gets `expect_trap_timeout_ms` to finish (10000
+  when the global is 0), then it is killed and the check fails. The
+  newest 65536 bytes of output are kept.
+- Both work with or without `--isolate`, and under `W_TEST_LEAKS=1`.
+- A crash report needs the handler the runner installs
+  (`lib/crash.w`: Linux x86 and x64, macOS). On arm64 Linux a null
+  dereference dies of the signal with no W text, so match `c""` there.
+- Windows and wasm have no `fork`: there both functions print one
+  `SKIP:` line, count a capability skip and return.
+
+`tests/expect_trap_test.w` uses it on the bounds trap of a fixed array,
+a missing map key, failed assertions and a null dereference, on x86,
+x64 and arm64. `tests/expect_trap_fixture.w` holds the failing side: a
+function that returns, the wrong text, the wrong exit status, a hang.
+
+### Skips by capability
+
+A test that cannot run on this host says so with `test_skip` or
+`test_skip_kvm` (`lib/ci_skip.w`). The runner counts the tests in which
+such a call returned and adds the count to the end of the summary line,
+only when it is not zero:
+
+```
+Summary: 3 passed, 0 failed, 2 skipped (filter 'runs,once,twice') [skipped by capability: 2]
+```
+
+Such a test still counts as passed, and the plain `skipped` number is
+still the tests that `--filter` or `--shard` left out. Under
+`W_CI_NO_SKIP` nothing changes: `test_skip` prints its message and
+exits 1 before anything is counted. Under `--isolate` the child reports
+the skip when it happens, so a test that skips and then calls `exit(0)`
+is still counted. `lib/ci_skip.w` exposes the count as
+`capability_skip_count` and calls `capability_skip_hook` after each
+counted skip. Its strict-mode query is `capability_skip_strict()`
+(formerly `test_skip_strict()`, which the runner would have registered
+as a test).
 
 ### Heap checking with wgrind
 

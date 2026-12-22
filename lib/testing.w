@@ -54,7 +54,9 @@ import lib.assert
 import lib.crash
 import lib.format
 import lib.env
+import lib.ci_skip
 import lib.forked_child
+import lib.expect_trap
 
 
 # Floats within 0.0001 of each other.
@@ -98,6 +100,7 @@ int testing_isolate_failed  # isolated tests that failed other than by leaking
 char* testing_failures      # one "  name: how" line per such test (0 when none)
 char* testing_report_buffer # what an isolated child wrote to its report pipe
 int testing_report_fd       # in an isolated child: the report pipe's write end
+int testing_capability_skipped # tests that called test_skip (lib/ci_skip.w) and carried on
 
 
 # Does name contain needle[0..needle_len)?
@@ -224,14 +227,23 @@ void testing_print_passed(char* name):
 	println(c"()' passed!")
 
 
+# In an isolated child, on its first test_skip: tell the parent at once,
+# since the test may go on to exit(0) without returning.
+void testing_child_skipped():
+	if (capability_skip_count == 1): write(testing_report_fd, c"S", 1)
+
+
 # The isolated child. It reports to the parent through its exit status
-# and through single bytes on the report pipe: 'L' for a failed leak
-# check (the verdict needs this process's heap, so it is computed here)
-# and 'D' when the test returned, which tells a test that returned from
-# one that called exit(0) itself.
+# and through single bytes on the report pipe: 'S' when the test skipped
+# by capability, 'L' for a failed leak check (the verdict needs this
+# process's heap, so it is computed here) and 'D' when the test
+# returned, which tells a test that returned from one that called
+# exit(0) itself.
 void testing_isolated_child(char* name, int fn):
 	# The parent prints the summary; a failed assertion here only exits.
 	assert_failure_hook = 0
+	capability_skip_count = 0
+	capability_skip_hook = testing_child_skipped
 	int first = debug_alloc_sequence
 	int* test_func = cast(int*, fn)
 	testing_current_test = name
@@ -295,6 +307,7 @@ void testing_run_isolated(char* name, int fn):
 	int length = forked_child_supervise(pid, read_fd, testing_timeout_ms, testing_report_buffer, 255)
 	close(read_fd)
 	int status = forked_child_status
+	if (testing_report_has(length, 'S')): testing_capability_skipped = testing_capability_skipped + 1
 	if (testing_report_has(length, 'L')):
 		testing_note_leaker(name)
 		return
@@ -352,12 +365,14 @@ void __w_run_tests(char* name, int fn):
 		testing_run_isolated(name, fn)
 		return
 	int first = debug_alloc_sequence
+	int skips = capability_skip_count
 	int* test_func = cast(int*, fn)
 	testing_current_test = name
 	test_func()
 	testing_current_test = 0
 
 	int last = debug_alloc_sequence
+	if (capability_skip_count > skips): testing_capability_skipped = testing_capability_skipped + 1
 	if (testing_leak_check && (testing_live_between(first, last) > 0)):
 		testing_report_leaks(name, first, last)
 		testing_note_leaker(name)
@@ -475,6 +490,10 @@ void testing_print_summary():
 		print(c"]")
 	if (testing_leak_check): print(c" [leak check]")
 	if (testing_isolate): print(c" [isolated]")
+	if (testing_capability_skipped > 0):
+		print(c" [skipped by capability: ")
+		print(itoa(testing_capability_skipped))
+		print(c"]")
 	println(c"")
 	if (testing_leakers != 0):
 		print(c"Leaked: ")
