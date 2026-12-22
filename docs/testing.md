@@ -1,7 +1,8 @@
 # Testing
 
 How W's tests are written and run, and the tools around them: the
-`lib/testing.w` runner (summary, filter, leak checks), execution coverage,
+`lib/testing.w` runner (summary, filter, process per test, leak checks),
+execution coverage,
 compiler performance tracking, and the flaky-test policy. Issue #538
 introduced the runner features, `bin/wcoverage`, the `wbench` baseline
 and this policy.
@@ -90,6 +91,83 @@ The `ast_expression_test` build target schedules eight such shards,
 `ast_expression_test_0` through `ast_expression_test_7`, after a shared
 `ast_expression_test_prepare` builds the test binary and its REPLs. Its
 scratch files use process IDs, so those runners can safely overlap.
+
+### Process per test
+
+By default a test file runs all its `test_*` functions in one process,
+which exits at the first failed assertion. With `--isolate` (or
+`W_TEST_ISOLATE=1` in the environment) the runner forks before each
+test, runs that one test in the child and waits for it:
+
+```sh
+bin/foo_test --isolate                      # one forked process per test
+W_TEST_ISOLATE=1 bin/foo_test               # same, from the environment
+bin/foo_test --isolate --test-timeout=5000  # kill a test after 5 s
+bin/foo_test --isolate=off                  # one process, whatever the environment says
+```
+
+A test passes when its child exits 0. A failed assertion (exit status
+1), a fatal signal and a timeout each fail that one test, and the next
+test still runs. Each failing test gets a verdict line where it ran, and
+the summary lists them all again before the run exits 1:
+
+```
+Test 'test_fails_an_assertion()' FAILED: exit status 1.
+...
+Summary: 1 passed, 2 failed, 0 skipped [isolated]
+Failed tests:
+  test_fails_an_assertion: exit status 1
+  test_dereferences_null: killed by signal 11 (SIGSEGV)
+Tests FAILED: 2 test(s) failed under isolation.
+```
+
+The child shares the runner's stdout and stderr, so an assertion message
+or a crash report (`lib/crash.w`) appears between the test's `Run:` line
+and its verdict, as it does in one process.
+
+- **Timeout.** Each test has a deadline, 60000 ms unless
+  `--test-timeout MS` (also `--test-timeout=MS`) or `W_TEST_TIMEOUT_MS`
+  says otherwise; `0` means no deadline. At the deadline the runner
+  kills the child with SIGKILL and records
+  `timed out after MS ms`. Only the child is killed: processes it
+  started stay in the runner's process group, where `wexec`'s own step
+  timeout sweeps them. The timeout applies only under isolation.
+- **State.** Every child starts from the runner's state, so a test no
+  longer sees globals, heap blocks or open files that an earlier test
+  left behind. A file whose tests pass only in definition order fails
+  under isolation; that is a bug in the file.
+- **`exit(0)` inside a test.** In one process this ends the whole run
+  early and silently skips the tests after it. Under isolation it ends
+  only that test, which is reported as
+  `passed! (it called exit(0) before returning)`.
+- **`--filter`, `--shard`, `--list`.** Selection happens in the runner
+  before any fork, so they behave as they do in one process. `--list`
+  forks nothing. A failing test does not turn into "the filter matched
+  no test".
+- **Leak checks.** With `W_TEST_LEAKS=1` the verdict needs the test's
+  own heap, so the child computes it, prints the `LEAK:` report and
+  tells the runner over a pipe. The summary and `Leaked:` line are the
+  same as in one process.
+- **Argv wins.** `--isolate` and `--isolate=off` override
+  `W_TEST_ISOLATE`. `W_TEST_ISOLATE=0` and an empty value mean off.
+
+With isolation off, the output is byte for byte what it was before the
+flag existed. Isolation is not the default.
+
+Isolation needs `fork`, which Linux (x86, x64, arm64) and macOS have.
+On Windows and wasm the runner prints
+`test isolation is not supported on this target (no fork): running the tests in one process`
+to stderr and runs the tests as usual. Re-executing the test binary
+with `--filter` on Windows is not done: the filter is a substring
+match, so it would need an exact-name form first, and `lib/process.w`
+would join every test's import closure.
+
+`lib/forked_child.w` holds the supervision this mode uses: wait for a
+forked child with a deadline, collect what it writes to a pipe, and
+decode how it ended.
+`tests/testing_isolate_test.w` drives two fixtures through the mode on
+x86 and x64; `testing_isolate_arm64_test` and
+`testing_isolate_wasm_test` cover arm64 and the wasm fallback.
 
 ### Heap checking with wgrind
 
