@@ -78,8 +78,14 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/assert.w")): return c"56820763fe87be4f94c1212ac3d4badfc28baf6598137477e14ccdde0159c9d4"
 	if (ends_with(path, c"/lib/thread_heap.w")): return c"d41ee413ab1b5f636599f62d7526c4d4b269010073e20d58810441fa3d68b01f"
 	# st_call_site accepts LLVM's indirect call forms; reads stay bounded
-	# by the same st_base check.
-	if (ends_with(path, c"/lib/stack_trace.w")): return c"40acb1c77dba5d72aa0b2de333c115bc7284626ab1d114599c79fa4bb17a7b52"
+	# by the same st_base check. st_write_frame looks a pc inside a
+	# function's prologue up at its first statement: one more read of the
+	# entry bytes st_prologue_len already reads for the unwinder.
+	if (ends_with(path, c"/lib/stack_trace.w")): return c"2b322052ab7e0247a753328a71dbd390d2e30a27a3002757b0f23db3bae2b3e6"
+	# The default crash report (W0.2), installed by the entry stub: one
+	# 17-page mmap kept for the process (handler buffers and the alternate
+	# signal stack), no malloc, and no entry point a program calls.
+	if (ends_with(path, c"/lib/crash_default.w")): return c"6a3e97be804432fafe9e46214142b78a80139f33b4310ff55d9823419a6a7018"
 	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"8f9eeccd5c165f9c89b482c2e97b0b5d6171c6aff16b538ce383bd4b0fe5119d"
 	if (ends_with(path, c"/lib/valgrind.w")): return c"793fe83498d76b5e8840c7ecdd807de90b935cd20a57eee6ec532105d93459dd"
 	if (ends_with(path, c"/lib/win32_stubs.w")): return c"7a5c41c01f0b3278c637301f2797b2e5002231003d12b696220c63c361b704f1"

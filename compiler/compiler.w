@@ -1034,6 +1034,19 @@ void verbosity_raise():
 # apply set, also applies its positional effect. The whole-program
 # options (--pac, --wasm-acc, -v/--verbose) take effect in link_impl's
 # pre-scans, so here they are only recognized.
+# 1 when this compile links the default crash report
+# (lib/crash_default.w): an x86/x64 Linux executable, not a library or
+# an object (no entry stub of ours), not a KVM cell (no signals), not a
+# --wgrind build (the native checker reports the fault itself and
+# models no signal stack), and not under --no-asm (the handler entry is
+# an asm block).
+int crash_handler_target():
+	if (crash_handler_mode == 0): return 0
+	if ((target_isa != 0) || (target_os != 0)): return 0
+	if (elf_shared || elf_static || x64_syscall_abi || wgrind_generate_mode || asm_bodies_disabled): return 0
+	return 1
+
+
 int link_option(char* arg, int apply):
 	# Whole-program: the validation pre-scan enables safety before imports.
 	if (strcmp(arg, c"--safe") == 0): return 1
@@ -1044,6 +1057,8 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--static") == 0): return 1
 	if (strcmp(arg, c"--emit=obj") == 0): return 1
 	if (strcmp(arg, c"--freestanding") == 0): return 1
+	# Whole-program: the pre-scan decides before the runtime is imported.
+	if (strcmp(arg, c"--no-crash-handler") == 0): return 1
 	if (strcmp(arg, c"--kernel-codegen") == 0): return 1
 	if (strcmp(arg, c"--pic") == 0): return 1
 	if (strcmp(arg, c"--function-return=thunk-extern") == 0): return 1
@@ -1347,6 +1362,8 @@ void help_shared_options():
 	println(c"  --shared              emit an x64/arm64 ELF shared library (export functions)")
 	println(c"  --link=<path>         link a shared library, repeatable")
 	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable")
+	println(c"  --no-crash-handler    x86/x64 Linux: leave out the start-up handler that reports a fatal")
+	println(c"                        signal (null dereference, divide by zero, stack overflow) with a stack trace")
 	println(c"  --syscall-abi=vmcall   emit an x64 static KVM cell executable")
 	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
 	println(c"  --keep-trees     keep every function's syntax tree until the compile ends (default: released once lowered)")
@@ -1664,6 +1681,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	global_address_names = 0
 	global_address_offsets = 0
 	freestanding_mode = 0
+	crash_handler_mode = 1
 	kernel_codegen = 0
 	stack_usage_mode = 0
 	stack_usage_active = 0
@@ -1855,6 +1873,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			elf_static = 1
 			elf_pie = 1
 		else if (strcmp(*flag_arg, c"--freestanding") == 0): freestanding_mode = 1
+		else if (strcmp(*flag_arg, c"--no-crash-handler") == 0): crash_handler_mode = 0
 		else if (strcmp(*flag_arg, c"--kernel-codegen") == 0): kernel_codegen = 1
 		else if (strcmp(*flag_arg, c"--pic") == 0): object_pic = 1
 		else if (strcmp(*flag_arg, c"--function-return=thunk-extern") == 0): return_thunk_mode = 1
@@ -2043,6 +2062,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (freestanding_mode == 0):
 		import_module(c"structures.hash_table")
 		import_module(c"structures.w_list")
+		# The default crash report, for the targets whose entry stub
+		# installs it: an x86/x64 Linux executable.
+		if (crash_handler_target()): import_module(c"lib.crash_default")
 	# P1: the counter flush runtime, only under --profile-generate.
 	if (profile_generate_mode): profile_import_runtime()
 	check_imports_mode = import_check_saved

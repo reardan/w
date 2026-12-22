@@ -335,11 +335,11 @@ run to run.
 |---|---|
 | Reading an uninitialised local or `new T` memory | Stack or heap garbage. |
 | Using a missing return value (falling off a non-void function) | Whatever is in the return register. |
-| Dereferencing null, a dangling pointer, or memory after `free`/`.free()`; double free | Usually SIGSEGV. The release allocator detects neither double frees nor bad frees (#530). |
+| Dereferencing null, a dangling pointer, or memory after `free`/`.free()`; double free | Usually SIGSEGV; on Linux x86/x64 the default crash report prints the faulting address and a stack trace first (see below). The release allocator detects neither double frees nor bad frees (#530). |
 | Out-of-range access through a raw `T*`, or with `--bounds=off` | Reads or corrupts neighbouring memory. |
 | Calling a non-function value | Jumps to that address. |
 | A data race between threads | W has no memory model ([threads.md](projects/threads.md)). |
-| Unbounded recursion | Stack overflow; SIGSEGV with no report (#526). |
+| Unbounded recursion | Stack overflow; SIGSEGV. On Linux x86/x64 the default crash report names it as a likely stack overflow and prints the innermost frames; elsewhere there is no report (#526). |
 | Casting an integer to a pointer that does not point to an object of that type | |
 
 These are **defined** by this reference, so they are not undefined:
@@ -348,6 +348,21 @@ narrowing store; the hardware shift-count masking above; and integer
 division by zero and `INT_MIN / -1`, which follow the table above for
 each target (a SIGFPE trap on the x86 family). The last two differ by
 target, so portable code must avoid them.
+
+**The default crash report.** A Linux x86 or x64 executable installs a
+handler for SIGSEGV, SIGBUS, SIGFPE and SIGILL before `main` runs
+(`lib/crash_default.w`). On one of those signals it writes the signal
+name, the program counter, the faulting address and a symbolized stack
+trace to stderr, then lets the process die of the same signal, so the
+exit status is what it was without the handler (139, 135, 136 and 132
+in a shell). `--no-crash-handler` leaves the handler out at compile
+time, `W_CRASH_TRACE=0` in the environment turns it off for one run, and
+a program that installs its own handler for a signal replaces it. The
+report describes the fault; it does not make any case above defined.
+Libraries and objects (`--shared`, `--static`, `--emit=obj`), `--no-asm`,
+`--wgrind` and `--syscall-abi=vmcall` builds and the other targets have
+no default handler; `lib/crash.w`'s `crash_handler_install()` is the
+fuller opt-in report.
 
 ## Reserved identifiers and prelude names
 
@@ -396,6 +411,7 @@ lacks the `SYS_*` constants, `linux_syscall`, `sys_futex` and
 
 - `structures/hash_table.w` only `__`-prefixed names (63)
 - `structures/w_list.w` only `__`-prefixed names (56)
+- `lib/crash_default.w` only `__`-prefixed names (5; Linux x86/x64 executables, absent under `--no-crash-handler`)
 - `lib/memory.w` (15 names): `free`, `malloc`, `malloc_backend`, `malloc_backend_free`, `malloc_backend_realloc`, `malloc_debug_env_check`, `malloc_debug_mode`, `malloc_force_debug_mode`, `malloc_hook_free`, `malloc_hook_malloc`, `malloc_hook_realloc`, `malloc_hook_set`, `malloc_init_mode`, `malloc_mode_determined`, `realloc`
 - `lib/memory_freelist.w` (21 names): `freelist_free`, `freelist_malloc`, `freelist_realloc`, `malloc_bin_clear`, `malloc_bin_count`, `malloc_bin_map_hi`, `malloc_bin_map_lo`, `malloc_bin_push`, `malloc_bins`, `malloc_bins_init`, `malloc_grow`, `malloc_heap_end`, `malloc_heap_extend`, `malloc_heap_ptr`, `malloc_heap_total`, `malloc_low_bit`, `malloc_mmap_mode`, `malloc_next_bin`, `malloc_oom_notice`, `malloc_scan_steps`, `malloc_size_bin`
 - `lib/memory_debug.w` (24 names): `debug_alloc_report_leaks`, `debug_fatal`, `debug_free`, `debug_guard_warned`, `debug_malloc`, `debug_page_size`, `debug_pages_for`, `debug_quarantine_budget`, `debug_quarantine_bytes`, `debug_quarantine_cursor`, `debug_quarantine_reclaim_if_needed`, `debug_quarantine_reclaim_to`, `debug_realloc`, `debug_tbl_append`, `debug_tbl_capacity`, `debug_tbl_count`, `debug_tbl_ensure_capacity`, `debug_tbl_find`, `debug_tbl_freed`, `debug_tbl_mmap_failed`, `debug_tbl_ptr`, `debug_tbl_region`, `debug_tbl_region_size`, `debug_tbl_size`

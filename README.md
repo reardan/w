@@ -475,6 +475,35 @@ Toolchain beyond the compiler:
   debugger's return-address scan. On targets without those sections
   (Mach-O, PE) the trace is silently skipped. See `stack_trace_test` and
   `stack_trace_chain_test`.
+- **Crash reports by default** (`lib/crash_default.w`): every Linux
+  x86/x64 executable installs a small fatal-signal handler before `main`,
+  so a null dereference, an integer divide by zero or a runaway
+  recursion prints the signal, the faulting address and the same
+  symbolized stack trace instead of dying silently:
+
+  ```
+  fatal signal: SIGSEGV (invalid memory reference), pc=0x000000000805e8b3, faulting address 0x0000000000000000
+  stack trace (most recent call first):
+    at crash_deep (tests/crash_default_null_fixture.w:43)
+    at crash_mid (tests/crash_default_null_fixture.w:47)
+    at main (tests/crash_default_null_fixture.w:51)
+  ```
+
+  The handler restores the default disposition and returns, so the
+  process still dies of the original signal: the exit status a shell
+  sees is unchanged (139 for SIGSEGV, 136 for SIGFPE, 132 for SIGILL,
+  135 for SIGBUS) and core dumps still follow `RLIMIT_CORE`. A stack
+  overflow is reported from an alternate signal stack, with the repeated
+  call site folded into one line. It costs about 3.2 KB per executable
+  and six system calls at start-up (one `mmap`, one `sigaltstack`, four
+  `rt_sigaction`). Compile with `--no-crash-handler` to leave it out, or
+  set `W_CRASH_TRACE=0` to switch it off for one run; a program that
+  installs its own handlers replaces it. `lib/crash.w`'s
+  `crash_handler_install()` is the fuller, opt-in report (registers,
+  build-id, `W_CRASH_DUMP` core files) and also covers `arm64_darwin`
+  and win64; `--emit=obj`, `--static`, `--shared`, `--no-asm`,
+  `--wgrind`, `--syscall-abi=vmcall` and the other targets get no
+  default handler. See `crash_default_test`.
 
 ## Mobile UI
 

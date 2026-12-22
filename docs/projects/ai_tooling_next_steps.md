@@ -1920,3 +1920,28 @@ names. Its first run after a build also took more than ten minutes on a
 loaded machine while it filled `bin/.wtest_deps_cache`. Direction: let
 files under `compiler/` select the targets whose roots import them
 directly (`type_table_test`, `symbols_test`, `ivopt_test`).
+## One slow step discards most of a `./wbuild tests` run (2026-12-22)
+
+`./wbuild tests` stops at the first failed target, and on a busy machine
+that failure is usually a wall-clock limit, not a regression: one run
+ended after 835 of 2058 targets because `html_fragment_upstream_test`'s
+10-second subprocess limit expired under load ("1223 of 2058 targets not
+attempted"), and `wgrind_compiler_test` (30 s per ptrace-stepped case)
+and `wtest_map_test` (900 s) time out the same way. The cache key chains
+through `wv2`'s sources, so fixing anything in the compiler tree before
+the rerun also discards the 835 results. `--keep-going` exists
+(`./wbuild --keep-going tests`) but AGENTS.md's "run the full suite" step
+does not name it. Direction: say `--keep-going` there, and print a
+closing line that separates timed-out steps from failed assertions so a
+loaded run can be read at a glance.
+
+## `w check` of an auto-imported runtime file says only "already compiled" (2026-12-22)
+
+`bin/wv2 check --json lib/crash_default.w` (a file the compiler
+auto-imports into every x86/x64 Linux program) prints "skipping
+'lib/crash_default.w' (already compiled)" and exits 0 with no
+diagnostics of its own; the same holds for `structures/w_list.w`. The
+file was checked as part of the implicit closure, so the answer is
+right, but the message reads as if nothing was checked. Direction: for a
+root that the auto-import closure already compiled, say "checked as part
+of the auto-imported runtime" instead.

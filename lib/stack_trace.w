@@ -860,7 +860,14 @@ char* stack_trace_file(int pc):
 void st_write_frame(int addr):
 	st_write_cstr(c"  at ")
 	int e = st_func_entry(addr)
-	if (e != 0): st_write_cstr(cast(char*, st_entry_name(e)))
+	if (e != 0):
+		st_write_cstr(cast(char*, st_entry_name(e)))
+		# Line rows start at a function's first statement: a pc inside
+		# the frame-pointer prologue (a fault on its push, as a stack
+		# overflow is) would read the previous function's last row.
+		int body = st_entry_value(e)
+		body = body + st_prologue_len(body)
+		if (addr < body): addr = body
 	else: st_write_hex(addr)
 	if (st_line_lookup(addr)):
 		st_write_cstr(c" (")

@@ -42,7 +42,10 @@ byte-identical). What works today:
   it byte-for-byte against the recompiled image (`code[0..codepos)`, the
   exact bytes the ELF backend would write to disk); any short read, open
   failure, or byte mismatch prints a clear diagnostic and falls back to raw
-  mode instead of trusting stale tables. Enables `l`/`where`, `list` (a
+  mode instead of trusting stale tables. A binary built with a flag that
+  changes its image must be recompiled with it: give wdbg `--inline` or
+  `--no-inline` as the build had them, and `--no-crash-handler` for a
+  binary built without the default crash report. Enables `l`/`where`, `list` (a
   multi-line source window around the stopped line or an explicit line
   number), `bt` (a frame list built from the call-site-decode heuristic,
   not just the current ip), `f`/`frame [n]`/`up`/`down` (frame selection),

@@ -1244,6 +1244,10 @@ void wdbg_attach_compile(char* target):
 	if (with_inline): n = n + 1
 	int without_inline = args_has_flag(c"no-inline")
 	if (without_inline): n = n + 1
+	# Likewise a binary built with --no-crash-handler: its image has no
+	# default crash report (lib/crash_default.w) and no entry thunk.
+	int without_crash_handler = args_has_bool_flag(c"no-crash-handler")
+	if (without_crash_handler): n = n + 1
 	if (args_has_bool_flag(c"pie")): n = n + 1
 	int argv = cast(int, malloc(n * __word_size__))
 	int idx = 0
@@ -1278,6 +1282,9 @@ void wdbg_attach_compile(char* target):
 		idx = idx + 1
 	if (without_inline):
 		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-inline"))
+		idx = idx + 1
+	if (without_crash_handler):
+		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-crash-handler"))
 		idx = idx + 1
 	if (args_has_bool_flag(c"pie")):
 		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--pie"))
@@ -1328,7 +1335,7 @@ int wdbg_main(int argc, int argv):
 
 	if (target == 0):
 		println2(c"usage: wdbg <file.w> [--break_start] [--break_end] [--streaming] [--ast-emit-retained]")
-		println2(c"   or: wdbg [--inline|--no-inline] --attach <pid> [file.w]")
+		println2(c"   or: wdbg [--inline|--no-inline] [--no-crash-handler] --attach <pid> [file.w]")
 		exit(1)
 
 	# The in-process model (repl/core.w's repl_inprocess_setup): the

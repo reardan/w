@@ -31,6 +31,7 @@ lib/arm64/syscalls.w
 lib/assert.w
 lib/context_aarch64.w
 lib/context_x86_64.w
+lib/crash_default.w
 lib/darwin/context.w
 lib/darwin/stat_layout.w
 lib/darwin/syscalls.w

@@ -62,8 +62,11 @@ image built by a compiler without the stub, or an arm64e (--pac=full)
 image, gets no handler (see crash_install_darwin). No crash
 dump is written (W_CRASH_DUMP writes ELF cores only).
 
-Installation is opt-in - import this file and call
-crash_handler_install() from main - and is a silent no-op when
+Every Linux x86/x64 executable already carries the short default
+report of lib/crash_default.w (signal, faulting address, stack trace).
+This fuller one is opt-in - import this file and call
+crash_handler_install() from main, whose handlers replace the default
+ones - and is a silent no-op when
 W_CRASH_TRACE=0 is set in the environment, or when the running image
 is neither a Linux x86/x64 ELF, a win64 PE, nor an arm64 Mach-O with
 readable symbols (arm64 Linux has no sigcontext accessors here). The

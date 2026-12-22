@@ -78,6 +78,7 @@ runtime lib/memory_debug.w
 runtime lib/memory_provenance.w
 runtime lib/valgrind.w
 runtime lib/stack_trace.w
+runtime lib/crash_default.w
 runtime lib/page_size.w
 runtime lib/linux.w
 runtime lib/not_android.w
