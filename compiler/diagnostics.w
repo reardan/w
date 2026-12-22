@@ -471,6 +471,29 @@ void diag_related_clear():
 		free(diag_related_messages[diag_related_count])
 
 
+# The ambient note (rust_gap_plan W0.5): a related entry that belongs to
+# every diagnostic reported while it is set, added last. A generic
+# function's body is compiled once per instantiation, long after the
+# call that asked for it, and its diagnostics point into the definition;
+# grammar/generic.w sets the note for the duration of each body so the
+# record also names the instantiation and where it was first requested.
+# 0: none. The setter owns the record; compiler/analysis_state.w puts
+# the pointer back when an error unwinds out of the body.
+struct diag_ambient_note:
+	char* file
+	int line
+	int column
+	char* message
+
+
+diag_ambient_note* diag_ambient
+
+
+void diag_ambient_attach():
+	if (diag_ambient == 0): return
+	diag_related_add(diag_ambient.file, diag_ambient.line, diag_ambient.column, diag_ambient.message)
+
+
 /*
 End positions (C3.2): "end_line"/"end_column" close the span that
 starts at "line"/"column", exclusive (the position just past the last
@@ -656,6 +679,7 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 		diag_write_cstr(c", ")
 		diag_write_json_field(c"help", diag_help_text)
 	diag_write_cstr(c", ")
+	diag_ambient_attach()
 	diag_write_related()
 	diag_write_cstr(c"}\x0a")
 	diag_flush()
@@ -1128,3 +1152,5 @@ void diag_code_table():
 	diag_code_row(c"W0437", c"script profile: runtime function '@' is not visible to addon code")
 	diag_code_row(c"W0438", c"script profile: debugger statements are not allowed")
 	diag_code_row(c"W0439", c"script profile: '@' is declared in a module outside this addon's import roots")
+	# ordered comparison of struct values (grammar/relational_expr.w, rust_gap_plan W0.5)
+	diag_code_row(c"W0440", c"'<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses")

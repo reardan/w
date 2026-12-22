@@ -312,7 +312,7 @@ lists their limits).
 | Narrowing a literal store (`char c = 300`) | error; a computed value still truncates silently **(#532)** |
 | `int` → `enum` (`color c = 5`, `c = i`) | error **(#532)** |
 | `void*` → any `T*` | error; requires `cast()` **(#532)** |
-| Struct `==` | error; compare fields or explicitly take addresses **(#532)** |
+| Struct `==`, `!=`, `<`, `<=`, `>`, `>=` | error when an operand is a struct or union value; compare fields or explicitly take addresses. Pointers to structs compare as addresses. In a generic body the error is reported at the definition with a note naming the instantiation **(#532, W0440)** |
 | Falling off the end of a non-void function | error when the body can complete normally **(#532)** |
 | `return 5` in a `void` function | error **(#532)** |
 | Calling an `int` variable (`k(1)`) | error; use a typed function pointer **(#532)** |

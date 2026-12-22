@@ -1885,3 +1885,15 @@ contribution rules ask for; `check --json` per target (whitespace and lint
 warnings) is the nearest substitute. Direction: qualify the parser
 generation and `wfmt` for `tests_darwin`, or let `wfmt` fall back to the
 compiler's own whitespace check when its parser is absent.
+
+## `wfmt` rejects `if (a) || (b):`, which the compiler accepts (2026-12-22)
+
+`if (a < b) || (a >= b): r = 3` compiles under both front ends, but
+`bin/wfmt --check` (and so `parser_generator_w_test`, which parses every
+tracked file with the same `w.pg` grammar) answers `syntax error`, and
+names the line *after* the statement, so the first look goes to an
+innocent line. A fixture written against the compiler alone only fails
+at the formatting gate. Workaround: wrap the whole condition,
+`if ((a < b) || (a >= b)):`. Direction: let `w.pg`'s paren-free
+condition start with a parenthesised operand, and report the error at
+the line where the statement starts.

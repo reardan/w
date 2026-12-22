@@ -828,7 +828,15 @@ void ast_expression_replay_warning(expression_ast* tree, int id):
 			message = c"'==' and '!=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses"
 			spelling = c"=="
 			if (tree.left[id] == 0x95): spelling = c"!="
-		if ((tree.left[id] == 0x94) || (tree.left[id] == 0x95)):
+		# relational_op's struct-value comparison (rust_gap_plan W0.5)
+		int ordered = (tree.left[id] == 0x9c) || (tree.left[id] == 0x9e) || (tree.left[id] == 0x9f) || (tree.left[id] == 0x9d)
+		if (ordered):
+			message = c"'<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses"
+			spelling = c"<"
+			if (tree.left[id] == 0x9e): spelling = c"<="
+			if (tree.left[id] == 0x9f): spelling = c">"
+			if (tree.left[id] == 0x9d): spelling = c">="
+		if ((tree.left[id] == 0x94) || (tree.left[id] == 0x95) || ordered):
 			type_error_at(message, tree.symbol[id], tree.right[id], tree.generic_arity[id], spelling)
 		else: warn_bool_bitwise_at(message, tree.symbol[id], tree.right[id], tree.generic_arity[id], spelling)
 	else if (tree.high[id] == 4):
@@ -3479,9 +3487,11 @@ int ast_expression_compare(expression_ast* tree, int depth, int equality):
 		if (right < 0): return -1
 		int valid_left = ast_expression_scalar_value(tree.result_type[left])
 		if ((op == 'H') && type_is_buffer(tree.result_type[left])): valid_left = 1
-		# '==' and '!=' on two struct lvalues compare their addresses, as
-		# equality_op does, with its #532 warning at the operator
-		int records = equality && ast_expression_record_type(tree.result_type[left]) && ast_expression_record_type(tree.result_type[right])
+		# A comparison of two struct lvalues compares their addresses, as
+		# equality_op and relational_op do, with their error at the
+		# operator (#532 for '==' and '!=', rust_gap_plan W0.5 for the
+		# ordered four)
+		int records = (op != 'H') && ast_expression_record_type(tree.result_type[left]) && ast_expression_record_type(tree.result_type[right])
 		if (records):
 			int event = expression_ast_add(tree, ast_warning, op, op_diag_line)
 			if (event < 0): return -1

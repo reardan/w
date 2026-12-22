@@ -48,6 +48,7 @@ void analysis_capture(analysis_state* state):
 	state.in_gpu_for_body = in_gpu_for_body
 	state.device_symbol_base = device_symbol_base
 	state.generic_subst = generic_subst_block
+	state.diag_ambient = cast(char*, diag_ambient)
 	state.control_guard_pending = cast(int, control_ast_guard_pending)
 	state.loop_iterable_walk = ast_loop_iterable_walk
 
@@ -118,6 +119,7 @@ void analysis_restore(analysis_state* state):
 	in_gpu_for_body = state.in_gpu_for_body
 	device_symbol_base = state.device_symbol_base
 	generic_subst_block = state.generic_subst
+	diag_ambient = cast(diag_ambient_note*, state.diag_ambient)
 	control_ast_guard_pending = cast(control_ast_walk*, state.control_guard_pending)
 	ast_loop_iterable_walk = state.loop_iterable_walk
 	# The parse-context flags error() can leave set mid-expression.

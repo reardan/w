@@ -221,6 +221,9 @@ struct generic_inst_record:
 	int rel_chain     # head of the direct-call rel32 chain (unit A4), 0 none
 	int signature     # function-signature type index, -1 until parsed
 	int done          # 1 once the body has been compiled
+	char* use_file    # where the instantiation was first requested, for
+	int use_line      # the note its body's diagnostics carry; line 0:
+	int use_column    # no source asked for it (generic_check_instantiate_all)
 
 
 list[generic_inst_record] generic_insts
@@ -291,8 +294,43 @@ int generic_inst_intern(int def, int args, int arg_count, char* mangled):
 	rec.rel_chain = 0
 	rec.signature = -1
 	rec.done = 0
+	rec.use_file = strclone(filename)
+	rec.use_line = diag_token_line
+	rec.use_column = diag_token_column
 	generic_insts.push(rec)
 	return generic_insts.length - 1
+
+
+# 'name[arg, ...]' as the source spells the instantiation. Caller frees.
+char* generic_inst_display_name(int inst):
+	char* text = strjoin(generic_def_name(generic_insts[inst].def), c"[")
+	for i in range(generic_insts[inst].arg_count):
+		char* separated = text
+		if (i > 0):
+			separated = strjoin(text, c", ")
+			free(text)
+		text = strjoin(separated, type_get_name(load_ptr(generic_insts[inst].args + i * __word_size__)))
+		free(separated)
+	char* closed = strjoin(text, c"]")
+	free(text)
+	return closed
+
+
+# The note every diagnostic in instantiation inst's body carries (the
+# ambient note of compiler/diagnostics.w): the instantiation's name, at
+# the place that first asked for it. 0 when no source did.
+diag_ambient_note* generic_inst_note(int inst):
+	if (generic_insts[inst].use_line < 1): return 0
+	diag_ambient_note* note = new diag_ambient_note
+	note.file = generic_insts[inst].use_file
+	note.line = generic_insts[inst].use_line
+	note.column = generic_insts[inst].use_column
+	char* name = generic_inst_display_name(inst)
+	char* lead = strjoin(c"in instantiation '", name)
+	note.message = strjoin(lead, c"', first requested here")
+	free(name)
+	free(lead)
+	return note
 
 
 /*
@@ -1728,6 +1766,9 @@ void generic_instantiate_function(int inst):
 	int def = generic_inst_def(inst)
 	char* save = generic_reparse_save()
 	char* old_subst = generic_subst_swap(generic_subst_make(def, generic_inst_args(inst), generic_inst_arg_count(inst)))
+	diag_ambient_note* old_note = diag_ambient
+	diag_ambient_note* note = generic_inst_note(inst)
+	diag_ambient = note
 	generic_reparse_open(def, generic_defs[def].follow)
 	int decl_type = type_name()
 	int current_symbol = sym_declare_global(generic_inst_mangled(inst), decl_type, 1)
@@ -1743,6 +1784,10 @@ void generic_instantiate_function(int inst):
 	int address = sym_value_at(current_symbol)
 	retained_source_reparse_close(file)
 	free(generic_subst_swap(old_subst))
+	diag_ambient = old_note
+	if (note != 0):
+		free(note.message)
+		free(cast(char*, note))
 	generic_reparse_restore(save)
 	# patch the pre-definition call sites (json_codec chain encoding)
 	addr_chain_patch(generic_inst_chain(inst), address)
@@ -2057,6 +2102,9 @@ void generic_check_instantiate_all():
 				else: free(mangled)
 				free(cast(char*, args))
 			else:
-				# function: intern a record; the drain compiles the body
-				generic_inst_intern(d, args, n, mangled)
+				# function: intern a record; the drain compiles the body.
+				# No source asked for it, so its diagnostics name no
+				# instantiation site.
+				int checked = generic_inst_intern(d, args, n, mangled)
+				generic_insts[checked].use_line = 0
 		d = d + 1

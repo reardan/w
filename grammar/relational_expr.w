@@ -15,7 +15,7 @@
 # unsigned word operands; the float layer takes its own setcc plus an
 # operand swap (< and <= are emitted as the swapped > and >= so unordered
 # compares stay false).
-int relational_op(int type, int cc, int float_cc, int float_swap):
+int relational_op(int type, int cc, int float_cc, int float_swap, char* op_text, int op_line_number, int op_diag_line, int op_diag_column):
 	int left_type = binary1(type)
 	int right_type = binary2_promote_pop(shift_expr())
 	int result_type = var_binary_compare_order(left_type, right_type, cc)
@@ -23,6 +23,13 @@ int relational_op(int type, int cc, int float_cc, int float_swap):
 		result_type = float_binary_compare(left_type, right_type, float_cc, float_swap)
 	if (result_type):
 		return result_type
+	# Struct values are used by address, so the word comparison below
+	# orders where the two structs live, not their fields: the same
+	# silent nonsense equality_op rejects for '==' (#532), and what a
+	# generic body's 'a > b' turns into when T is a struct (rust_gap_plan
+	# W0.5). Pointers to structs are not struct values and still compare.
+	if (operand_is_struct_value(left_type) || operand_is_struct_value(right_type)):
+		type_error_at(c"'<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses", op_line_number, op_diag_line, op_diag_column, op_text)
 	# Integer compare: unsigned when either operand is an unsigned word
 	# type (grammar/binary_op.w, unsigned_word_operand)
 	if (unsigned_word_operand(left_type, right_type) >= 0): cc = setcc_unsigned(cc)
@@ -33,13 +40,16 @@ int relational_op(int type, int cc, int float_cc, int float_swap):
 int relational_expr():
 	int type = shift_expr()
 	while (1):
-		if (accept(c"<=")): type = relational_op(type, 0x9e, 0x93, 1)
+		int op_line_number = line_number
+		int op_diag_line = diag_token_line
+		int op_diag_column = diag_token_column
+		if (accept(c"<=")): type = relational_op(type, 0x9e, 0x93, 1, c"<=", op_line_number, op_diag_line, op_diag_column)
 
-		else if (accept(c"<")): type = relational_op(type, 0x9c, 0x97, 1)
+		else if (accept(c"<")): type = relational_op(type, 0x9c, 0x97, 1, c"<", op_line_number, op_diag_line, op_diag_column)
 
-		else if (accept(c">=")): type = relational_op(type, 0x9d, 0x93, 0)
+		else if (accept(c">=")): type = relational_op(type, 0x9d, 0x93, 0, c">=", op_line_number, op_diag_line, op_diag_column)
 
-		else if (accept(c">")): type = relational_op(type, 0x9f, 0x97, 0)
+		else if (accept(c">")): type = relational_op(type, 0x9f, 0x97, 0, c">", op_line_number, op_diag_line, op_diag_column)
 
 		else if (accept(c"in")):
 			int key_type = binary1(type)

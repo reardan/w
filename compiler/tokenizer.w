@@ -404,6 +404,7 @@ void diag_human(char* severity, char* s):
 	diag_context_print(severity, width)
 	# The related locations the --json record carries (compiler/
 	# diagnostics.w, "Related notes"), one compact line each.
+	diag_ambient_attach()
 	for i in range(diag_related_count):
 		diag_style(c"1;34")
 		diag_spaces(width + 1)

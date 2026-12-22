@@ -84,6 +84,7 @@ struct analysis_state:
 	int in_gpu_for_body
 	int device_symbol_base
 	char* generic_subst
+	char* diag_ambient
 	int control_guard_pending
 	int loop_iterable_walk
 

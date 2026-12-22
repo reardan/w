@@ -127,6 +127,7 @@ source context (rust_gap_plan W0.3).
   | `function '...' argument N type mismatch: ...` | W0004 | `function 'name' is declared here` |
   | `':=' redeclares '...'` | W0008 | `'name' is declared here` |
   | `generic '...' redefined` | W0009 | `previous definition of generic 'name' is here` |
+  | any diagnostic from the body of a generic function instantiation | its own | `in instantiation 'name[args]', first requested here` (the first use of that instantiation; added after the diagnostic's own notes) |
   | `safe: ...` ownership and borrow errors (`--safe`) | W0413 | `ownership or borrow originates here` (the borrow, move or declaration the use conflicts with) |
 
   Other type mismatches (assignment, initialization, ...) have no

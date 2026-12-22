@@ -215,6 +215,13 @@ in two files compiles once.
 - Type checking happens per instantiation (like C++ templates): a type
   argument that makes the body ill-typed produces the ordinary compiler
   error, with the diagnostic pointing at the definition's file and line.
+  Every diagnostic from a function instantiation's body also carries a
+  related note that names the instantiation and the place that first
+  asked for it (`= note: file:line:column: in instantiation
+  'largest[point]', first requested here`, and the same entry in the
+  `--json` record's `related` array). The `[int]` instantiation that
+  `w check` makes of a generic nothing uses has no requesting site and
+  carries no note.
 
 ## Errors
 

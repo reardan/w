@@ -216,7 +216,11 @@ No existing message text changes (`warning_test` and the
    out of v1 to keep the first change one hook pattern.
 3. **Comparisons `== != < <= > >=`** — needs its own small decision
    pass: whether `!=` auto-derives from `==` (lean no — zero magic)
-   and whether overloads must return `bool` (lean: warn).
+   and whether overloads must return `bool` (lean: warn). Until it
+   lands, every one of the six on a struct value is a compile error
+   (`==`/`!=` since #532, the ordered four since rust_gap_plan W0.5),
+   not a silent address comparison, so adding the overloads later
+   changes no program that compiles today.
 4. **Postfix `++`/`--`** — blocked on #103 (the tokens don't exist;
    `++` lexes as two `+` today). Two rules recorded now: a spelling
    with any binary meaning can never be postfix (after a left

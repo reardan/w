@@ -194,6 +194,40 @@ void test_generic_redefined():
 	diag_codes_cleanup(path)
 
 
+# A diagnostic from a generic function's body points at the definition;
+# its note names the instantiation and where it was first requested
+# (rust_gap_plan W0.5). The same note rides on a warning in the body,
+# after the warning's own note, and an instantiation with a clean body
+# adds nothing to later diagnostics.
+void test_generic_instantiation_note():
+	char* path = diag_codes_write(c"struct P:\n\tint x\n\nint takes(char* s): return 0\n\nT top[T](T a, T b):\n\tint* p = 0\n\ttakes(p)\n\tif a > b: return a\n\treturn b\n\nint main():\n\tP a\n\tP b\n\tint n = top[int](1, 2)\n\tP c = top[P](a, b)\n\tint* q = &n\n\ttakes(q)\n\treturn c.x\n")
+	for m in range(2):
+		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 1)
+		# main's own warning comes first: no instantiation is active
+		json_value* row = diag_codes_record(out, 0)
+		diag_codes_expect_span(row, c"W0004", 18, 9, 18, 10)
+		diag_codes_expect_related(row, 4, 5, c"function 'takes' is declared here")
+		json_free(row)
+		# top[int]: the body's warning, with both notes
+		row = diag_codes_record(out, 1)
+		diag_codes_expect_span(row, c"W0004", 8, 9, 8, 10)
+		json_value* related = jfield_array(row, c"related")
+		assert_equal(2, json_array_length(related))
+		assert_strings_equal(c"function 'takes' is declared here", jfield_string(json_array_get(related, 0), c"message"))
+		assert_strings_equal(c"in instantiation 'top[int]', first requested here", jfield_string(json_array_get(related, 1), c"message"))
+		assert_equal(15, jfield_int(json_array_get(related, 1), c"line", -1))
+		assert_equal(17, jfield_int(json_array_get(related, 1), c"column", -1))
+		json_free(row)
+		# top[P]: the same warning again, then the struct comparison
+		row = diag_codes_record(out, 3)
+		diag_codes_expect_span(row, c"W0440", 9, 7, 9, 8)
+		diag_codes_expect_related(row, 16, 13, c"in instantiation 'top[P]', first requested here")
+		json_free(row)
+		assert_equal(4, diag_codes_count(out))
+		free(out)
+	diag_codes_cleanup(path)
+
+
 void test_argument_type_mismatch():
 	char* path = diag_codes_write(c"int takes(char* s):\n\treturn 0\n\n\nint main():\n\tint* p = 0\n\ttakes(p)\n\treturn 0\n")
 	for m in range(2):

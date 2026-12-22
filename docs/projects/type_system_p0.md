@@ -199,7 +199,8 @@ Issue #532 (`grammar/type_check.w`). These checks are errors in both
 ordinary compilation and `check`, with or without `--strict`. Independent
 findings are collected before the compiler rejects the build, and no
 output image is written. JSON diagnostics retain their existing codes
-(W0400–W0407) with severity `error`. The REPL unwinds immediately so an
+(W0400–W0407, and W0440 for the ordered struct comparison added later)
+with severity `error`. The REPL unwinds immediately so an
 invalid expression cannot execute.
 
 | Construct | Diagnostic |
@@ -207,6 +208,7 @@ invalid expression cannot execute.
 | a literal out of a 1- or 2-byte integer type's signed *and* unsigned range (`char c = 300`, `uint8 b = 256`, `int16 s = 70000`) in an initialization, assignment, argument or return | `... narrows constant 300 to 'char' (stored as 44); use cast() if the truncation is intended` |
 | an integer stored into an enum (`color c = 5`, `c = some_int`, an int argument for an enum parameter) | `... converts '5' to enum 'color' implicitly; use cast(color, ...)` |
 | `==`/`!=` with a struct-value operand | `'==' and '!=' on struct values compare their addresses, not their fields; ...` |
+| `<`/`<=`/`>`/`>=` with a struct-value operand (`W0440`, rust_gap_plan W0.5) | `'<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; ...` |
 | a non-void function whose body can complete normally | `function 'f' can reach the end of its body without returning a value` |
 | a `case` value equal to an earlier literal or enum constant of the same switch | `duplicate case value 2 in switch; only the first matching case runs` |
 | `return <value>` in a void function (`return f()` of a void call is fine) | `return with a value in a void function` |
