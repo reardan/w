@@ -626,8 +626,10 @@ process* process_spawn(char* path, char** argv, spawn_options* opts):
 	return p
 
 
-# Exit code for a normal exit, 128 + signum for a signal death.
+# Exit code for a normal exit, 128 + signum for a signal death. Windows has
+# no signals: process.status holds the exit code itself there.
 int process_decode_status(int status):
+	if (os_windows()): return status
 	int sig = status & 127
 	if (sig == 0): return (status >> 8) & 255
 	return 128 + sig

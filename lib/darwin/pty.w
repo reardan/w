@@ -36,4 +36,6 @@ int pty_set_controlling(int slave):
 
 
 int pty_set_winsize(int master, char* winsize):
-	return sys_ioctl(master, cast(int, 0x80087467), cast(int, winsize)) /* TIOCSWINSZ */
+	# TIOCSWINSZ, 0x80087467. xnu compares all 64 bits of the request, and
+	# the literal would arrive sign-extended.
+	return sys_ioctl(master, (0x8008 << 16) | 0x7467, cast(int, winsize))

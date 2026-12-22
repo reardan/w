@@ -167,6 +167,21 @@ void test_child_environment_arguments_and_pid():
 	process_free(p)
 
 
+# A reaped child keeps reporting the same exit code.
+void test_exit_code_is_stable():
+	char** argv = strv_new(4)
+	strv_set(argv, 0, c"C:/Windows/System32/cmd.exe")
+	strv_set(argv, 1, c"/d")
+	strv_set(argv, 2, c"/c")
+	strv_set(argv, 3, c"exit 7")
+	process* p = process_spawn(argv[0], argv, 0)
+	asserts(c"cmd.exe starts", p != 0)
+	assert_equal(7, process_wait(p))
+	assert_equal(7, process_wait(p))
+	assert_equal(7, process_try_wait(p))
+	process_free(p)
+
+
 # Output of a program run to its end.
 char* rt_output(char* path, char* a, char* b, char* d):
 	char** argv = strv_new(5)
