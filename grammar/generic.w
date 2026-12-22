@@ -1581,14 +1581,14 @@ generic_type_ast* generic_signature_parameter(int def, int index):
 # A concrete (non-generic) parameter shape: the same check and coercion
 # an ordinary call argument gets (check_call_argument's message).
 void generic_infer_check_concrete(int def, int param_type, int arg_index, int arg_type):
-	if (types_compatible_with_expression(param_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(param_type, arg_type) == 0)):
 		gpu_domain_check_argument(generic_def_name(def), arg_index, param_type, arg_type)
-		diag_part(c"warning: function '")
+		diag_part(c"function '")
 		diag_part(generic_def_name(def))
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", param_type, arg_type)
-		warning(c"'")
+		type_error(c"'")
 	coerce_call_argument(param_type, arg_type)
 
 

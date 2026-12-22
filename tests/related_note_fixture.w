@@ -8,7 +8,7 @@
 # line; the needles are checked in order, so each note is pinned to its
 # own diagnostic.
 # expect_fail
-# expect_stderr: warning: function 'note_scale' argument 1 type mismatch: expected 'int', got 'char*'
+# expect_stderr: error: function 'note_scale' argument 1 type mismatch: expected 'int', got 'char*'
 # expect_stderr:    = note:
 # expect_stderr: related_note_fixture.w:24:5: function 'note_scale' is declared here
 # expect_stderr: error: function 'note_scale' expects 1 arguments, got 2

@@ -150,9 +150,15 @@ void buffer_push_range_descriptor(int base_type, int start_was_omitted):
 	drop_slots(3)
 
 
-# Warn when a call argument's type conflicts with the callee's declared
-# parameter type. callee is the callee's symbol table offset (< 0 when the
-# callee is unknown, e.g. calls through pointers); arg_index is 0-based.
+# Reject a call argument whose type conflicts with the callee's declared
+# parameter type (W0004). A warning until rust_gap_plan W0.6, except for
+# an integer passed as a pointer (#532): a pointer passed as an integer,
+# or as a pointer to something else, is the same mistake and compiled.
+# An intended conversion is spelled cast(). callee is the callee's symbol
+# table offset (< 0 when the callee is unknown, e.g. calls through
+# pointers); arg_index is 0-based.
+# A checked session's transcript is exempt (repl_transcript_active): its
+# read-only views are checked by the ownership checker instead.
 void check_call_argument(int callee, int signature_type, char* callee_name, int arg_index, int arg_type):
 	int param_type = -1
 	if (signature_type >= 0): param_type = type_function_param_type(signature_type, arg_index)
@@ -166,17 +172,15 @@ void check_call_argument(int callee, int signature_type, char* callee_name, int 
 	if (callee >= 0):
 		if (sym_is_kernel(callee) && (type_is_gpu_pointer(param_type) == 0)):
 			arg_type = type_gpu_pointer_host_twin(arg_type)
-	if (types_compatible_with_expression(param_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(param_type, arg_type) == 0)):
 		sym_note_related(callee, c"function '", callee_name, c"' is declared here")
 		gpu_domain_check_argument(callee_name, arg_index, param_type, arg_type)
-		if (integer_pointer_conversion(param_type, arg_type) == 0): diag_part(c"warning: ")
 		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", param_type, arg_type)
-		if (integer_pointer_conversion(param_type, arg_type)): type_error(c"'")
-		else: warning(c"'")
+		type_error(c"'")
 
 
 void init_array_field_descriptors(int type);
@@ -265,14 +269,14 @@ void parse_fixed_call_argument(int s, int callee_sym, int signature_type, char* 
 void parse_variadic_element_argument(char* callee_name, int element_type, int arg_index):
 	int arg_type = expression()
 	arg_type = promote(arg_type)
-	if (types_compatible_with_expression(element_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(element_type, arg_type) == 0)):
 		gpu_domain_check_argument(callee_name, arg_index, element_type, arg_type)
-		diag_part(c"warning: function '")
+		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", element_type, arg_type)
-		warning(c"'")
+		type_error(c"'")
 	coerce_call_argument(element_type, arg_type)
 	push_slot()
 

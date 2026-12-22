@@ -80,8 +80,8 @@ int main(int argc, int argv):
 	total = total + cast(int, fmaxf(root32, 1.0) * 2.0)
 	# c_import constants
 	total = total + ENOENT
-	if (call_text(puts, c"callback") >= 0): total = total + 1
-	total = total + call_int(labs, 0 - 6)
+	if (call_text(cast(text_fn, puts), c"callback") >= 0): total = total + 1
+	total = total + call_int(cast(int_fn, labs), 0 - 6)
 	printf(c"printf %d %s %.3f\x0a", total, c"done", root)
 	fflush(0)
 	return total

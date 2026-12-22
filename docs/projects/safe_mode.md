@@ -2328,6 +2328,11 @@ checked as separate functions and are not replayed. The transcript is
 compiled after the entry, checked, and rolled back; it never executes. A
 transcript diagnostic carries a note mapping its line back to the entry
 file and line.
+The entry itself has already passed the call-argument type check
+(`W0004`, an error) against the real bindings, so the transcript skips
+that check: a view type that differs from the binding's own (the shared
+twin of a record with exclusive fields at a debugger stop) is the
+ownership checker's to reject, with its own message.
 
 **State and end of an entry.** After the check, the flow state at the end
 of the transcript's outer block is recorded per generation. A checked owner

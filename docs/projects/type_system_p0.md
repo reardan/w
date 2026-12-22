@@ -214,7 +214,12 @@ invalid expression cannot execute.
 | `return <value>` in a void function (`return f()` of a void call is fine) | `return with a value in a void function` |
 
 Wrong argument counts (including generic, generator and variadic calls)
-and integer-to-pointer mismatches are errors too. Calling an integer
+and integer-to-pointer mismatches are errors too. Since rust_gap_plan
+W0.6 so is every call-argument type mismatch (`W0004`: a pointer passed
+as an integer, a pointer to another type, a function for a function
+pointer of another signature), in ordinary calls, variadic elements,
+inferred generic calls and the limb intrinsics; `cast()` spells an
+intended conversion. Calling an integer
 (`W0407`, formerly the `call-int` lint) and recovering a typed pointer
 from `void*` (`W0406`, formerly `void-pointer-conversion`) are checked in
 imports as well as command-line roots. Lint suppression cannot disable
@@ -222,8 +227,9 @@ them. Spell erased-pointer recovery as `cast(T*, raw)` and give callbacks
 a function-pointer type (`type callback = fn(int) -> int`, `callback* f`).
 Allocators retain their `void*` return types; consumers explicitly cast.
 
-Other compatibility warnings, such as unrelated typed pointers and
-function-pointer signature mismatches, still require `--strict` to fail.
+Other compatibility warnings outside call arguments (`W0003`: unrelated
+typed pointers and function-pointer signature mismatches in an
+assignment, initialization or `return`) still require `--strict` to fail.
 
 Limits of the single-pass design (no AST, so each check sees only what
 the streaming parser knows when it emits code):

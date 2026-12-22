@@ -297,7 +297,9 @@ The checker reports some errors, some warnings (which are errors only
 under `--strict`), and lets other mismatches through silently. The #532
 rows are errors by default
 ([type_system_p0.md](projects/type_system_p0.md#unsafe-conversion-checks)
-lists their limits).
+lists their limits). So is every call-argument type mismatch (code
+W0004), which was a warning until December 2026; the same mismatch in an
+assignment, initialization or `return` (W0003) is still a warning.
 
 | Construct | Today |
 |---|---|
@@ -305,9 +307,10 @@ lists their limits).
 | Writing through a pointer to const | error |
 | Wrong argument count | error, reported at the `)` that closes the call's argument list **(#532)** |
 | `int` → pointer | error **(#532)** |
-| pointer → `int`, pointer ↔ unrelated pointer | warning |
-| `T*` → `const T*`, and `const T*` → `T*` | warning (both directions) |
-| Function value to a typed function pointer that does not match | warning |
+| A call argument that does not convert to its parameter: pointer → `int`, pointer ↔ unrelated pointer, a function for a function pointer of another signature (W0004) | error; spell an intended conversion `cast(T, x)` |
+| pointer → `int`, pointer ↔ unrelated pointer in an assignment, initialization or `return` | warning |
+| `T*` → `const T*`, and `const T*` → `T*` | warning in an assignment, initialization or `return` (both directions); error as a call argument |
+| Function value to a typed function pointer that does not match | warning in an assignment or initialization; error as a call argument |
 | `cast(T*, const_ptr)` (removes const) | silent |
 | Narrowing a literal store (`char c = 300`) | error; a computed value still truncates silently **(#532)** |
 | `int` → `enum` (`color c = 5`, `c = i`) | error **(#532)** |

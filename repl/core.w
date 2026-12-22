@@ -110,9 +110,9 @@ int repl_entry_file
 int repl_item_kind
 int repl_item_symbol
 int repl_item_name_at
-# 1 while the checked-session transcript compiles: its function
-# definitions are analysis-only, never late-bound or recorded as items.
-int repl_transcript_active
+# repl_transcript_active (compiler/tokenizer.w) is 1 while the
+# checked-session transcript compiles: its function definitions are
+# analysis-only, never late-bound or recorded as items.
 # Nesting depth of repl_eval: a 'debugger' stop inside an executing entry
 # evaluates further entries before the outer one finishes.
 int repl_eval_depth

@@ -465,6 +465,15 @@ void warning(char* s):
 int repl_recovery
 int repl_jump_buffer
 int repl_error_jump
+# 1 while a checked session replays its transcript (repl/core.w,
+# compiler/safe_session.w). The entry behind the transcript has already
+# passed the type check against the real locals; the transcript spells
+# checked locals as read-only views (a shared twin template for a record
+# with exclusive fields), so a call-argument mismatch there is an artifact
+# of the view, and the ownership checker that runs next reports the real
+# reason. grammar/postfix_expr.w and grammar/generic.w skip the argument
+# check while it is set.
+int repl_transcript_active
 
 type __repl_error_jump_callback = fn(int, int) -> void
 

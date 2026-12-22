@@ -231,9 +231,10 @@ void test_generic_instantiation_note():
 void test_argument_type_mismatch():
 	char* path = diag_codes_write(c"int takes(char* s):\n\treturn 0\n\n\nint main():\n\tint* p = 0\n\ttakes(p)\n\treturn 0\n")
 	for m in range(2):
-		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 0)
+		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 1)
 		assert_equal(1, diag_codes_count(out))
 		json_value* row = diag_codes_record(out, 0)
+		assert_strings_equal(c"error", jfield_string(row, c"severity"))
 		assert_strings_equal(c"function 'takes' argument 1 type mismatch: expected 'char*', got 'int*'", jfield_string(row, c"message"))
 		diag_codes_expect_span(row, c"W0004", 7, 9, 7, 10)
 		diag_codes_expect_related(row, 1, 5, c"function 'takes' is declared here")
