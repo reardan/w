@@ -143,6 +143,14 @@ int rlc_segment_is_pad(int s):
 	return (reloc_extent_field(e, 2) & reloc_extent_pad) != 0
 
 
+# 1 when code segment s is a constant's cell (reloc_object_begin): it is
+# counted and reported with the data objects.
+int rlc_segment_is_object(int s):
+	int e = rlc_get(rlc_extent, s)
+	if (e < 0): return 0
+	return (reloc_extent_field(e, 2) & reloc_extent_object) != 0
+
+
 # 1 when the code at pos was dropped with its function: what describes it
 # goes too. (Selfcheck padding is not: what was noted at a padding byte
 # belongs to the function after it.)
@@ -471,14 +479,15 @@ void rlc_report_why(int why):
 	else: print_error(c"(always kept)")
 
 
-# --dce-report: one line a function, in code order, then one line a
-# global, in data order. A kept one's line says what kept it: the first
+# --dce-report: one line a function (or a constant's cell in the code,
+# marked 'data'), in code order, then one line a global, in data order. A kept one's line says what kept it: the first
 # function or global found to refer to it, or the kind of root it is.
 void rlc_report():
 	for s in range(rlc_count):
 		if ((rlc_get(rlc_extent, s) < 0) || rlc_segment_is_pad(s)): continue
 		if (rlc_live[s]): print_error(c"dce: kept ")
 		else: print_error(c"dce: dropped ")
+		if (rlc_segment_is_object(s)): print_error(c"data ")
 		print_error(itoa(rlc_get(rlc_start, s + 1) - rlc_get(rlc_start, s)))
 		print_error(c" ")
 		print_error(rlc_segment_name(s))
@@ -733,16 +742,27 @@ void rlc_remap_positions():
 	for i in range(profile_use_loops_aligned): profile_use_aligned_pos[i] = rlc_map_pos(profile_use_aligned_pos[i])
 
 
+# Bytes of the dropped constants' cells: code bytes that --stats reports
+# with the data.
+int rlc_object_bytes
+
+
 void rlc_count_functions():
 	reloc_functions_kept = 0
 	reloc_functions_dropped = 0
-	for s in range(rlc_count):
-		if ((rlc_get(rlc_extent, s) < 0) || rlc_segment_is_pad(s)): continue
-		if (rlc_live[s]): reloc_functions_kept = reloc_functions_kept + 1
-		else: reloc_functions_dropped = reloc_functions_dropped + 1
+	rlc_object_bytes = 0
 	reloc_data_kept = 0
 	reloc_data_dropped = 0
 	reloc_data_bytes_dropped = 0
+	for s in range(rlc_count):
+		if ((rlc_get(rlc_extent, s) < 0) || rlc_segment_is_pad(s)): continue
+		if (rlc_segment_is_object(s)):
+			if (rlc_live[s]): reloc_data_kept = reloc_data_kept + 1
+			else:
+				reloc_data_dropped = reloc_data_dropped + 1
+				rlc_object_bytes = rlc_object_bytes + rlc_get(rlc_start, s + 1) - rlc_get(rlc_start, s)
+		else if (rlc_live[s]): reloc_functions_kept = reloc_functions_kept + 1
+		else: reloc_functions_dropped = reloc_functions_dropped + 1
 	for d in range(rld_count):
 		if ((rlc_get(rld_extent, d) < 0) || rld_segment_is_pad(d)): continue
 		if (rld_live[d]): reloc_data_kept = reloc_data_kept + 1
@@ -802,7 +822,8 @@ void reloc_apply():
 		rlc_remap_imports()
 		rlc_remap_positions()
 		rld_move()
-		reloc_bytes_dropped = rlc_old_end - rlc_new_end
+		reloc_bytes_dropped = rlc_old_end - rlc_new_end - rlc_object_bytes
+		reloc_data_bytes_dropped = reloc_data_bytes_dropped + rlc_object_bytes
 	rlc_free()
 
 

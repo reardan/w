@@ -1,9 +1,10 @@
 # Relocation records and dead-function elimination
 
 Status: units C2 and C3 of [rust_gap_plan.md](rust_gap_plan.md)
-(Workstream C, issue #939), both implemented, and the follow-up unit
-C3b ([dead-data elimination](#dead-data-elimination-c3b)). x86 and x64
-Linux executables only; the other targets are listed under
+(Workstream C, issue #939), both implemented, and the follow-up units
+C3b ([dead-data elimination](#dead-data-elimination-c3b)) and C3c
+([constants and names](#constants-cells-and-names-without-an-address-c3c)).
+x86 and x64 Linux executables only; the other targets are listed under
 [Follow-ups](#follow-ups).
 
 W's emitter writes each function into one code buffer as it is parsed and
@@ -399,6 +400,54 @@ with and without `--no-dce`: 1,153 programs on x64 and 1,090 on x86.
 One differed on each target, `tests/static_data_test.w`, which is the
 addend case above; with the addend record it is identical too.
 
+## Constants' cells and names without an address (C3c)
+
+Two more kinds of thing nothing refers to were in every image.
+
+**Enum values.** An enum value is an `int32` in the code, between the
+functions, with a symbol of its own; code reads it like a global. A
+read of its value is folded to an immediate, so the cell is almost
+never referenced: hello world carried the 80 `SYS_*` values of
+`lib/linux.w`, 320 bytes of code and 80 symbols. Each cell is now an
+extent of its own (`reloc_object_begin`, from `grammar/enum_declaration.w`
+and `code_generator/linkage_ast.w`), dropped like a function when no
+site and no pointer cell refers to it. `--dce-report` lists it with the
+data (`dce: dropped data 4 SYS_CREAT`), and `--stats` counts it there.
+A use of the value's address (`&VALUE` in a global initialiser) keeps
+it.
+
+**Names nothing defined.** `.symtab` listed every name in the
+compiler's symbol table, including the ones that never got an address:
+a record's or an enum's name, a namespace, a prototype with no body.
+They were written as local objects at the image base. An image the
+layout pass wrote leaves them out (`sym_symtab_omitted`,
+`compiler/symbol_table.w`). `--no-dce` and every target without the
+pass write the table as before.
+
+`.symtab` of an x86 or x64 Linux executable therefore holds the
+functions that are in the image (asm stubs included) and the globals
+and constants that are in the image, and nothing else. Its readers
+need no more: stack traces and the crash report read function entries
+by address, `st_symbol_address` finds a kept function or global by
+name, `wdbg --attach` and the in-process debugger use the compiler's
+own tables, and `--reloc-selfcheck` compares whole images. W writes no
+DWARF for globals, so there was none to drop. A debugger that reads
+`.symtab` (gdb) no longer sees a global that is not in the image.
+
+Hello world x64, bytes: `.text` 20,571 to 20,244, `.symtab` 4,608 to
+2,568 (267 entries to 107: 78 functions and 28 objects), its string
+table 2,481 to 1,437. The file goes from 45,288 to 41,192 because the
+data segment starts on a page boundary in the file and the end of the
+code crossed one.
+
+| Program | x86 C3b | x86 C3c | x64 C3b | x64 C3c |
+|---|---|---|---|---|
+| hello world (`println`) | 41,072 | 36,976 | 45,288 | 41,192 |
+| hello world, `--no-crash-handler` | 12,304 | 8,208 | 12,328 | 8,232 |
+| `tests/bench/map_ops.w` | | | 111,176 | 107,080 |
+| the REPL (`repl.w`) | 2,915,656 | 2,907,464 | 3,443,720 | 3,435,528 |
+| the compiler (`w.w`) | 3,342,256 | 3,334,068 | 3,928,280 | 3,920,096 |
+
 ## Follow-ups
 
 In the order they would shrink a small program:
@@ -410,8 +459,6 @@ In the order they would shrink a small program:
   header, at the end of the segment.
 - **Descriptor blobs and imported objects** are gaps of the data
   segment and always kept.
-- **Symbols of unreferenced globals.** `.symtab` lists every global; in
-  hello world 188 object symbols against 78 functions.
 - **The Mach-O reader in a Linux image.** `st_init_macho` and
   `st_macho_func_entry` are reached through a run-time test of the image
   format; 1.9 K of code.

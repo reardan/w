@@ -60,8 +60,12 @@ int enum_declaration():
 				sym_define_global_at(current_symbol, data_offset + datapos)
 				emit_data_word(value)
 			else:
+				# A cell of its own to the layout pass, which drops it
+				# when nothing reads it (code_generator/reloc.w)
+				if (reloc_mode): reloc_object_begin(current_symbol)
 				sym_define_global(current_symbol)
 				emit_int32(value)
+				if (reloc_mode): reloc_function_end()
 			enum_register_constant(type_index, value_name, value)
 			value = value + 1
 			pointer_indirection = 0

@@ -1305,6 +1305,17 @@ void print_symbol_table(int t):
 		symbol = symbol + 1
 
 
+# 1 when the symbol at table offset t (past its name) has no entry in
+# .symtab. 'X' is a function or a global the layout pass dropped
+# (compiler/relocate.w). An image laid out by that pass also leaves out
+# the names nothing defined (a record's or a namespace's name, a
+# prototype with no body): they have no address, and were written as
+# local objects at the image base (unit C3c).
+int sym_symtab_omitted(int t):
+	if (table[t + 1] == 'X'): return 1
+	return reloc_dce && (table[t + 1] != 'D')
+
+
 int emit_string_table():
 	if (verbosity >= 1): print_error(c"dumping string table\x0a")
 	int t = 0
@@ -1315,8 +1326,7 @@ int emit_string_table():
 		char* sym = table + t
 		n = strlen(table + t)
 		t = t + n
-		# 'X': a function the layout pass dropped (compiler/relocate.w)
-		if (table[t + 1] != 'X'):
+		if (sym_symtab_omitted(t) == 0):
 			emit(n + 1, sym)
 			count = count + 1
 		t = next_token(t)
@@ -1337,8 +1347,8 @@ int emit_symbol_table():
 		t = t + n
 
 		int visibility = table[t + 1]
-		if (visibility == 'X'):
-			# dropped with its code: emit_string_table left its name out
+		if (sym_symtab_omitted(t)):
+			# emit_string_table left its name out
 			t = next_token(t)
 			continue
 		int binding = 1  /* global by default */

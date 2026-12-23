@@ -15,6 +15,8 @@
 # wbuild: step="bin/wv2 x64 --dce-report tests/dead_data_test.w -o bin/dead_data_report" expect_stderr=" through_live_global <- (an address held in data)"
 # wbuild: step="bin/wv2 x64 --dce-report tests/dead_data_test.w -o bin/dead_data_report" expect_stderr="dce: kept data 8 anchor <- before_anchor"
 # wbuild: step="bin/wv2 x86 --dce-report tests/dead_data_test.w -o bin/dead_data_report" expect_stderr="dce: kept data 24 quad <- quad_end"
+# wbuild: step="bin/wv2 x64 --dce-report tests/dead_data_test.w -o bin/dead_data_report" expect_stderr="dce: dropped data 4 SHADE_DARK"
+# wbuild: step="bin/wv2 x86 --dce-report tests/dead_data_test.w -o bin/dead_data_report" expect_stderr="dce: kept data 4 SHADE_MID <- (an address held in data)"
 # wbuild: step="bin/wv2 x64 --dce-report --reloc-selfcheck tests/dead_data_test.w -o bin/dead_data_report" expect_stderr="dce: dropped data 8 dead_cycle_a"
 # wbuild: step="bin/wv2 x86 tests/dead_data_test.w -o bin/dead_data_plain"
 # wbuild: step="bin/wv2 x86 --reloc-selfcheck tests/dead_data_test.w -o bin/dead_data_moved"
@@ -38,7 +40,8 @@ The program looks its globals up in its own symbol table (lib/stack_trace.w
 reads the image's .symtab), so every claim is checked against the image
 that is running:
 
-  dropped  a global nothing reads or writes; one only a dropped function
+  dropped  an enum value nothing takes the address of (its int32 lives
+           in the code); a global nothing reads or writes; one only a dropped function
            uses (a table of 1,000 words among them); a pair that only
            point at each other; a pointer nothing uses and the global it
            points at; a function whose address only a dropped global
@@ -71,6 +74,17 @@ struct record:
 	int tag
 	int[4] values
 	int tail
+
+
+# An enum value is an int32 in the code, read like a global. A read of
+# its value is folded, so only a use of its address keeps the cell.
+enum shade:
+	SHADE_DARK
+	SHADE_MID = 7
+	SHADE_LIGHT
+
+
+int32* shade_cell = &SHADE_MID
 
 
 int never_used = 11
@@ -187,6 +201,9 @@ int main(int argc, int argv):
 	check(c"dead_op", keep_all)
 	check(c"only_in_dead_global", keep_all)
 	check(c"dead_reader", keep_all)
+	check(c"SHADE_DARK", keep_all)
+	# 'record' names a type, 'shade' an enum: neither has an address
+	check(c"shade", keep_all)
 	check(c"dead_before_quad", keep_all)
 	check(c"dead_before_anchor", keep_all)
 	check(c"dead_after_anchor", keep_all)
@@ -201,6 +218,7 @@ int main(int argc, int argv):
 	check(c"live_op", 1)
 	check(c"live_op_cell", 1)
 	check(c"live_record", 1)
+	check(c"SHADE_MID", 1)
 	check(c"quad", 1)
 	check(c"anchor", 1)
 	check(c"kept_by_used_global", 1)
@@ -226,6 +244,8 @@ int main(int argc, int argv):
 	live_record.tail = 9
 	asserts(c"record", live_record.tag + live_record.values[3] + live_record.tail == 24)
 	asserts(c"array in a record", live_record.values.length == 4)
+	asserts(c"enum value through its address", *shade_cell == 7)
+	asserts(c"enum value", SHADE_LIGHT == 8)
 	int32* last_of_quad = quad_end - 4
 	asserts(c"a pointer one past a global's end", *last_of_quad == 4)
 	int32* the_anchor = before_anchor + 4

@@ -86,6 +86,7 @@ int reloc_site_last
 const int reloc_extent_root = 1      # never dropped
 const int reloc_extent_aligned = 2   # keeps its position modulo 16
 const int reloc_extent_pad = 4       # selfcheck padding: always dropped
+const int reloc_extent_object = 8    # a constant's cell in the code, not a function
 
 # Extents, 4 words each: start, end (code buffer offsets), flags, symbol
 # table offset of the function (-1 for padding).
@@ -272,6 +273,16 @@ void reloc_function_begin(int symbol):
 	# Functions the compiler synthesises never pass reloc_function_start
 	if (reloc_selfcheck && (codepos != reloc_pad_end)): reloc_selfcheck_pad()
 	reloc_extent_open = reloc_extent_add(codepos, -1, 0, symbol)
+
+
+# A constant's cell starts at codepos (an enum value's int32, which lives
+# in the code and is read like a global): an extent of its own, dropped
+# when no site refers to it (unit C3c). reloc_function_end closes it.
+# symbol is its symbol table offset.
+void reloc_object_begin(int symbol):
+	int outer = reloc_extent_open
+	reloc_function_begin(symbol)
+	if ((outer < 0) && (reloc_extent_open >= 0)): reloc_extent_set(reloc_extent_open, 2, reloc_extent_object)
 
 
 # The function's last byte has been emitted (be_function_epilogue, or the

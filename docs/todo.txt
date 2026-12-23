@@ -335,6 +335,12 @@ current state:
 				(dead_data_test); hello world x64 60 KB -> 45 KB (12 KB
 				with --no-crash-handler); not yet: descriptor blobs,
 				imported objects, a .bss for zero-filled live data
+			unreferenced constants and names (dead_functions.md, C3c):
+				an enum value's int32 cell in the code is dropped when
+				nothing takes its address (reads are folded), and .symtab
+				of a laid-out image lists only what has an address in it
+				(no record, enum or namespace names); hello world x64
+				45 KB -> 41 KB (8 KB with --no-crash-handler)
 			core-dump processing (tools/wcore.w, ./wbuild wcore, issue
 				#378's tooling half): bin/wcore [--json] <core> [<binary>]
 				reads a Linux ET_CORE dump of a W x86/x86-64 binary (word
