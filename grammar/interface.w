@@ -82,7 +82,11 @@ char* interface_param_name(int index):
 
 # The registry rolled back to defs definitions (repl/core.w): forget the
 # interfaces declared after that.
+void interface_registry_reset_checks();
+
+
 void interface_registry_truncate(int defs):
+	interface_registry_reset_checks()
 	while (interface_count() > 0):
 		interface_record* last = interface_records[interface_records.length - 1]
 		if (last.def < defs): return
@@ -488,3 +492,594 @@ void interface_resolve_bounds(int def):
 		bound.interface = index
 		interface_site_leave(&site)
 		bound = bound.next
+
+
+############################ the instantiation check ############################
+
+/*
+A type argument of a bounded generic must satisfy the parameter's
+bounds: provide each requirement of each interface, by the rule the
+instantiated body will use to resolve the same operator or method call.
+The check runs at the drain (generic_finish_instantiations), before an
+instantiation's body is compiled and for every struct and sum type
+instance: a function that satisfies a requirement may be defined after
+the use, like every function a generic body calls. A failure is reported
+at the use, with notes at the requirement and at the bound, and the body
+is not compiled for that type.
+*/
+struct interface_signature:
+	int result
+	int count
+	int capacity
+	int types         # int vector
+	int names         # char* vector: clones; 0 for a parameter written without a name
+
+
+void interface_signature_free(interface_signature* sig):
+	for i in range(sig.count):
+		char* name = cast(char*, load_ptr(sig.names + i * __word_size__))
+		if (name != 0): free(name)
+	free(cast(char*, sig.types))
+	free(cast(char*, sig.names))
+	free(cast(char*, sig))
+
+
+int interface_signature_type(interface_signature* sig, int i):
+	return load_ptr(sig.types + i * __word_size__)
+
+
+# The requirement's signature for a concrete type: its prototype
+# re-parsed from the source with the interface's parameter bound to the
+# type, in the scope the interface was declared in. The declaration
+# accepted the same tokens, so only a type the substitution makes
+# invalid can be reported here. The caller frees it.
+interface_signature* interface_requirement_signature(int iface, interface_requirement* requirement, int type):
+	interface_record* rec = interface_records[iface]
+	interface_signature* sig = new interface_signature
+	sig.count = 0
+	sig.capacity = 8
+	sig.types = cast(int, malloc(sig.capacity * __word_size__))
+	sig.names = cast(int, malloc(sig.capacity * __word_size__))
+	char* save = generic_reparse_save()
+	import_scope_hide(generic_def_file(rec.def))
+	ns_current = rec.space
+	ns_update_active()
+	char* args = cast(char*, malloc(generic_max_params * __word_size__))
+	save_ptr(args, type)
+	char* old_subst = generic_subst_swap(generic_subst_make(rec.def, cast(int, args), 1))
+	generic_reparse_open_at(rec.def, requirement.offset, requirement.line, requirement.column, 0 - 2)
+	sig.result = type_name()
+	if (requirement.kind == 0): get_token()   /* 'operator' */
+	get_token()   /* the name, or the operator */
+	expect(c"(")
+	while ((peek(c")") == 0) && (token[0] != 0)):
+		if (sig.count == sig.capacity):
+			int bytes = sig.capacity * __word_size__
+			sig.types = cast(int, realloc(cast(char*, sig.types), bytes, bytes * 2))
+			sig.names = cast(int, realloc(cast(char*, sig.names), bytes, bytes * 2))
+			sig.capacity = sig.capacity * 2
+		save_ptr(sig.types + sig.count * __word_size__, type_name())
+		char* name = 0
+		if ((peek(c",") == 0) && (peek(c")") == 0)):
+			name = strclone(token)
+			get_token()
+		save_ptr(sig.names + sig.count * __word_size__, cast(int, name))
+		sig.count = sig.count + 1
+		accept(c",")
+	retained_source_reparse_close(file)
+	free(generic_subst_swap(old_subst))
+	free(args)
+	import_scope_restore()
+	generic_reparse_restore(save)
+	return sig
+
+
+# text + more, releasing text.
+char* interface_text_add(char* text, char* more):
+	char* joined = strjoin(text, more)
+	free(text)
+	return joined
+
+
+# A type as source spells it: its name and one '*' per pointer level.
+# The caller frees it.
+char* interface_type_text(int type):
+	int t = type_real(type)
+	char* text = strclone(type_get_name(t))
+	for i in range(type_get_pointer_level(t)): text = interface_text_add(text, c"*")
+	return text
+
+
+char* interface_text_add_type(char* text, int type):
+	char* name = interface_type_text(type)
+	char* joined = interface_text_add(text, name)
+	free(name)
+	return joined
+
+
+# 'int area(blob* self)', 'bool operator<(point a, point b)': the
+# requirement as it reads for the type. The caller frees it.
+char* interface_signature_text(interface_signature* sig, interface_requirement* requirement):
+	char* text = interface_type_text(sig.result)
+	text = interface_text_add(text, c" ")
+	if (requirement.kind == 0): text = interface_text_add(text, c"operator")
+	text = interface_text_add(text, requirement.name)
+	text = interface_text_add(text, c"(")
+	for i in range(sig.count):
+		if (i > 0): text = interface_text_add(text, c", ")
+		text = interface_text_add_type(text, interface_signature_type(sig, i))
+		char* name = cast(char*, load_ptr(sig.names + i * __word_size__))
+		if (name != 0):
+			text = interface_text_add(text, c" ")
+			text = interface_text_add(text, name)
+	return interface_text_add(text, c")")
+
+
+# 'int blob_area(blob*, int)': a declared function as its symbol
+# records it (parameter names are not kept). The caller frees it.
+char* interface_function_text(int callee, char* shown):
+	char* text = interface_type_text(load_int(table + callee + 6))
+	text = interface_text_add(text, c" ")
+	text = interface_text_add(text, shown)
+	text = interface_text_add(text, c"(")
+	for i in range(sym_num_args(callee)):
+		if (i > 0): text = interface_text_add(text, c", ")
+		int param = sym_param_type_wide(callee, i)
+		if (param < 0): text = interface_text_add(text, c"?")
+		else: text = interface_text_add_type(text, param)
+	return interface_text_add(text, c")")
+
+
+# Two declared types are the same type: no conversion is applied, so
+# 'int' and 'bool', or 'T*' and 'T**', differ.
+int interface_types_equal(int a, int b):
+	a = type_canonical(a)
+	b = type_canonical(b)
+	if (a == b): return 1
+	if ((a < 0) || (b < 0)): return 0
+	if (type_get_kind(a) != type_get_kind(b)): return 0
+	if (type_get_pointer_level(a) != type_get_pointer_level(b)): return 0
+	return strcmp(type_get_name(a), type_get_name(b)) == 0
+
+
+# 1 for the integer scalars: int, char, bool, uint, the sized integers
+# and plain enums.
+int interface_type_is_integer(int type):
+	int t = type_unqualified(type)
+	if (t < 0): return 0
+	if ((type_get_pointer_level(t) > 0) || (type_num_args(t) > 0) || (type_float_kind(t) != 0)): return 0
+	if (type_is_string(t) || type_is_var(t) || type_is_map(t) || type_is_set(t) || type_is_list(t)): return 0
+	if (type_is_array(t) || type_is_slice(t) || type_is_buffer(t) || (type_get_kind(t) == type_kind_slice_value)): return 0
+	if (type_is_function_signature(t) || (strcmp(type_get_name(t), c"pointer") == 0)): return 0
+	return type_get_size(t) > 0
+
+
+/*
+The operators a type that is not a struct value has built in: the table
+of docs/projects/bounded_generics.md ("How a type satisfies a
+requirement"), which is the specification. It cannot be "whatever
+expression compiles": the compiler accepts address arithmetic and
+address ordering on every pointer-like type.
+
+	integers, plain enums            <  ==  + - * /  %
+	float, float64, var              <  ==  + - * /
+	pointers other than char*        <  ==               (by address)
+	char*, string                       ==               (ordering text by address is refused)
+	containers, slices                  ==               (by identity)
+
+Returns 1 when the type has the operator, 2 for '<' on text, else 0.
+*/
+int interface_builtin_operator(int type, int op):
+	int t = type_unqualified(type)
+	if (t < 0): return 0
+	int comparison = (op == '<') || (op == '=')
+	if (type_is_string(t) || type_is_char_pointer(t)):
+		if (op == '='): return 1
+		if (op == '<'): return 2
+		return 0
+	if (type_is_var(t) || (type_float_kind(t) != 0)): return op != '%'
+	if (type_is_map(t) || type_is_set(t) || type_is_list(t) || type_is_slice(t) || type_is_buffer(t) || (type_get_kind(t) == type_kind_slice_value)):
+		return op == '='
+	if (type_is_array(t)): return 0
+	if ((type_get_pointer_level(t) > 0) || (strcmp(type_get_name(t), c"pointer") == 0)): return comparison
+	return interface_type_is_integer(t)
+
+
+# The message tail for a function found under the right name with
+# another signature. The caller frees it.
+char* interface_mismatch_text(int callee, char* shown, char* required):
+	char* text = strjoin(c"'", shown)
+	text = interface_text_add(text, c"' is '")
+	char* actual = interface_function_text(callee, shown)
+	text = interface_text_add(text, actual)
+	free(actual)
+	text = interface_text_add(text, c"', required '")
+	text = interface_text_add(text, required)
+	return interface_text_add(text, c"'")
+
+
+# Why the type does not provide an operator requirement, or 0 when it
+# does. *found is the definition with the wrong result type, if any.
+char* interface_operator_failure(interface_requirement* requirement, int type, interface_signature* sig, char* required, int* found):
+	char* spelling = strjoin(c"operator", requirement.name)
+	char* reason = 0
+	if (operand_is_struct_value(type)):
+		int callee = operator_resolve(requirement.op, type, type, 1)
+		if (callee < 0):
+			reason = strjoin(c"no '", required)
+			reason = interface_text_add(reason, c"'")
+		else:
+			free(operator_resolved_name)
+			if (interface_types_equal(load_int(table + callee + 6), sig.result) == 0):
+				reason = interface_mismatch_text(callee, spelling, required)
+				*found = callee
+		free(spelling)
+		return reason
+	char* type_text = interface_type_text(type)
+	int has = interface_builtin_operator(type, requirement.op)
+	if (has == 2):
+		reason = strjoin(c"'<' on '", type_text)
+		reason = interface_text_add(reason, c"' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator")
+	else if (has == 0):
+		reason = strjoin(c"no built-in '", requirement.name)
+		reason = interface_text_add(reason, c"' on '")
+		reason = interface_text_add(reason, type_text)
+		reason = interface_text_add(reason, c"'")
+	else if ((requirement.op != '<') && (requirement.op != '=')):
+		# built-in arithmetic gives the operand's own type: an integer
+		# for integers, a float for floats
+		int same = interface_types_equal(sig.result, type)
+		if (interface_type_is_integer(type) && interface_type_is_integer(sig.result)): same = 1
+		if ((type_float_kind(type_unqualified(type)) != 0) && (type_float_kind(type_unqualified(sig.result)) != 0)): same = 1
+		if (same == 0):
+			reason = strjoin(c"'", spelling)
+			reason = interface_text_add(reason, c"' on '")
+			reason = interface_text_add(reason, type_text)
+			reason = interface_text_add(reason, c"' is '")
+			reason = interface_text_add(reason, type_text)
+			reason = interface_text_add(reason, c"', required '")
+			reason = interface_text_add(reason, required)
+			reason = interface_text_add(reason, c"'")
+	free(type_text)
+	free(spelling)
+	return reason
+
+
+# 1 when the function's signature is the requirement's for the type.
+int interface_signature_matches(interface_signature* sig, int callee):
+	if (sym_num_args(callee) != sig.count): return 0
+	if (sym_is_generator(callee) || (sym_variadic_fixed_args(callee) >= 0) || (sym_w_variadic_fixed_args(callee) >= 0)): return 0
+	if (interface_types_equal(load_int(table + callee + 6), sig.result) == 0): return 0
+	for i in range(sig.count):
+		if (interface_types_equal(sym_param_type_wide(callee, i), interface_signature_type(sig, i)) == 0): return 0
+	return 1
+
+
+# "'rect_area' is private to namespace 'geo'" when the qualified name
+# is hidden from a generic's body, which is compiled outside every
+# namespace; else 0. The caller frees it.
+char* interface_private_text(char* qualified):
+	int[3] ns_saved
+	ns_scope_hide(&ns_saved)
+	char* owner = ns_private_owner(qualified)
+	ns_scope_restore(&ns_saved)
+	if (owner == 0): return 0
+	char* text = strjoin(c"'", qualified + strlen(owner) + 1)
+	if (ns_is_module(owner)): text = interface_text_add(text, c"' is private to module '")
+	else: text = interface_text_add(text, c"' is private to namespace '")
+	text = interface_text_add(text, owner)
+	free(owner)
+	return interface_text_add(text, c"'")
+
+
+# The function the method sugar calls for 'x.name(...)' on a receiver of
+# struct type (grammar/postfix_expr.w): 'TYPE_name', else an unprefixed
+# function 'name' whose first parameter is a pointer to the struct. -1
+# when there is none; *shown gets the name it was found under (a clone).
+int interface_method_callee(int type, char* name, char** shown):
+	char* prefix = strjoin(type_get_name(type), c"_")
+	char* symbol = strjoin(prefix, name)
+	free(prefix)
+	int callee = sym_lookup_quiet(symbol)
+	if ((callee >= 0) && (sym_num_args(callee) >= 0)):
+		*shown = symbol
+		return callee
+	free(symbol)
+	callee = sym_lookup_quiet(name)
+	if (callee < 0): return 0 - 1
+	if ((table[callee + 1] == 'L') || (table[callee + 1] == 'A')): return 0 - 1
+	if ((sym_num_args(callee) < 1) || sym_is_generator(callee) || (sym_variadic_fixed_args(callee) >= 0)): return 0 - 1
+	int param = sym_param_type(callee, 0)
+	if ((param < 0) || (type_get_pointer_level(param) != 1)): return 0 - 1
+	if (type_canonical(type_lookup_previous_pointer(param)) != type_canonical(type)): return 0 - 1
+	*shown = strclone(name)
+	return callee
+
+
+# Why the type does not provide a method requirement, or 0 when it
+# does. *found is the function with the wrong signature, if any.
+char* interface_method_failure(interface_requirement* requirement, int type, interface_signature* sig, char* required, int* found):
+	char* reason = 0
+	if (operand_is_struct_value(type) == 0):
+		# The method sugar takes struct receivers only
+		char* type_text = interface_type_text(type)
+		reason = strjoin(c"no method call on '", type_text)
+		reason = interface_text_add(reason, c"' for '")
+		reason = interface_text_add(reason, required)
+		free(type_text)
+		return interface_text_add(reason, c"'")
+	int t = type_unqualified(type)
+	char* shown = 0
+	int callee = interface_method_callee(t, requirement.name, &shown)
+	if (callee < 0):
+		char* prefix = strjoin(type_get_name(t), c"_")
+		char* symbol = strjoin(prefix, requirement.name)
+		free(prefix)
+		# an unexported method of a 'module private' file's exported type
+		if (ns_module_count > 0):
+			for m in range(ns_names.length):
+				char* module_name = ns_names[m]
+				if (ns_is_module(module_name) && (reason == 0)):
+					if (sym_lookup_quiet(ns_join_n(module_name, strlen(module_name), symbol)) >= 0):
+						reason = strjoin(c"'", symbol)
+						reason = interface_text_add(reason, c"' is private to module '")
+						reason = interface_text_add(reason, module_name)
+						reason = interface_text_add(reason, c"'")
+		if (reason == 0):
+			reason = strjoin(c"no function '", symbol)
+			reason = interface_text_add(reason, c"' for '")
+			reason = interface_text_add(reason, required)
+			reason = interface_text_add(reason, c"'")
+		free(symbol)
+		return reason
+	reason = interface_private_text(shown)
+	if ((reason == 0) && (interface_signature_matches(sig, callee) == 0)):
+		char* local = shown
+		# a namespaced type's method reads as its own name
+		int dot = 0
+		for i in range(strlen(shown)):
+			if (shown[i] == '.'): dot = i + 1
+		reason = interface_mismatch_text(callee, local + dot, required)
+		*found = callee
+	free(shown)
+	return reason
+
+
+# Why the type does not provide the requirement, or 0 when it does:
+# the text after "type 'X' does not satisfy 'I': ". The caller frees it.
+char* interface_requirement_failure(int iface, interface_requirement* requirement, int type, int* found):
+	*found = 0 - 1
+	interface_signature* sig = interface_requirement_signature(iface, requirement, type)
+	char* required = interface_signature_text(sig, requirement)
+	char* reason = 0
+	int checked = type_unqualified(type)
+	if (requirement.kind == 0): reason = interface_operator_failure(requirement, checked, sig, required, found)
+	else: reason = interface_method_failure(requirement, checked, sig, required, found)
+	free(required)
+	interface_signature_free(sig)
+	return reason
+
+
+# The (interface, type) pairs already found satisfied. A type's index is
+# only meaningful until a rollback (interface_registry_truncate).
+list[int] interface_satisfied_interfaces
+list[int] interface_satisfied_types
+
+
+int interface_satisfied(int iface, int type):
+	if (cast(int, interface_satisfied_types) == 0): return 0
+	int i = interface_satisfied_types.length
+	while (i > 0):
+		i = i - 1
+		if ((interface_satisfied_types[i] == type) && (interface_satisfied_interfaces[i] == iface)): return 1
+	return 0
+
+
+void interface_satisfied_note(int iface, int type):
+	if (cast(int, interface_satisfied_types) == 0):
+		interface_satisfied_types = new list[int]
+		interface_satisfied_interfaces = new list[int]
+	interface_satisfied_types.push(type)
+	interface_satisfied_interfaces.push(iface)
+
+
+# 1 when the type provides every requirement of the interface; reports
+# nothing.
+int interface_type_satisfies(int iface, int type):
+	type = type_canonical(type)
+	if (interface_satisfied(iface, type)): return 1
+	interface_requirement* requirement = interface_records[iface].first
+	while (requirement != 0):
+		int found = 0
+		char* reason = interface_requirement_failure(iface, requirement, type, &found)
+		if (reason != 0):
+			free(reason)
+			return 0
+		requirement = requirement.next
+	interface_satisfied_note(iface, type)
+	return 1
+
+
+# 1 when every type argument satisfies the bounds of its parameter of
+# definition def; reports nothing ('w check' asks before it probes a
+# bounded generic with 'int', grammar/generic.w).
+int interface_arguments_satisfy(int def, int args):
+	if (generic_def_bounded(def) == 0): return 1
+	interface_resolve_bounds(def)
+	generic_bound_record* bound = generic_def_bounds(def)
+	while (bound != 0):
+		if (interface_type_satisfies(bound.interface, load_ptr(args + bound.param * __word_size__)) == 0): return 0
+		bound = bound.next
+	return 1
+
+
+# One bound of definition def against the type argument given for its
+# parameter, used at use_file:use_line:use_column (token use_token), in
+# the body of instantiation use_inst - 1 when that is not 0. Reports the
+# first requirement the type does not provide, counts the others, and
+# returns 0; returns 1 when the bound is satisfied.
+int interface_check_bound(int def, generic_bound_record* bound, int type, char* use_file, int use_line, int use_column, char* use_token, int use_inst):
+	int iface = bound.interface
+	type = type_canonical(type)
+	if (interface_satisfied(iface, type)): return 1
+	interface_record* rec = interface_records[iface]
+	int failures = 0
+	char* first_reason = 0
+	interface_requirement* first = 0
+	int first_found = 0 - 1
+	char** more_reasons = cast(char**, malloc((rec.count + 1) * __word_size__))
+	interface_requirement* requirement = rec.first
+	while (requirement != 0):
+		int found = 0
+		char* reason = interface_requirement_failure(iface, requirement, type, &found)
+		if (reason != 0):
+			if (failures == 0):
+				first_reason = reason
+				first = requirement
+				first_found = found
+			else:
+				char* lead = strjoin(c"'", rec.name)
+				lead = interface_text_add(lead, c"' also requires '")
+				lead = interface_text_add(lead, requirement.text)
+				lead = interface_text_add(lead, c"': ")
+				lead = interface_text_add(lead, reason)
+				free(reason)
+				more_reasons[failures - 1] = lead
+			failures = failures + 1
+		requirement = requirement.next
+	if (failures == 0):
+		free(cast(char*, more_reasons))
+		interface_satisfied_note(iface, type)
+		return 1
+	char* interface_file = generic_def_file(rec.def)
+	# notes: the requirement, the bound, the function with the wrong
+	# signature, then the other requirements the type does not provide
+	char* note = strjoin(c"'", rec.name)
+	note = interface_text_add(note, c"' requires '")
+	note = interface_text_add(note, first.text)
+	note = interface_text_add(note, c"'")
+	diag_related_add(interface_file, first.line + 1, first.column + 1, note)
+	free(note)
+	char* label = interface_generic_label(def)
+	note = strjoin(c"required by '", generic_def_param_name(def, bound.param))
+	note = interface_text_add(note, c": ")
+	note = interface_text_add(note, bound.name)
+	note = interface_text_add(note, c"' of ")
+	note = interface_text_add(note, label)
+	free(label)
+	diag_related_add(generic_def_file(def), bound.line, bound.column, note)
+	free(note)
+	if (first_found >= 0):
+		if (first.kind == 0): sym_note_related(first_found, c"'operator", first.name, c"' is declared here")
+		else: sym_note_related(first_found, c"'", sym_record_name(first_found), c"' is declared here")
+	int listed = 1
+	requirement = first.next
+	while (requirement != 0):
+		int unused = 0
+		char* again = interface_requirement_failure(iface, requirement, type, &unused)
+		if (again != 0):
+			free(again)
+			diag_related_add(interface_file, requirement.line + 1, requirement.column + 1, more_reasons[listed - 1])
+			free(more_reasons[listed - 1])
+			listed = listed + 1
+		requirement = requirement.next
+	free(cast(char*, more_reasons))
+	diag_ambient_note* old_ambient = diag_ambient
+	diag_ambient_note* ambient = 0
+	if (use_inst > 0): ambient = generic_inst_note(use_inst - 1)
+	if (ambient != 0): diag_ambient = ambient
+	char* type_text = interface_type_text(type)
+	char* underline = use_token
+	if (underline == 0): underline = c""
+	interface_site site
+	interface_site_enter(&site, use_file, use_line, use_column, underline)
+	diag_part(c"type '")
+	diag_part(type_text)
+	diag_part(c"' does not satisfy '")
+	diag_part(rec.name)
+	diag_part(c"': ")
+	diag_part(first_reason)
+	if (failures == 2): diag_part(c" (and 1 more requirement)")
+	if (failures > 2):
+		diag_part(c" (and ")
+		diag_part(itoa(failures - 1))
+		diag_part(c" more requirements)")
+	type_error(c"")
+	interface_site_leave(&site)
+	diag_ambient = old_ambient
+	if (ambient != 0):
+		free(ambient.message)
+		free(cast(char*, ambient))
+	free(type_text)
+	free(first_reason)
+	return 0
+
+
+# Every bound of definition def against the type arguments args.
+int interface_check_arguments(int def, int args, char* use_file, int use_line, int use_column, char* use_token, int use_inst):
+	int satisfied = 1
+	interface_resolve_bounds(def)
+	generic_bound_record* bound = generic_def_bounds(def)
+	while (bound != 0):
+		if (interface_check_bound(def, bound, load_ptr(args + bound.param * __word_size__), use_file, use_line, use_column, use_token, use_inst) == 0): satisfied = 0
+		bound = bound.next
+	return satisfied
+
+
+# The bounds of function instantiation inst, before its body is
+# compiled: 1 when its type arguments satisfy them.
+int interface_check_instantiation(int inst):
+	int def = generic_inst_def(inst)
+	if (generic_def_bounded(def) == 0): return 1
+	return interface_check_arguments(def, generic_inst_args(inst), generic_insts[inst].use_file, generic_insts[inst].use_line, generic_insts[inst].use_column, generic_insts[inst].use_token, generic_insts[inst].use_inst)
+
+
+# The bounds of the struct and sum type instances created since the
+# last call. A record a speculative parse or a REPL rollback took back
+# no longer names its type and is skipped (generic_struct_instance_lookup
+# trusts an entry by the same test).
+int interface_struct_instances_checked
+# The instance records already checked: a record a speculative parse
+# took back and the one that replaced it name the same type.
+list[int] interface_struct_types_checked
+
+
+void interface_check_struct_instances():
+	if (cast(int, generic_struct_instance_types) == 0): return
+	while (interface_struct_instances_checked < generic_struct_instance_types.length):
+		int i = interface_struct_instances_checked
+		interface_struct_instances_checked = i + 1
+		int def = generic_struct_instance_defs[i]
+		if ((def >= generic_def_count()) || (generic_struct_instance_files[i] == 0)): continue
+		if ((generic_def_kind(def) != 1) || (generic_def_bounded(def) == 0)): continue
+		int type = generic_struct_instance_types[i]
+		int args = generic_struct_instance_args[i]
+		int valid = (type >= 0) && (type < type_count())
+		for j in range(generic_def_param_count(def)):
+			int arg = load_ptr(args + j * __word_size__)
+			if ((arg < 0) || (arg >= type_count())): valid = 0
+		if (valid == 0): continue
+		char* mangled = generic_mangle(generic_def_name(def), args, generic_def_param_count(def))
+		int same = strcmp(mangled, type_get_name(type)) == 0
+		free(mangled)
+		if (same == 0): continue
+		if (cast(int, interface_struct_types_checked) == 0): interface_struct_types_checked = new list[int]
+		int seen = 0
+		for k in range(interface_struct_types_checked.length):
+			if (interface_struct_types_checked[k] == type): seen = 1
+		if (seen): continue
+		interface_struct_types_checked.push(type)
+		interface_check_arguments(def, args, generic_struct_instance_files[i], generic_struct_instance_lines[i], generic_struct_instance_columns[i], generic_struct_instance_tokens[i], generic_struct_instance_insts[i])
+
+
+# A rollback (repl/core.w) took type records back: an index a satisfied
+# pair names may be another type's next, and the struct instances a
+# failed entry created are gone.
+void interface_registry_reset_checks():
+	if (cast(int, interface_satisfied_types) != 0):
+		while (interface_satisfied_types.length > 0):
+			interface_satisfied_types.pop()
+			interface_satisfied_interfaces.pop()
+	if (cast(int, generic_struct_instance_types) != 0): interface_struct_instances_checked = generic_struct_instance_types.length
+	if (cast(int, interface_struct_types_checked) != 0):
+		while (interface_struct_types_checked.length > 0): interface_struct_types_checked.pop()

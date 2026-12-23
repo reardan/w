@@ -638,7 +638,7 @@ checkpoint outside the REPL).
 |---|---|
 | 1. Interface declarations | Implemented (`grammar/interface.w`) |
 | 2. Bounds in headers | Implemented (`generic_parse_bounds` in `grammar/generic.w`, `interface_resolve_bounds` in `grammar/interface.w`) |
-| 3. The instantiation check | Not implemented |
+| 3. The instantiation check | Implemented (`interface_check_bound` in `grammar/interface.w`), without lookup rule 3 (a generic free function), see below |
 | 4. Methods on built-in receivers | Not implemented |
 | 5. The definition check | Not implemented |
 | 6. Adoption | Not implemented |
@@ -763,6 +763,108 @@ show for a bound.
 Tests: `bounded_generic_test` (x86, x64, `--streaming`,
 `--ast-required`, `check`), the `bounded_generic_*` fixtures of
 `interface_error_test`, `interface_codes_test`, `repl_interface_test`.
+
+### Unit 3: the instantiation check
+
+`interface_check_bound(def, bound, type, use site)` checks one bound for
+one type argument. For each requirement of the interface it re-parses
+the prototype span with the interface's parameter bound to the type
+(`interface_requirement_signature`, in the scope the interface was
+declared in), which gives the concrete signature, and resolves it:
+
+- an operator requirement on a struct, union or sum type value through
+  `operator_resolve` (probing), comparing the definition's result type;
+- an operator requirement on any other type through the built-in table
+  (`interface_builtin_operator`), which is the table of "How a type
+  satisfies a requirement" with one row added (below);
+- a method requirement through `interface_method_callee`, the lookup of
+  the method sugar's struct branch (`TYPE_name`, then an unprefixed
+  `name` whose first parameter is `TYPE*`), then privacy
+  (`ns_private_owner` from outside every namespace, as the body is
+  compiled) and an exact signature comparison
+  (`interface_signature_matches`).
+
+Satisfied (interface, type) pairs are cached until a REPL rollback.
+
+The check runs **at the drain**, not where the type argument becomes
+final: `generic_finish_instantiations` calls
+`interface_check_instantiation` before it compiles an instantiation's
+body, and `interface_check_struct_instances` for the struct and sum
+type instances created since the last call
+(`generic_struct_instance_note` records their use sites). A failure is
+a `type_error` at the recorded use site (file, line, column and token,
+with the source excerpt), so one compile reports every type that fails,
+and the body is not compiled for it. Forward calls record their call's
+column for this (`generic_forward_record.call_column`; before, the
+`in instantiation` note of a forward call pointed at the end of the
+file).
+
+`w check`'s `[int]` probe (`generic_check_instantiate_all`) asks
+`interface_arguments_satisfy` first and leaves a bounded generic alone
+when `int` does not satisfy its bounds, which removes the false errors
+of probe P3. Unit 5 replaces the probe for bounded generics.
+
+Decided differently from the design, or left open by it:
+
+- **The check is deferred to the drain.** The design calls it "before
+  the instantiation is queued". A generic's body may call a function
+  defined after the call that instantiates it (bodies compile at the
+  drain), so a satisfying method defined later in the file, or in a file
+  imported later, has to count; checking at the use would reject
+  programs the body compiles. The error still has the use as its primary
+  location.
+- **Lookup rule 3 (a generic free function `name[U]`) is not
+  implemented.** The rule of this section is that the check resolves a
+  requirement as the body will, and the method sugar does not resolve
+  `x.name()` to a generic function today (`ufcs_callee` looks the name
+  up in the symbol table, where a generic has no entry). Accepting it in
+  the check alone would pass types whose instantiated body then fails.
+  The next step is the sugar itself: `x.name(...)` on a struct receiver
+  falling back to a generic `name` with inference on the receiver, in
+  both front ends; the check then gains the same branch.
+- **A pointer type argument does not satisfy a method requirement**
+  (`area_of[node*]`): the requirement reads `int area(node** self)` for
+  it and the sugar has no such receiver. The message says so (`no method
+  call on 'node*' for 'int area(node** self)'`). Instantiate with the
+  struct.
+- **`var` has a row in the built-in table**: `<`, `==`, `+ - * /`, not
+  `%` (`var operands do not support %`). The design's table omits it.
+- **Built-in arithmetic and the requirement's result type.** `T
+  operator+(T a, T b)` is satisfied by a built-in type when the result
+  is the type itself, or both are integers, or both are floats (`char +
+  char` is an `int` in W). Anything else is `'operator+' on 'float' is
+  'float', required 'int operator+(float a, float b)'`.
+- **A built-in type and a method requirement** read `no method call on
+  'int' for 'int area(int* self)'` until unit 4 gives built-in receivers
+  the sugar; the design's `no function 'int_area' ...` would claim that
+  defining `int_area` helps, which it does not yet.
+- **The found function is shown without parameter names**
+  (`'blob_area' is 'int blob_area(blob*, int)'`): the symbol table keeps
+  parameter types only. A note points at its declaration.
+- **Several failing requirements**: one error with the first reason and
+  `(and N more requirements)`; each other requirement is a related note
+  (`'shape' also requires 'char* label(T* self)': no function
+  'blob_label' for ...`), in the human output too. `diag_related_max`
+  went from 4 to 8 so a record can carry them.
+- **A bounded generic reached from an unbounded generic's body** gets
+  the `in instantiation 'outer[money]', first requested here` note.
+- **The struct-sort path of `grammar/list_builtin.w`** is unchanged: the
+  runtime's `__w_list_after[T]` is compiled by the seed and stays
+  unbounded.
+
+| Diagnostic | Code | Fixture |
+|---|---|---|
+| `type 'point' does not satisfy 'ordered': no 'bool operator<(point a, point b)'` | W0542 | `bounded_generic_operator_error_fixture.w`, `bounded_generic_struct_error_fixture.w`, `bounded_generic_enum_error_fixture.w` |
+| `type 'blob' does not satisfy 'shape': no function 'blob_area' for 'int area(blob* self)'` | W0543 | `bounded_generic_method_error_fixture.w`, `bounded_generic_unprefixed_error_fixture.w`, `bounded_generic_nested_error_fixture.w`, `bounded_generic_forward_error_fixture.w`, `bounded_generic_forward_streaming_error_fixture.w`, `bounded_generic_several_error_fixture.w`, `bounded_generic_two_error_fixture.w` |
+| `type 'int' does not satisfy 'shape': no method call on 'int' for 'int area(int* self)'` | W0543 | `bounded_generic_builtin_method_error_fixture.w`, `bounded_generic_pointer_argument_error_fixture.w` |
+| `type 'blob' does not satisfy 'shape': 'blob_area' is 'int blob_area(blob*, int)', required 'int area(blob* self)'` | W0544 | `bounded_generic_signature_error_fixture.w`, `bounded_generic_result_error_fixture.w`, `bounded_generic_operator_result_error_fixture.w`, `bounded_generic_builtin_result_error_fixture.w` |
+| `type 'geo.circle' does not satisfy 'shape': 'circle_area' is private to namespace 'geo'` (or `to module 'm'`) | W0545 | `bounded_generic_private_method_error_fixture.w`, `bounded_generic_module_method_error_fixture.w` |
+| `type 'float' does not satisfy 'modular': no built-in '%' on 'float'` | W0546 | `bounded_generic_builtin_operator_error_fixture.w`, `bounded_generic_pointer_arithmetic_error_fixture.w`, `bounded_generic_container_error_fixture.w` |
+| `type 'char*' does not satisfy 'ordered': '<' on 'char*' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator` | W0547 | `bounded_generic_text_order_error_fixture.w`, `bounded_generic_string_order_error_fixture.w` |
+
+Tests: `bounded_generic_test` ("satisfying a bound"), the fixtures above
+in `interface_error_test`, `interface_codes_test` (codes, the related
+notes of a record, the `w check` probe), `repl_interface_test`.
 
 ## Dynamic dispatch (unit 8)
 

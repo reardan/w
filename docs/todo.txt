@@ -679,9 +679,12 @@ current state:
 		generic type-argument inference at call sites (docs/projects/generics.md)
 		interface declarations: 'interface ordered[T]:' with operator and method requirement prototypes (docs/projects/bounded_generics.md, unit 1)
 		bounds in generic headers: '[T: ordered]', '[K: hashable + equatable, V]' on function, struct and sum type headers (docs/projects/bounded_generics.md, unit 2)
+		bounded generics, the instantiation check: a type argument must provide every requirement of its parameter's bounds, reported at the use (docs/projects/bounded_generics.md, unit 3)
 		asm function bodies: `asm x86:`/`x64:`/`arm64:` string-line blocks with a portable W body (docs/projects/asm_functions.md)
 
 	future language features:
+		method sugar on a generic function ('x.name()' resolving 'name[U]'), so a generic free function can satisfy a method requirement (docs/projects/bounded_generics.md, unit 3 departures)
+		operator definitions at the REPL prompt (an entry 'bool operator<(point a, point b):' is a syntax error there)
 		generic inference for forward calls, struct constructors and container shapes (pair[T]*, list[T])
 		asm function bodies, stage 2: stdlib bodies (strlen/strcpy/strcmp, SipHash, list addr, sha256) once SEEDS carries the syntax
 		asm blocks naming W symbols (calls, globals); A64 immediate shifts/rotates for an arm64 sha256 body

@@ -139,6 +139,100 @@ void test_bound_error_location():
 	free(importer)
 
 
+char* interface_codes_prelude = c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\ninterface shape[T]:\n\tint area(T* self)\n\n\ninterface modular[T]:\n\tT operator%(T a, T b)\n\n\nT largest[T: ordered](T a, T b):\n\tif (a < b): return b\n\treturn a\n\n\nint area_of[T: shape](T* value):\n\treturn value.area()\n\n\nT rest[T: modular](T a, T b):\n\treturn a % b\n\n\nstruct point:\n\tint x\n\n\nint point_area(point* self, int scale):\n\treturn self.x * scale\n\n\nnamespace geo:\n\tstruct circle:\n\t\tint r\n\n\tprivate int circle_area(circle* self):\n\t\treturn self.r\n\n\n"
+
+
+# prelude + body reports message with code.
+void interface_codes_expect_use(char* body, char* code, char* message):
+	char* source = strjoin(interface_codes_prelude, body)
+	interface_codes_expect(source, code, message)
+	free(source)
+
+
+void test_instantiation_codes():
+	interface_codes_expect_use(c"int main():\n\tpoint p\n\tpoint q = largest[point](p, p)\n\treturn 0\n", c"W0542", c"type 'point' does not satisfy 'ordered': no 'bool operator<(point a, point b)'")
+	interface_codes_expect_use(c"struct blob:\n\tint size\n\n\nint main():\n\tblob b\n\treturn area_of[blob](&b)\n", c"W0543", c"type 'blob' does not satisfy 'shape': no function 'blob_area' for 'int area(blob* self)'")
+	interface_codes_expect_use(c"int main():\n\tint x = 1\n\treturn area_of[int](&x)\n", c"W0543", c"type 'int' does not satisfy 'shape': no method call on 'int' for 'int area(int* self)'")
+	interface_codes_expect_use(c"int main():\n\tpoint p\n\treturn area_of[point](&p)\n", c"W0544", c"type 'point' does not satisfy 'shape': 'point_area' is 'int point_area(point*, int)', required 'int area(point* self)'")
+	interface_codes_expect_use(c"int main():\n\tgeo.circle c\n\treturn area_of[geo.circle](&c)\n", c"W0545", c"type 'geo.circle' does not satisfy 'shape': 'circle_area' is private to namespace 'geo'")
+	interface_codes_expect_use(c"int main():\n\tfloat f = rest[float](1.5, 2.5)\n\treturn 0\n", c"W0546", c"type 'float' does not satisfy 'modular': no built-in '%' on 'float'")
+	interface_codes_expect_use(c"int main():\n\tchar* s = largest[char*](c\"b\", c\"a\")\n\treturn 0\n", c"W0547", c"type 'char*' does not satisfy 'ordered': '<' on 'char*' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator")
+	# the count of the other missing requirements keeps the first one's code
+	interface_codes_expect(c"interface shape[T]:\n\tint area(T* self)\n\tint width(T* self)\n\tbool operator==(T a, T b)\n\n\nint area_of[T: shape](T* value):\n\treturn 1\n\n\nstruct blob:\n\tint size\n\n\nint main():\n\tblob b\n\treturn area_of[blob](&b)\n", c"W0543", c"type 'blob' does not satisfy 'shape': no function 'blob_area' for 'int area(blob* self)' (and 2 more requirements)")
+
+
+# The record of a type that does not satisfy a bound: at the use, with
+# the requirement, the bound, the function with the wrong signature and
+# every other missing requirement as related locations, so a tool can
+# generate each missing prototype from one record.
+void test_instantiation_record():
+	char* path = interface_codes_write(c"interface shape[T]:\n\tint area(T* self)\n\tchar* label(T* self)\n\tbool operator==(T a, T b)\n\n\nint area_of[T: shape](T* value):\n\treturn 1\n\n\nstruct blob:\n\tint size\n\n\nint blob_area(blob* self, int scale):\n\treturn 0\n\n\nint main():\n\tblob b\n\treturn area_of[blob](&b)\n")
+	for m in range(2):
+		char* flag = 0
+		if (m == 0): flag = c"--streaming"
+		char* out = interface_codes_check(path, flag)
+		json_value* row = interface_codes_first(out)
+		assert_strings_equal(c"type 'blob' does not satisfy 'shape': 'blob_area' is 'int blob_area(blob*, int)', required 'int area(blob* self)' (and 2 more requirements)", jfield_string(row, c"message"))
+		assert_strings_equal(c"W0544", jfield_string(row, c"code"))
+		assert_equal(21, jfield_int(row, c"line", -1))
+		assert_equal(21, jfield_int(row, c"column", -1))
+		assert_strings_equal(c"]", jfield_string(row, c"token"))
+		json_value* related = jfield_array(row, c"related")
+		assert1(related != 0)
+		assert_equal(5, json_array_length(related))
+		json_value* note = json_array_get(related, 0)
+		assert_equal(2, jfield_int(note, c"line", -1))
+		assert_equal(2, jfield_int(note, c"column", -1))
+		assert_strings_equal(c"'shape' requires 'int area(T* self)'", jfield_string(note, c"message"))
+		note = json_array_get(related, 1)
+		assert_equal(7, jfield_int(note, c"line", -1))
+		assert_equal(16, jfield_int(note, c"column", -1))
+		assert_strings_equal(c"required by 'T: shape' of generic 'area_of'", jfield_string(note, c"message"))
+		note = json_array_get(related, 2)
+		assert_equal(15, jfield_int(note, c"line", -1))
+		assert_strings_equal(c"'blob_area' is declared here", jfield_string(note, c"message"))
+		note = json_array_get(related, 3)
+		assert_equal(3, jfield_int(note, c"line", -1))
+		assert_strings_equal(c"'shape' also requires 'char* label(T* self)': no function 'blob_label' for 'char* label(blob* self)'", jfield_string(note, c"message"))
+		note = json_array_get(related, 4)
+		assert_equal(4, jfield_int(note, c"line", -1))
+		assert_strings_equal(c"'shape' also requires 'bool operator==(T a, T b)': no 'bool operator==(blob a, blob b)'", jfield_string(note, c"message"))
+		json_free(row)
+		free(out)
+	unlink(path)
+	free(path)
+
+
+# Runs 'bin/wv2 check --json --quiet path' on a source expected to be
+# clean, and checks that it is.
+void interface_codes_expect_clean(char* source):
+	char* path = interface_codes_write(source)
+	char** args = strv_new(5)
+	strv_set(args, 0, c"bin/wv2")
+	strv_set(args, 1, c"check")
+	strv_set(args, 2, c"--json")
+	strv_set(args, 3, c"--quiet")
+	strv_set(args, 4, path)
+	process_result* result = process_run(args[0], args, 0, 0, 60000)
+	free(cast(void*, args))
+	assert1(result != 0)
+	assert_strings_equal(c"", result.stdout_text)
+	assert_equal(0, result.status)
+	process_result_free(result)
+	unlink(path)
+	free(path)
+
+
+# 'w check' probes a generic nothing instantiates with 'int'. For a
+# bounded one that is only a fair question when 'int' satisfies the
+# bounds: 'int' has no methods, so the shape-bounded generic is left
+# alone, while the ordered one is still probed and its body's error
+# found.
+void test_check_probe_respects_bounds():
+	interface_codes_expect_clean(c"interface shape[T]:\n\tint area(T* self)\n\n\nint area_of[T: shape](T* value):\n\treturn value.area()\n\n\nstruct holder[T: shape]:\n\tT* value\n")
+	interface_codes_expect(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT largest[T: ordered](T a, T b):\n\tif (a < b): return missing\n\treturn a\n", c"W0001", c"Cannot find symbol: 'missing'")
+
+
 # A redefinition's record names the first declaration.
 void test_interface_redefined_note():
 	char* path = interface_codes_write(c"interface shape[T]:\n\tint area(T* self)\n\n\ninterface shape[U]:\n\tint area(U* self)\n")

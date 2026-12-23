@@ -274,9 +274,13 @@ struct generic_inst_record:
 	char* use_file    # where the instantiation was first requested, for
 	int use_line      # the note its body's diagnostics carry; line 0:
 	int use_column    # no source asked for it (generic_check_instantiate_all)
+	int use_inst      # the instantiation whose body asked for it, plus 1; 0: none
+	char* use_token   # the token at the use site, kept for a bounded definition's check; else 0
 
 
 list[generic_inst_record] generic_insts
+# The instantiation whose body the drain is compiling, plus 1; 0: none.
+int generic_inst_compiling
 
 
 int generic_inst_count():
@@ -347,6 +351,9 @@ int generic_inst_intern(int def, int args, int arg_count, char* mangled):
 	rec.use_file = strclone(filename)
 	rec.use_line = diag_token_line
 	rec.use_column = diag_token_column
+	rec.use_inst = generic_inst_compiling
+	rec.use_token = 0
+	if (generic_defs[def].bounds != 0): rec.use_token = strclone(token)
 	generic_insts.push(rec)
 	return generic_insts.length - 1
 
@@ -494,19 +501,21 @@ int generic_tree_types
 # Prime the tokenizer at the span start: afterwards the span's first token
 # is current. The retained source version serves the span when it can
 # (retained_source_reparse_begin; follow as documented there); otherwise
-# open the definition's file and seek to it.
-void generic_reparse_open(int def, int follow):
+# open the definition's file and seek to it. The span is the definition's
+# own (generic_reparse_open) or one inside it: an interface's requirement
+# (grammar/interface.w).
+void generic_reparse_open_at(int def, int offset, int line, int column, int follow):
 	char* path = generic_def_file(def)
-	if (retained_source_reparse_begin(path, generic_defs[def].source, generic_def_offset(def), generic_def_line(def), generic_def_column(def), follow)): return
+	if (retained_source_reparse_begin(path, generic_defs[def].source, offset, line, column, follow)): return
 	generic_source_seeks = generic_source_seeks + 1
 	file = open(path, 0, 511)
 	if (file < 0): error3(c"cannot reopen generic definition file '", path, c"'")
 	filename = path
 	getchar_reset(file)
-	getchar_seek(file, generic_def_offset(def))
-	byte_offset = generic_def_offset(def)
-	line_number = generic_def_line(def)
-	column_number = generic_def_column(def)
+	getchar_seek(file, offset)
+	byte_offset = offset
+	line_number = line
+	column_number = column
 	tab_level = 0
 	token_newline = 0
 	# nextc = 0 keeps get_character() from counting the outer parse's
@@ -514,6 +523,10 @@ void generic_reparse_open(int def, int follow):
 	nextc = 0
 	nextc = get_character()
 	get_token()
+
+
+void generic_reparse_open(int def, int follow):
+	generic_reparse_open_at(def, generic_def_offset(def), generic_def_line(def), generic_def_column(def), follow)
 
 
 # A header or field list: type names only, no expression.
@@ -970,6 +983,23 @@ void generic_register_struct():
 list[int] generic_struct_instance_types
 list[int] generic_struct_instance_defs
 list[int] generic_struct_instance_args
+# Where each instance of a bounded definition was first requested, for
+# the check of its bounds at the drain (grammar/interface.w): file (0
+# for an unbounded definition's), token, 1-based line and column, and
+# the instantiation whose body asked for it, plus 1 (0: none).
+list[char*] generic_struct_instance_files
+list[char*] generic_struct_instance_tokens
+list[int] generic_struct_instance_lines
+list[int] generic_struct_instance_columns
+list[int] generic_struct_instance_insts
+
+
+# The use site of the struct instantiation in progress
+# (generic_instantiate_struct sets it before its re-parse).
+char* generic_struct_use_file
+char* generic_struct_use_token
+int generic_struct_use_line
+int generic_struct_use_column
 
 
 void generic_struct_instance_note(int def, int args, int arg_count, int type):
@@ -977,11 +1007,27 @@ void generic_struct_instance_note(int def, int args, int arg_count, int type):
 		generic_struct_instance_types = new list[int]
 		generic_struct_instance_defs = new list[int]
 		generic_struct_instance_args = new list[int]
+		generic_struct_instance_files = new list[char*]
+		generic_struct_instance_tokens = new list[char*]
+		generic_struct_instance_lines = new list[int]
+		generic_struct_instance_columns = new list[int]
+		generic_struct_instance_insts = new list[int]
 	int saved = cast(int, malloc(generic_max_params * __word_size__))
 	for i in range(arg_count): save_ptr(saved + i * __word_size__, load_ptr(args + i * __word_size__))
 	generic_struct_instance_types.push(type)
 	generic_struct_instance_defs.push(def)
 	generic_struct_instance_args.push(saved)
+	char* use_file = 0
+	char* use_token = 0
+	if (generic_defs[def].bounds != 0):
+		use_file = strclone(generic_struct_use_file)
+		use_token = generic_struct_use_token
+		generic_struct_use_token = 0
+	generic_struct_instance_files.push(use_file)
+	generic_struct_instance_tokens.push(use_token)
+	generic_struct_instance_lines.push(generic_struct_use_line)
+	generic_struct_instance_columns.push(generic_struct_use_column)
+	generic_struct_instance_insts.push(generic_inst_compiling)
 
 
 # The type arguments of the current instance record 'type' of generic
@@ -1016,6 +1062,13 @@ int generic_struct_instance_lookup(int type, int def, int* out):
 # types, and a global symbol declared mid-function would be dropped by
 # function_definition's scope truncation anyway.
 int generic_instantiate_struct(int def, int args, int arg_count, char* mangled):
+	# the use site, before the re-parse moves the tokenizer
+	generic_struct_use_file = filename
+	if (generic_struct_use_token != 0): free(generic_struct_use_token)
+	generic_struct_use_token = 0
+	if (generic_defs[def].bounds != 0): generic_struct_use_token = strclone(token)
+	generic_struct_use_line = diag_token_line
+	generic_struct_use_column = diag_token_column
 	# The body resolves its names where it was declared, outside every
 	# namespace (docs/projects/namespaces.md)
 	int[3] ns_saved
@@ -1919,6 +1972,7 @@ struct generic_forward_record:
 	int chain         # patch-chain head
 	char* call_file   # first call site, for the error message
 	int call_line
+	int call_column
 
 
 list[generic_forward_record] generic_forwards
@@ -1950,6 +2004,7 @@ int generic_forward_call_expr():
 	char* name = strclone(token)
 	char* call_file = strclone(filename)
 	int call_line = diag_token_line
+	int call_column = diag_token_column
 	get_token()
 	expect(c"[")
 	int args = cast(int, malloc(generic_max_params * __word_size__))
@@ -1970,6 +2025,7 @@ int generic_forward_call_expr():
 	rec.chain = addr_chain_link(0)
 	rec.call_file = call_file
 	rec.call_line = call_line
+	rec.call_column = call_column
 	generic_forwards.push(rec)
 	# keep postfix_expr's callee lookup from matching a stale identifier
 	strcpy(last_identifier, c"$forward generic call$")
@@ -2020,7 +2076,17 @@ void generic_resolve_forward(int f):
 			free(mangled)
 			free(cast(char*, args))
 			return;
+	int known = generic_inst_count()
 	int inst = generic_inst_intern(def, args, arg_count, mangled)
+	if (inst >= known):
+		# first requested by this call, not by the drain that resolves it
+		free(generic_insts[inst].use_file)
+		generic_insts[inst].use_file = strclone(generic_forwards[f].call_file)
+		generic_insts[inst].use_line = generic_forwards[f].call_line
+		generic_insts[inst].use_column = generic_forwards[f].call_column
+		if (generic_insts[inst].use_token != 0):
+			free(generic_insts[inst].use_token)
+			generic_insts[inst].use_token = strclone(name)
 	# The call site had no signature, so it pushed no return buffer:
 	# reject instantiations that would return a struct by value.
 	int return_type = type_function_return(generic_inst_signature(inst))
@@ -2064,6 +2130,9 @@ void import_scope_restore();
 
 void interface_registry_truncate(int defs);   /* grammar/interface.w */
 void interface_resolve_bounds(int def);
+int interface_check_instantiation(int inst);
+void interface_check_struct_instances();
+int interface_arguments_satisfy(int def, int args);
 
 
 # Drain cursors: global so repeated drains (the REPL drains once per
@@ -2092,14 +2161,23 @@ void generic_finish_instantiations():
 			generic_resolve_forward(generic_forwards_resolved)
 			generic_forwards_resolved = generic_forwards_resolved + 1
 			progress = 1
+		# the bounds of the struct and sum type instances created so far
+		interface_check_struct_instances()
 		while (generic_insts_compiled < generic_inst_count()):
 			if (generic_inst_done(generic_insts_compiled) == 0):
 				generic_inst_set_done(generic_insts_compiled)
-				import_scope_hide(generic_def_file(generic_inst_def(generic_insts_compiled)))
-				generic_instantiate_function(generic_insts_compiled)
-				import_scope_restore()
+				# A type argument that does not satisfy its bound is
+				# reported at the use; the body is not compiled for it.
+				if (interface_check_instantiation(generic_insts_compiled)):
+					import_scope_hide(generic_def_file(generic_inst_def(generic_insts_compiled)))
+					int outer = generic_inst_compiling
+					generic_inst_compiling = generic_insts_compiled + 1
+					generic_instantiate_function(generic_insts_compiled)
+					generic_inst_compiling = outer
+					import_scope_restore()
 				progress = 1
 			generic_insts_compiled = generic_insts_compiled + 1
+		interface_check_struct_instances()
 
 
 # In-process rollback (repl/core.w): forget the definitions, instantiations
@@ -2116,6 +2194,7 @@ void generic_registry_truncate(int defs, int insts, int forwards):
 		int last = generic_insts.length - 1
 		free(generic_insts[last].mangled)
 		free(cast(char*, generic_insts[last].args))
+		if (generic_insts[last].use_token != 0): free(generic_insts[last].use_token)
 		generic_insts.pop()
 	while (generic_forward_count() > forwards):
 		int last_forward = generic_forwards.length - 1
@@ -2124,6 +2203,7 @@ void generic_registry_truncate(int defs, int insts, int forwards):
 		free(generic_forwards[last_forward].call_file)
 		generic_forwards.pop()
 	if (generic_insts_compiled > insts): generic_insts_compiled = insts
+	generic_inst_compiling = 0
 	if (generic_forwards_resolved > forwards): generic_forwards_resolved = forwards
 
 
@@ -2222,6 +2302,13 @@ void generic_check_instantiate_all():
 			int n = generic_def_param_count(d)
 			int args = cast(int, malloc(generic_max_params * __word_size__))
 			for i in range(n): save_ptr(args + i * __word_size__, int_type)
+			# A bounded generic is probed with 'int' only when 'int'
+			# satisfies its bounds: the probe must not report a type
+			# nobody asked for as not satisfying an interface.
+			if (interface_arguments_satisfy(d, args) == 0):
+				free(cast(char*, args))
+				d = d + 1
+				continue
 			char* mangled = generic_mangle(generic_def_name(d), args, n)
 			if (generic_def_kind(d) == 1):
 				# struct: instantiate eagerly (fills the type table only,

@@ -481,7 +481,7 @@ made (an inferred 'name := ...' whose initializer failed, a declaration
 whose type name is unknown) does not exist, and its uses are still
 reported.
 */
-const int diag_related_max = 4
+const int diag_related_max = 8
 char** diag_related_files
 char** diag_related_messages
 int* diag_related_lines
@@ -1223,3 +1223,12 @@ void diag_code_table():
 	diag_code_row(c"W0459", c"'@' is not an interface")
 	diag_code_row(c"W0540", c"exported generic '@' is bounded by '@', which is private to module '@'")
 	diag_code_row(c"W0541", c"the bound of '@' @")
+	# the instantiation check (grammar/interface.w, interface_check_bound):
+	# a type argument that does not satisfy a bound. Each row ends in '@'
+	# for the "(and N more requirements)" a second failure adds.
+	diag_code_row(c"W0542", c"type '@' does not satisfy '@': no '@'@")
+	diag_code_row(c"W0543", c"type '@' does not satisfy '@': no @ for '@'@")
+	diag_code_row(c"W0544", c"type '@' does not satisfy '@': '@' is '@', required '@'@")
+	diag_code_row(c"W0545", c"type '@' does not satisfy '@': '@' is private to @")
+	diag_code_row(c"W0546", c"type '@' does not satisfy '@': no built-in '@' on '@'@")
+	diag_code_row(c"W0547", c"type '@' does not satisfy '@': '<' on '@' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator@")
