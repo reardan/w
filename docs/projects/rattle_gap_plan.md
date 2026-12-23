@@ -230,7 +230,7 @@ Dependencies on the Rust-gap plan (`docs/projects/rust_gap_plan.md`, PR #941):
 | K4 | E2 | The promotion from lint rule to warning follows the one-class-per-release cadence |
 | T3 | A5, A7 | Curated variants in `compiler/safe.w` are evidence for the checker's soundness work |
 | S1 | C4 | A function must be a whole tree before it can be interpreted |
-| S2 stage 2 | C5 | A vector type needs the register allocator |
+| S2 stage 2 | C5, extended | A vector type needs the register allocator, and more than C5 as written: unit B4 of `codegen_gap_plan.md` allocates scalar and pointer locals only, so a float/XMM register class has to be added to it first (`docs/projects/simd.md`, "What is actually missing") |
 | S3 | B3, B5 | Generated comparison plugs into bounds and struct operators |
 
 Files where the two plans will collide if run in parallel: `grammar/statement.w`, the flag block in `compiler/compiler.w`, `compiler/inline_table.w` and `lib/testing.w`.
@@ -309,25 +309,57 @@ Changes made to the plan while implementing it:
 
 ## Status
 
-Waves 1 and 2 landed on 2026-12-23. Gate G1 is not met yet: the suite is
-not green under isolation (see T1). Gate G2 (release and `SEEDS` bump)
-waits for the maintainer.
+Waves 1 and 2 landed on 2026-12-23, wave 3 (the sweeps, adoption and the
+three designs) later the same day. Gate G1 is met on Linux: the suite is green
+with a process per test, which is now the runner's default there. Gate G2
+(release and `SEEDS` bump) waits for the maintainer, and so do wave 4's
+choices: the `--overflow` default and which of the S designs to build.
 
 | Unit | State |
 | --- | --- |
-| K1 | done: clauses on plain functions, methods, generics, with `defer` and under `--safe`; W0480 to W0492; `--contracts=on\|off`; first adoption in `lib/window.w`. A `requires` on a small hot function costs about 30% in a 300M-iteration loop (504 to 654 ms on x64); the self-compile is unchanged. Left for the second stage as planned: `old(expr)`, struct invariants, compile-time refutation |
-| K2 | done: all four checks on x86, x64, arm64 and wasm in both front ends (`docs/projects/overflow_trap.md`); the compiler self-hosts under the flag for both word sizes (`overflow_self_host_test`); 114 of 120 sampled test targets pass under `W_FLAGS=--overflow=trap`. Cost on the x64 self-compile: +3.8% instructions, +2.0% size; on the benchmark corpus +6% to +118% (the top is `matmul_256`, where the flag also turns the induction-variable pass off) |
-| K4 | done as an opt-in rule: `unused-result` under `--lint`, `@must_use`, `_ := f()`; W0520 to W0524; 21 library functions marked; tree swept clean (7 findings, all fixed or rewritten); `unused_result_compiler_check` in `tests`. Next: promote to an always-on warning (no seed bump needed) |
+| K1 | done: clauses on plain functions, methods, generics, with `defer` and under `--safe`; W0480 to W0492; `--contracts=on\|off`; first adoption in `lib/window.w`. A `requires` on a small hot function costs about 30% in a 300M-iteration loop (504 to 654 ms on x64); the self-compile is unchanged. Left for the second stage as planned: `old(expr)`, struct invariants, compile-time refutation. Second adoption: 111 functions in 20 library files (168 `requires`, 39 `ensures`), each file with an `expect_trap` test; no caller broke a clause |
+| K2 | done: all four checks on x86, x64, arm64 and wasm in both front ends (`docs/projects/overflow_trap.md`); the compiler self-hosts under the flag for both word sizes (`overflow_self_host_test`); of the 1,946 members of `tests` and `tests_x64` that do not depend on a bootstrap stage, 1,937 pass under `W_FLAGS=--overflow=trap`, three stop and are listed with a reason in `tools/overflow_suite_stops.txt`, and six stop with or without the flag on the machine of the sweep (`bin/overflow_suite`, `./wbuild overflow_suite_check`; the nightly workflow is a patch). The sweep added marks to 112 functions and found six defects, three of them in the default build (trap helpers called before their definition jumped to address 0; `st_write_dec` wrote in front of its buffer on x64; 16.16 products in `libs/extras/mermaid/rough.w` were wrong on x86). Cost on the x64 self-compile: +3.65% instructions, +1.76% size; on the benchmark corpus +5.6% to +118% (the top is `matmul_256`, where the flag also turns the induction-variable pass off). The default stays `wrap` until the maintainer decides; the arm64, wasm, win64 and darwin suites are not swept |
+| K4 | done: `unused-result` is an always-on warning in every file compiled (W0520 to W0522), with `@must_use` and `_ := f()` (W0523, W0524); interactive entries exempt; 130 library functions marked (21 + 109); the marks found 33 discards, 9 of them bugs, all fixed; whole tree swept, findings only in the rule's fixtures; opt-in `unused-value` (W0527) for a dropped `f() == 0` or `a + b`. Next: mark the seed-graph and sha-pinned functions listed in docs/projects/unused_result.md after the `SEEDS` bump |
 | K3 | done: `--div-check=on\|off`, default on; `docs/projects/division_check.md`. x64 self-compile: +0.019% instructions, +2.2 KB of code |
-| F1 | done: `compiler/effects.w`, W0500 to W0503, 19 `@pure` library helpers, `@assume_pure` as the one trust escape; self-compile +0.35% instructions, +480 KB peak memory. The design doc is `docs/projects/effect_marks.md` (`effects.md` is the graphics effects doc). Open: whether map construction (it draws the hash seed with `getrandom`) should be a trusted root |
+| F1 | done: `compiler/effects.w`, W0500 to W0503, 19 `@pure` library helpers, `@assume_pure` as the one trust escape; self-compile +0.35% instructions, +480 KB peak memory. The design doc is `docs/projects/effect_marks.md` (`effects.md` is the graphics effects doc). Adoption: 223 marks in 29 library files. `__w_hash_seed_init` is now a trusted root that is `alloc` only (109 library functions lose `io`; 241 once `lib/container.w`'s three generics are marked after the seed bump). Of 11,673 library functions 36% have an empty set, 30% only allocate, 15% do I/O and 19% are `indirect`. S1 should key on the empty set |
 | F2 | done: `mutex_init_level`, `task_mutex_new_level`, `safe_mutex_new_level`; levels assigned in the executor and the task runtime (the thread pool has no mutex to level). An unleveled lock/unlock pair is unchanged at 17 ns; a leveled pair costs about 50 ns (x64) to 60 ns (x86) |
-| T1 | runner done (`--isolate`, `W_TEST_ISOLATE=1`, `--test-timeout`), not the default. A sweep of 490 targets fixed `dir_test`, `fs_at_test` and `repl_type_rollback_test`; the setup/cleanup-as-tests files (16), `vcs_cas_test`, `vcs_repo_test` and `ast_symbol_probe_64_test` still fail under isolation. Windows re-exec not done |
+| T1 | done on Linux: process per test is the runner default (`--isolate=off` / `W_TEST_ISOLATE=0` turn it off; macOS, Windows and wasm stay single-process), with per-file `testing_file_setup` / `testing_file_teardown` hooks. 2101 of 2109 umbrella targets pass under it (the 8 others fail for reasons outside the unit); 1348 run steps measured +1.3% wall, +0.4% CPU. One opt-out (`resource_leak_fixture`). Open: Windows re-exec, the default on macOS |
 | T2 | done: `expect_trap`, `expect_exit` (`lib/expect_trap.w`), capability skips counted |
 | T3 | done: `bin/wmutate` (curated, `auto`, `sites`, `nightly`); `mutate_test` runs 44 variants in `tests` (25 in `compiler/safe.w`), about one minute on four cores; first automatic runs triaged in `docs/projects/mutation_testing.md` (safe.w, 60 mutants: 31 killed, 9 more by topical suites, 4 untested refusals named, 3 undetermined). The nightly workflow is a patch; three surviving checker edits are in `tests/mutate/open.txt` |
 | T4 | done: warning W0460, `metadata_check` import rule |
 | V1 | done: `bin/wbuildd watch` (`TARGET...`, `--changed`, `--check FILE...`), gate `wbuildd_watch_test`; save-to-rerun 100 to 104 ms; Linux only, the Mac prints an unsupported message instead of polling |
 | V2 | done on Linux x86/x64: recording, dump (exit, crash, SIGQUIT), `bin/wtrace`, the wexec SIGQUIT grace period. Cost with the variable unset: a lock/unlock pair 16.84 to 16.80 ns (x64), inside noise. Not done: other targets, Chrome trace export |
 | V3 | written (`docs/threat_model.md`) and linked from `SECURITY.md`; waiting for the maintainer's read |
-| V4 | done except "every `safe:` message has an entry": 34 of about 196 are written, the rest are ratcheted in `docs/diagnostics/TODO-W0413.txt`; 53 of 441 codes have a file. The contracts skill waits for K1 and F1 |
+| V4 | done except "every `safe:` message has an entry": 34 of about 196 are written, the rest are ratcheted in `docs/diagnostics/TODO-W0413.txt`; 53 of 441 codes have a file. The contracts and effect marks skill is `.cursor/skills/w-contracts-effects/SKILL.md`; the entries for W0480 to W0492, W0500 to W0503 and W0520 to W0526 were reread and 15 rewritten |
 | V5 | done: 16 of 16 release assets reproduce byte for byte (`docs/release.md`, "Seed chain"); the workflow step is delivered as a patch |
-| S1, S2, S3 | not started (wave 3) |
+| S3 | designed: `docs/projects/field_reflection.md`, with a source-to-source prototype (`tools/wreflect.w`, `field_reflection_test`). `equals`, `hash`, `compare`, print, `to_json` and `from_json` are written with `for f in fields(T):`; the flat equality expansion is the same size as the hand-written function (62 and 440 bytes on x64). No `w.pg`, `wfmt` or `wlsp` change. `grammar/json_builtin.w` could be retired but the recommendation is to ship a library codec beside it first. Waiting for the maintainer's decisions (10 open questions, each with a recommendation) |
+| S1 | designed: `docs/projects/compile_time_evaluation.md`, with an evaluator prototype (`tools/const_eval_core.w`, `tools/wconsteval.w`, `const_eval_test`). A CRC-32 table and two word-size-sensitive tables evaluated for a 4-byte and an 8-byte word by a 32-bit and a 64-bit build of the evaluator equal the run-time tables on x86 and x64. Recommended: implicit evaluation where a constant is already required, gated by an empty effect set, callee re-parsed from its span on demand (68 KB) instead of keeping effect-free trees (about 32 MB). Stage 0 (array lengths as constant expressions) needs no evaluator; stages 2 and 3 follow C4's function record. Waiting for the maintainer's decisions (10 open questions) |
+| S2 | designed: `docs/projects/simd.md`. Prototype: `tests/simd_proto.w` (dot, axpy, byte search; SSE2 on x64, NEON dot on arm64), measured at 28 to 52x on kernels and 29 to 33x on `lib/tensor.w`'s fallback matmuls. Packed SSE/SSE2 encodings landed in `libs/asm/x86_encode.w` (`asm_enc_packed`, encode side); NEON is not in the A64 assembler. Recommendation: build stage 1; stage 2 no-go until the allocator has a float register class, which unit B4 of `codegen_gap_plan.md` (what C5 points to) does not include as written. Ten decisions pending |
+
+### Waiting for the maintainer
+
+- **Gate G2**: tag a release at the merge commit and bump `SEEDS`. Until
+  then nothing in `bin/wv2 deps w.w` may use a contract clause, a mark
+  or a second `_ :=`; the lists of what to mark afterwards are in
+  `docs/projects/unused_result.md` ("After the `SEEDS` bump") and
+  `docs/projects/effect_marks.md` (the three generics of
+  `lib/container.w`).
+- **The `--overflow` default.** It is still `wrap`. The numbers for the
+  decision are in `docs/projects/overflow_trap.md` ("Should `trap` be the
+  default?"): +3.65% instructions and +1.76% size on the self-compile,
+  +5.6% to +118% on the benchmark corpus, 112 functions marked, six
+  defects found, the arm64, wasm, win64 and darwin suites not swept.
+- **Two behaviour changes that landed and can be reverted singly**:
+  `unused-result` is an always-on warning (an error under `--strict`),
+  and the test runner forks a process per test on Linux.
+- **The S designs**: ten questions each, with a recommendation, at the
+  end of `docs/projects/field_reflection.md`,
+  `docs/projects/compile_time_evaluation.md` and `docs/projects/simd.md`.
+- **Three workflow patches** that a cloud session cannot push: the seed
+  chain step for the release workflow, the nightly mutation run and the
+  nightly `overflow_suite_check` run.
+- **`docs/threat_model.md`** wants a read; it notes that `main` has no
+  branch protection.
+- **macOS**: isolation is off by default there because the suite has
+  never run isolated on a Mac. `W_TEST_ISOLATE=1 ./wbuild tests_darwin`
+  on a Mac is the check before turning it on.

@@ -32,10 +32,8 @@ current state:
 					checked by diagnostics_test
 				bin/seed_chain: rebuilds every pinned seed from its tagged
 					source (docs/release.md "Seed chain"); docs/threat_model.md
-				missing: isolation is not the default (order-dependent files
-					remain: the setup/cleanup-as-tests idiom in 16 files,
-					vcs_cas_test, vcs_repo_test, ast_symbol_probe_64_test); no
-					process per test on win64 or wasm; bin/wllvm still models
+				missing: no process per test on win64 or wasm, and macOS keeps
+					the single-process default; bin/wllvm still models
 					SIGFPE for a zero divisor; 387 codes and 162 safe: messages
 					have no explanation yet (docs/diagnostics/TODO*.txt)
 			rattle gap plan, wave 2 (docs/projects/rattle_gap_plan.md):
@@ -59,15 +57,43 @@ current state:
 					marks in seed-compiled sources (after the seed bump), a
 					per-function script-profile gate, stores through pointers
 					to globals
-				unused-result lint rule + @must_use + '_ := f()' discard
-					(opt-in under --lint; docs/projects/unused_result.md).
-					Missing: always-on promotion, marks inside the seed graph,
-					a rule for a dropped larger expression, 'defer f()'
+				unused-result always-on warning + @must_use + '_ := f()'
+					discard; opt-in unused-value lint rule (W0527)
+					(docs/projects/unused_result.md). Missing: marks inside
+					the seed graph (after the seed bump), unary and
+					bare-read forms of unused-value, 'defer f()'
 				mutation testing: bin/wmutate; curated variants in tests
 					(mutate_test, 44 variants), automatic mode by hand.
 					Missing: the nightly workflow (a patch), tests for four
 					untested refusals in compiler/safe.w, a decision on the
 					three edits in tests/mutate/open.txt
+			rattle gap plan, wave 3 (docs/projects/rattle_gap_plan.md):
+				test runner: process per test is the default on Linux
+					(--isolate=off / W_TEST_ISOLATE=0 turn it off); per-file
+					testing_file_setup / testing_file_teardown hooks
+				the tests and tests_x64 suites under --overflow=trap
+					(bin/overflow_suite, three listed stops in
+					tools/overflow_suite_stops.txt). Missing: tests_arm64,
+					tests_wasm, tests_win64, tests_darwin under the flag;
+					wrap_add/wrap_sub/wrap_mul in the x64 expression-register
+					pass (a nested intrinsic costs a push/pop); the
+					induction-variable pass under the flag (matmul_256 +118%);
+					wdbg --attach of a program built with non-default
+					code-generation flags
+				contracts adopted in 20 library files (111 functions); effect
+					marks adopted in 29 (223 marks); map/set construction is
+					alloc only (hash-seed root). Missing: marks on
+					lib/container.w's generics (seed bump), a marked
+					comparator type, slices that do not allocate
+				designed, not built: compile-time field reflection
+					(docs/projects/field_reflection.md; prototype
+					tools/wreflect.w), compile-time function evaluation
+					(docs/projects/compile_time_evaluation.md; prototype
+					tools/wconsteval.w), SIMD kernels (docs/projects/simd.md;
+					prototype tests/simd_proto.w). Working: packed SSE/SSE2
+					mnemonics in asm x64/x86 blocks. Missing: lib/simd.w, NEON
+					in the A64 text assembler, x86 decoder rows for packed
+					SSE2, a DWARF line row per asm block
 			compiler CLI:
 				-o output path
 				usage message instead of segfaulting when no input is passed

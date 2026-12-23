@@ -1981,7 +1981,10 @@ compiler's own whitespace check when its parser is absent.
   at the function's end, and the call is never patched: 19 unresolved
   `__w_bounds_trap`/`__w_div_trap` call sites in the compiler binary. The
   overflow helpers are pre-declared before the runtime import; the bounds
-  and division helpers still need the same fix.
+  and division helpers still need the same fix. (Fixed in wave 3:
+  `runtime_helpers_declare()` declares every helper before the runtime
+  import, and dropping an undefined function with unpatched call sites is
+  now an internal error.)
 - **`bin/wtest changed` for a library in the compiler's import graph**
   answers with hundreds of targets; a `--direct` selection (targets
   whose own source imports the file) would serve `bin/wmutate auto
@@ -1994,3 +1997,80 @@ compiler's own whitespace check when its parser is absent.
   unchanged tree: the clang-built arm64 binary of
   `tests/wllvm_generator_fixture.w` segfaults (139 against 69).
 
+## Friction found building the rattle gap plan, wave 3 (2026-12-23)
+
+- **`xs[xs.length - 1] = v` on a `list[T]` is rejected** with "cannot
+  assign to read-only buffer field" on both front ends; `int top =
+  xs.length - 1` then `xs[top] = v` compiles.
+- **`symbols --json --layout` drops pointer stars inside container type
+  arguments**: a field of type `map[char*, json_value*]` is printed as
+  `"map[char, json_value]"`.
+- **An error inside a generic instance has an empty `related` list in
+  `check --json`**: nothing names the instantiation or the call that
+  asked for it (stage 0 of `docs/projects/field_reflection.md`).
+- **A wexec step with `stdout_file=` still echoes the whole output to
+  the log.**
+- **callgrind on a W binary prints raw addresses, not function names**:
+  valgrind does not use the ELF symbol table W writes, though `nm` reads
+  it. Either make the symbols usable by valgrind (type and size fields)
+  or ship the mapping as `bin/wprof callgrind`.
+- **A conventional `*_test.w` with `# wbuild: x64 arch=arm64` cannot give
+  its twins different `expect_stdout` values**, so a test whose output
+  depends on the target has to assert internally.
+- **wfmt and `tests/parser_generator/w.pg` cannot parse a bare `a in xs`
+  expression statement**, which the compiler accepts; a fixture has to
+  write `(a in xs)`.
+- **An attribute (`@must_use`, `@pure`) typed at a REPL or `bin/wsh`
+  prompt is rejected**, because entries take no attributes; a marked
+  function has to come from an imported file.
+- **`check --lint-closure` prints the auto-imported runtime's findings
+  too** (about 70 KB for `w.w`); there is no way to ask for "my imports
+  but not the runtime".
+- **`bin/unused_result_sweep` lists the roots that did not compile on
+  their own**: 662 of the tree's 3,282 roots, so a sweep reaches those
+  files only through their importers.
+- **Effect messages: a chain that ends at an unmarked generic two or
+  more calls down** ("calls 'matrix_free', which performs I/O through
+  'array_free'") does not say the last function is generic and merely
+  unmarked. Only a direct call gets that sentence.
+- **`w symbols --json` lists a generic function only through the
+  instances the file creates**, so an un-instantiated generic has no
+  `effects` record and its marks cannot be read back.
+- **A slice expression `a[i:j]` on a `T[]` allocates its header with
+  `malloc`**; nothing in the syntax says so, and W0501 is the first place
+  a user learns it.
+- **`bin/wtest changed` rebuilds its import-closure cache after any
+  compiler rebuild** (several minutes), and a library file imported
+  widely selects about 800 targets with no way to ask for "direct tests
+  only".
+- **Effect sets differ per target** (`open` allocates on win64). `w
+  check` for one arch accepts a mark another arch rejects; a `check
+  --all-targets` would catch it in one command.
+- **wexec's cache key ignored the caller's environment**: resolved for
+  `W_TEST_ISOLATE` (a set value is now in every key); other variables
+  are still not in it. The SIGPIPE half of "`process_run` always pipes
+  all three streams" is resolved on Linux.
+- **`wexec_cell_test` prints `wexec: failed: cell (exit status 1)`** from
+  its nested expected-failure runs, which reads as a top-level failure
+  when grepping a sweep log; count failures from `--timings` rows.
+- **`wgrind_compiler_test`'s `execute` step takes about 105 s on an idle
+  4-core machine against a 120 s timeout** and fails under load.
+- **wexec keeps one cache entry per target**: after a plain `./wbuild`
+  of a few targets, the next `W_FLAGS` run rebuilt `wv2` and nearly every
+  dependent, so an 80-minute flagged sweep is not resumable across a
+  plain build.
+- **A tool cannot be rebuilt by a `wexec` it spawned itself** (ETXTBSY
+  on `bin/<tool>`); `bin/overflow_suite` leaves its own test out for that
+  reason. Writing to a temporary name and renaming would lift it.
+- **`tools/__pycache__/javascript_compatibility.cpython-313.pyc` is
+  tracked and a test run rewrites it**, so the tree is dirty after a
+  suite run.
+- **`wdbg --attach` recompiles the source with default options and does
+  not read `W_FLAGS`**, so it cannot follow a binary built with other
+  code-generation flags.
+- **With `W_FLAGS` set, `bin/wv2` with no arguments does not print the
+  usage text** (`compiler_cli_test` under the flag).
+- **A test that asserts a hardware fault can depend on stack depth**:
+  `addon_host_darwin_test` loaded a word at an odd address and expected
+  SIGBUS, which Apple silicon raises only when the load crosses a 16-byte
+  boundary. A change in the test runner's frame layout flipped it.

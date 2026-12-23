@@ -231,9 +231,18 @@ imports them needs one `./wbuild` first.
   `test_*` function anywhere else is warning W0460 (and `--strict` fails
   the self-host build); mark a deliberate one `# test-gate: allow` on its
   definition line. `metadata_check` also rejects a non-test module that
-  reaches `lib.testing`. `--isolate` / `W_TEST_ISOLATE=1` runs each test
-  in a forked child (`--test-timeout=MS`, default 300000); it is not the
-  default yet. `expect_trap(fn, text)` / `expect_exit(fn, status)` assert
+  reaches `lib.testing`. On Linux the runner forks a process per test
+  by default (`--test-timeout=MS`, default 300000): a failed assertion or
+  a crash fails that one test and the rest still run. `--isolate=off` /
+  `W_TEST_ISOLATE=0` selects the single-process runner (use it to step
+  through a test; `bin/wdbg` does so itself); macOS, Windows and wasm
+  keep the single-process default. Tests must not depend on definition
+  order: state every test of a file needs is made by `void
+  testing_file_setup()` (runs once in the runner before the first test,
+  inherited by every child) and removed by `void
+  testing_file_teardown()`; a file that must share one process says
+  `# wbuild: argv="--isolate=off"` with the reason.
+  `expect_trap(fn, text)` / `expect_exit(fn, status)` assert
   that a function traps or exits, from an ordinary test, so a trap test
   needs no fixture file and `expect_fail` step (docs/testing.md).
 - Run-time checks added by docs/projects/rattle_gap_plan.md: integer
@@ -258,17 +267,29 @@ imports them needs one `./wbuild` first.
   in the compiler tree needs the comment. `W_FLAGS=--overflow=trap
   ./wbuild --keep-going <test targets>` rebuilds existing targets under
   the flag (wexec keys its cache on `W_FLAGS`; do not name `build`).
+  `./wbuild overflow_suite_check` (`bin/overflow_suite`; more than an
+  hour, nightly, not in `tests`) runs the members of `tests` and
+  `tests_x64` that way and compares the targets that stop with
+  `tools/overflow_suite_stops.txt`: a new stop needs a fix, a mark,
+  `--overflow=wrap` on the target's own compile steps, or a line there
+  with its reason.
 - Marks on functions (attributes before the definition): `@no_io`,
   `@no_alloc` and `@pure` are checked against the function's computed
   effect set (W0500-W0503; `@assume_pure` is the unchecked escape;
   `./bin/wv2 symbols --json file.w` prints every function's `effects`;
-  the primitive roots are tables in `compiler/effects.w`;
+  the primitive roots are tables in `compiler/effects.w`; building a
+  `map` or `set` is `alloc` only (the hash-seed draw is a trusted root),
+  so `@no_io` means no system call except the allocator's and that draw;
   docs/projects/effect_marks.md). `@must_use("reason")` marks a function
-  whose result must not be dropped: `check --lint` reports a discarded
-  call of one, or of a function returning `wresult[T]`/`result`/`option`
-  (rule `unused-result`), and `_ := f()` is the deliberate discard;
-  `check --lint-closure` lints the imports too
-  (docs/projects/unused_result.md).
+  whose result must not be dropped. A call statement that drops one, or
+  drops a `wresult[T]`/`result`/`option`, is the always-on warning
+  `unused-result` (W0520-W0522) in every file compiled, imports
+  included, so it fails a `--strict` build; `_ := f()` is the deliberate
+  discard and `# nolint` silences a line. A bare call typed at a REPL,
+  `bin/wsh` or `wdbg` prompt is exempt. `check --lint` adds the opt-in
+  `unused-value` (W0527: `f() == 0` or `a + b` as a statement);
+  `bin/unused_result_sweep` counts either rule over the tree after you
+  mark a function (docs/projects/unused_result.md).
 - Seed rule for all of the above: nothing in `bin/wv2 deps w.w` may use a
   contract clause, a new attribute (`@pure`, `@must_use`, `@wrapping`,
   ...) or a second `_ :=` in one block until `SEEDS` is bumped to a

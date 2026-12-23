@@ -33,7 +33,10 @@ steps are `# wbuild:` directives in it (`expect_stdout=`,
 A source can own whole extra targets too (`# wbuild: target=<name>` or
 `binary=<name>` on its own line, followed by `step=` lines), so
 hand-written `build.base.json` targets are only for shapes no source
-owns (bootstrap chain, scripts without a W host). Interactive
+owns (bootstrap chain, scripts without a W host). Tests run one process
+each on Linux: do not rely on an earlier test's globals or files. Put
+per-file setup in `testing_file_setup()` / `testing_file_teardown()`
+(docs/testing.md, "Setup and teardown for a whole file"). Interactive
 conveniences (debuggers, `stap` traces, hand-testing servers) are manual
 one-liners, listed in README's "Build, verify, test" section — wexec
 captures step stdio, so it cannot host a live prompt or a
@@ -142,7 +145,7 @@ Use the toolchain's structured tools instead of raw compile/test cycles:
    / `stop` manage it; see `docs/projects/wbuildd.md`.
 
 Detailed how-tos live in `.cursor/skills/` (`w-check-diagnostics`,
-`w-select-tests`, `w-debug-wdbg`, `w-repl-explore`, `w-safe-mode`); path-scoped guardrails in
+`w-select-tests`, `w-debug-wdbg`, `w-repl-explore`, `w-safe-mode`, `w-contracts-effects`); path-scoped guardrails in
 `.cursor/rules/`. The editor/agent integration layer built on these surfaces
 (the `w-toolchain`/`w-index`/`w-debug` MCP servers, the `wlsp` LSP server,
 the `windex` semantic index, and the post-edit check hook) moved out of
