@@ -1487,6 +1487,8 @@ void program_declaration():
 		if (c_abi_mode): c_abi_definition_note(current_symbol, defhash_name, export_pending, static_pending)
 		else if (export_pending):
 			export_function_note(current_symbol, defhash_name, decl_type)
+			# an exported function is kept whoever refers to it
+			if (reloc_mode): reloc_note_root(current_symbol)
 		if (static_pending): object_note_static(current_symbol)
 		if (defhash_name != 0):
 			defhash_note(defhash_name, c"function", decl_file_index(), defhash_line, defhash_column, defhash_start, token_start_offset)

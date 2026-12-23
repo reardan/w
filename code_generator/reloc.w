@@ -8,11 +8,12 @@ afterwards without knowing which bytes depend on where something lives.
 While reloc_mode is set, the emitter records exactly that:
 
   extents   the byte range of each function definition, from its first
-            byte (be_function_define) to the end of its body
-            (be_function_epilogue). Bytes outside every extent -- the
-            ELF header, the entry stub, the asm runtime stubs, generator
-            bodies, FFI shims, top-level literal bytes -- are "gaps":
-            they are never dropped, and what they refer to stays.
+            byte (be_function_define, or where a generator body starts)
+            to the end of its body (be_function_epilogue). Bytes outside
+            every extent -- the ELF header, the entry stub, the asm
+            runtime stubs, import shims, constants and top-level literal
+            bytes -- are "gaps": they are never dropped, and what they
+            refer to stays.
   sites     every position in the code buffer whose bytes encode an
             address, in emission order:
               slot  an address slot (be_addr_slot_emit): 'mov eax,imm32'
@@ -59,8 +60,10 @@ int reloc_mode
 int reloc_selfcheck
 # Drop the functions nothing reaches (unit C3).
 int reloc_dce
-# --no-dce / -O0, and --dce to ask for it again.
+# --no-dce or -O0.
 int reloc_dce_disabled
+# --dce-report: list every function with what kept it, or that it went.
+int reloc_report
 
 const int reloc_site_filler = 0
 const int reloc_site_slot = 1
@@ -131,6 +134,7 @@ void reloc_reset():
 	reloc_selfcheck = 0
 	reloc_dce = 0
 	reloc_dce_disabled = 0
+	reloc_report = 0
 	reloc_site_count = 0
 	reloc_site_last = 0
 	reloc_extent_count = 0
@@ -256,8 +260,9 @@ void reloc_function_end():
 
 
 # The function being emitted holds bytes that were placed at an absolute
-# 16-byte boundary (a hot loop head under --profile-use): it may only move
-# by multiples of 16.
+# boundary of at most 16 bytes (a hot loop head under --profile-use, a
+# label an asm_native template aligned with .balign / .p2align): it may
+# only move by multiples of 16.
 void reloc_keep_alignment():
 	if (reloc_extent_open < 0): return
 	reloc_extent_set(reloc_extent_open, 2, reloc_extent_field(reloc_extent_open, 2) | reloc_extent_aligned)

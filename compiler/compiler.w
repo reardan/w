@@ -1064,7 +1064,8 @@ int reloc_target(int check_mode):
 	if (check_mode || deps_mode): return 0
 	if ((target_isa != 0) || (target_os != 0)): return 0
 	if (elf_shared || elf_static || x64_syscall_abi || wgrind_generate_mode): return 0
-	if (profile_generate_mode): return 0
+	# The counter map and the stack report describe every compiled function
+	if (profile_generate_mode || stack_usage_mode): return 0
 	return 1
 
 
@@ -1211,6 +1212,17 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--reloc-selfcheck") == 0):
 		if (apply): reloc_selfcheck = 1
 		return 1
+	# Whole-program too: keep every compiled function in the image. By
+	# default an x86/x64 Linux executable is laid out again without the
+	# functions nothing reaches (docs/projects/dead_functions.md).
+	if (strcmp(arg, c"--no-dce") == 0):
+		if (apply): reloc_dce_disabled = 1
+		return 1
+	# One line a function on stderr: kept (and what refers to it) or
+	# dropped, with its size.
+	if (strcmp(arg, c"--dce-report") == 0):
+		if (apply): reloc_report = 1
+		return 1
 	# Register promotion of hot locals (docs/projects/register_allocation_pgo.md
 	# §2.2) is on by default on x86/x64/arm64 Linux; --no-regs (alias -O0) keeps
 	# every local on the stack, which is the reference for
@@ -1224,6 +1236,7 @@ int link_option(char* arg, int apply):
 			loop_rotate_disabled = 1
 			ers_disabled = 1
 			ivopt_disabled = 1
+			reloc_dce_disabled = 1
 		return 1
 	if (strcmp(arg, c"--regs") == 0):
 		if (apply && wgrind_generate_mode): target_option_error(c"--wgrind cannot be combined with --regs")
@@ -1398,6 +1411,8 @@ void help_shared_options():
 	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
 	println(c"  --keep-trees     keep every function's syntax tree until the compile ends (default: released once lowered)")
 	println(c"  --stats-selfcheck     cross-check every symbol lookup against a linear scan")
+	println(c"  --no-dce              x86/x64 Linux executables: keep the functions nothing reaches; -O0 too")
+	println(c"  --dce-report          list every function on stderr: kept (and what refers to it) or dropped")
 	println(c"  --reloc-selfcheck     x86/x64 Linux: pad every function, then move it back through the relocation")
 	println(c"                        records; the image must equal a plain compile's")
 	println(c"  --no-regs, -O0        keep every local on the stack (no register promotion)")
@@ -1979,6 +1994,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			if (strcmp(*flag_arg, c"--wgrind") == 0): link_option(*flag_arg, 1)
 			# The relocation records cover the runtime closure too.
 			if (strcmp(*flag_arg, c"--reloc-selfcheck") == 0): link_option(*flag_arg, 1)
+			if ((strcmp(*flag_arg, c"--no-dce") == 0) || (strcmp(*flag_arg, c"--dce-report") == 0)): link_option(*flag_arg, 1)
 			# P2: so does the profile the optimizer reads (profile_use.w).
 			if (starts_with(*flag_arg, c"--profile-use=")): link_option(*flag_arg, 1)
 		flag_scan = flag_scan + 1
@@ -2078,8 +2094,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	last_global_declaration = cast(char*, malloc(8000))
 	# Relocation records (code_generator/reloc.w), for the images whose
 	# functions are laid out again before they are written.
-	reloc_mode = reloc_target(check_mode) && reloc_selfcheck
+	reloc_dce = reloc_target(check_mode) && (reloc_dce_disabled == 0)
+	reloc_mode = reloc_dce || (reloc_target(check_mode) && reloc_selfcheck)
 	if (reloc_selfcheck && (reloc_mode == 0)): target_option_error(c"--reloc-selfcheck requires an x86 or x64 Linux executable without profiling instrumentation")
+	if (reloc_report && (reloc_dce == 0)): target_option_error(c"--dce-report requires a compile that drops unreached functions: an x86 or x64 Linux executable without --no-dce, -O0 or profiling instrumentation")
 	be_start(word_size)
 	static_link_init()
 	# Link arguments are registered before extern declarations, irrespective of order.

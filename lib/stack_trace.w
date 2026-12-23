@@ -82,6 +82,7 @@ int st_strtab_lo      /* symbol name strings */
 int st_dline_lo       /* .debug_line payload, 0 when absent */
 int st_dline_size
 char* st_mincore_vec
+int st_mincore_cell   /* the one byte a one-page mincore writes */
 char* st_jmp_buf
 char* st_scratch      /* number-print scratch: no malloc on the print path */
 
@@ -112,7 +113,10 @@ int st_int32(int addr):
 # 1 when the page holding addr is mapped: mincore fails with -ENOMEM on
 # an unmapped range instead of faulting like a read would.
 int st_page_readable(int addr):
-	if (st_mincore_vec == 0): st_mincore_vec = cast(char*, malloc(16))
+	# A static cell, not malloc: the fatal-signal path (lib/crash_default.w)
+	# probes pages through here, and nothing it reaches may pull the
+	# allocator into a program that does not use it.
+	if (st_mincore_vec == 0): st_mincore_vec = cast(char*, &st_mincore_cell)
 	int page = addr - (addr & (runtime_page_size() - 1))
 	return sys_mincore(page, 1, cast(int, st_mincore_vec)) == 0
 

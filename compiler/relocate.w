@@ -11,7 +11,8 @@ thunks, the ELF finish):
   1. the code buffer is cut into segments: each function's extent, and
      the gaps between them;
   2. the segments that stay are chosen: every gap, and every function
-     under --reloc-selfcheck (only its padding goes);
+     that a gap, a root or another kept function refers to (under
+     --no-dce --reloc-selfcheck all of them: only the padding goes);
   3. the survivors get new positions, in their old order;
   4. their bytes move down in place, and every recorded site in them is
      rewritten for its own new position and its target's;
@@ -106,14 +107,27 @@ void rlc_index_sites():
 
 
 # The segment holding code buffer offset pos (0 <= pos < rlc_old_end).
+# Every site, line row and debugger note asks, so the search starts from
+# an index of the code in 256-byte blocks: rlc_block[b] is the segment
+# holding the block's first byte, and the one wanted is at most a few
+# segments further on.
+char* rlc_block
+
+
+void rlc_index_blocks():
+	int blocks = (rlc_old_end >> 8) + 1
+	rlc_block = cast(char*, malloc(blocks * 4))
+	int s = 0
+	for b in range(blocks):
+		int pos = b << 8
+		while ((s + 1 < rlc_count) && (rlc_get(rlc_start, s + 1) <= pos)): s = s + 1
+		rlc_set(rlc_block, b, s)
+
+
 int rlc_segment_at(int pos):
-	int lo = 0
-	int hi = rlc_count - 1
-	while (lo < hi):
-		int mid = (lo + hi + 1) >> 1
-		if (rlc_get(rlc_start, mid) <= pos): lo = mid
-		else: hi = mid - 1
-	return lo
+	int s = rlc_get(rlc_block, pos >> 8)
+	while ((s + 1 < rlc_count) && (rlc_get(rlc_start, s + 1) <= pos)): s = s + 1
+	return s
 
 
 int rlc_segment_is_pad(int s):
@@ -177,16 +191,154 @@ void rlc_site_store(char* at, int pos, int kind, int target):
 	else: save_int32(at, target - (code_offset + pos + 4))
 
 
-# Step 2: which segments stay.
+# The extent a data cell is private to (reloc_note_private_cell), or -1.
+int rlc_private_owner(int cell):
+	int lo = 0
+	int hi = reloc_private_count - 1
+	while (lo <= hi):
+		int mid = (lo + hi) >> 1
+		int at = load_int32(reloc_private_cells + mid * 8)
+		if (at == cell): return load_int32(reloc_private_cells + mid * 8 + 4)
+		if (at < cell): lo = mid + 1
+		else: hi = mid - 1
+	return -1
+
+
+# Step 2: which segments stay. Under --reloc-selfcheck alone, all of
+# them. Otherwise the ones something reaches, starting from the roots:
+# every gap (the entry stub and the asm runtime stubs live in gaps), the
+# functions the finish passes look up by name, 'export' and '@used', and
+# every code address held in the data segment by a cell that is not
+# private to one function. From there each kept segment's sites say what
+# it refers to. rlc_queue holds the kept segments whose sites are still
+# to be read.
+char* rlc_queue
+int rlc_queued
+# Why each kept segment was kept, for --dce-report: the segment that
+# referred to it first, or one of the codes below. rlc_from is the
+# reason the keeps being made right now carry.
+char* rlc_why
+int rlc_from
+const int rlc_why_always = -1   # a gap, a function whose end was never marked, or nothing is being dropped
+const int rlc_why_entry = -2    # the entry point and what its thunks call
+const int rlc_why_marked = -3   # 'export' or '@used'
+const int rlc_why_data = -4     # its address is held in the data segment
+
+
+void rlc_keep(int s):
+	if (rlc_live[s] || rlc_segment_is_pad(s)): return
+	rlc_live[s] = 1
+	rlc_set(rlc_why, s, rlc_from)
+	rlc_set(rlc_queue, rlc_queued, s)
+	rlc_queued = rlc_queued + 1
+
+
+void rlc_keep_addr(int vaddr):
+	if (rlc_in_text(vaddr)): rlc_keep(rlc_segment_at(vaddr - code_offset))
+
+
+void rlc_keep_symbol(int t):
+	if (table[t + 1] == 'D'): rlc_keep_addr(sym_value_at(t))
+
+
+void rlc_keep_name(char* name):
+	int t = sym_lookup(name)
+	if (t >= 0): rlc_keep_symbol(t)
+
+
+# Keep what the sites of segment s refer to. Its bytes are still where
+# they were emitted.
+void rlc_follow_sites(int s):
+	int end = rlc_get(rlc_start, s + 1)
+	int i = rlc_get(rlc_site_index, s)
+	int pos = rlc_get(rlc_site_base, s)
+	while (i < reloc_site_count):
+		int entry = load_int16(reloc_sites + i * 2)
+		pos = pos + (entry >> 2)
+		if (pos >= end): return
+		int kind = entry & 3
+		# A call whose target is outside the text is an unpatched chain
+		# link (rlc_fix_sites): it calls nothing.
+		if (kind != reloc_site_filler): rlc_keep_addr(rlc_site_target(code + pos, pos, kind))
+		i = i + 1
+
+
+# Code addresses the data segment holds.
+void rlc_keep_data_targets():
+	for r in range(rebase_count):
+		int cell = load_i(rebase_table + r * 8, 8)
+		int at = cell - data_offset
+		if ((at < 0) || (at + word_size > datapos)): continue
+		int value = load_i(data + at, word_size)
+		if (rlc_in_text(value) && (rlc_private_owner(cell) < 0)): rlc_keep_addr(value)
+
+
 void rlc_choose():
+	for s in range(rlc_count): rlc_live[s] = 0
+	rlc_queue = cast(char*, malloc((rlc_count + 1) * 4))
+	rlc_why = cast(char*, malloc((rlc_count + 1) * 4))
+	rlc_queued = 0
+	rlc_from = rlc_why_always
 	for s in range(rlc_count):
-		rlc_live[s] = 1
-		if (rlc_segment_is_pad(s)): rlc_live[s] = 0
+		int e = rlc_get(rlc_extent, s)
+		if (reloc_dce == 0): rlc_keep(s)
+		else if (e < 0): rlc_keep(s)
+		else if (reloc_extent_field(e, 2) & reloc_extent_root): rlc_keep(s)
+	if (reloc_dce):
+		# The entry (code_generator/image.w, entry_symbol) and what the
+		# entry thunks call (code_generator/elf_32.w)
+		rlc_from = rlc_why_entry
+		rlc_keep_name(c"main")
+		rlc_keep_name(c"_main")
+		rlc_keep_name(c"__w_crash_install")
+		rlc_keep_name(c"__w_tls_set")
+		rlc_from = rlc_why_marked
+		for i in range(reloc_root_count): rlc_keep_symbol(load_int32(reloc_root_symbols + i * 4))
+		rlc_from = rlc_why_data
+		rlc_keep_data_targets()
+	int done = 0
+	while (done < rlc_queued):
+		rlc_from = rlc_get(rlc_queue, done)
+		rlc_follow_sites(rlc_from)
+		done = done + 1
+	free(rlc_queue)
+
+
+# The name of the function segment s is.
+char* rlc_segment_name(int s):
+	int e = rlc_get(rlc_extent, s)
+	if (e < 0): return c"(code outside any function)"
+	char* name = sym_record_name(reloc_extent_field(e, 3))
+	if (name == 0): return c"(unnamed)"
+	return name
+
+
+# --dce-report: one line a function, in code order. A kept function's
+# line says what kept it: the first function found to refer to it, or
+# the kind of root it is.
+void rlc_report():
+	for s in range(rlc_count):
+		if ((rlc_get(rlc_extent, s) < 0) || rlc_segment_is_pad(s)): continue
+		if (rlc_live[s]): print_error(c"dce: kept ")
+		else: print_error(c"dce: dropped ")
+		print_error(itoa(rlc_get(rlc_start, s + 1) - rlc_get(rlc_start, s)))
+		print_error(c" ")
+		print_error(rlc_segment_name(s))
+		if (rlc_live[s]):
+			int why = rlc_get(rlc_why, s)
+			print_error(c" <- ")
+			if (why >= 0): print_error(rlc_segment_name(why))
+			else if (why == rlc_why_entry): print_error(c"(the entry point)")
+			else if (why == rlc_why_marked): print_error(c"(export or @used)")
+			else if (why == rlc_why_data): print_error(c"(an address held in data)")
+			else: print_error(c"(always kept)")
+		print_error(c"\x0a")
 
 
 # Step 3: new positions. A gap keeps its position modulo 16 (whatever
 # alignment its bytes were given holds), and so does a function that
-# holds a loop head --profile-use aligned.
+# holds a loop head --profile-use aligned or a label an asm_native
+# template aligned (reloc_keep_alignment).
 void rlc_layout():
 	int cursor = 0
 	for s in range(rlc_count):
@@ -333,19 +485,6 @@ void rlc_remap_debug():
 		if (rlc_dropped(at) == 0): dwarf_leaves[l * 2 + 1] = rlc_map_pos(at)
 
 
-# The extent a data cell is private to (reloc_note_private_cell), or -1.
-int rlc_private_owner(int cell):
-	int lo = 0
-	int hi = reloc_private_count - 1
-	while (lo <= hi):
-		int mid = (lo + hi) >> 1
-		int at = load_int32(reloc_private_cells + mid * 8)
-		if (at == cell): return load_int32(reloc_private_cells + mid * 8 + 4)
-		if (at < cell): lo = mid + 1
-		else: hi = mid - 1
-	return -1
-
-
 int rlc_extent_dropped(int e):
 	return rlc_dropped(reloc_extent_field(e, 0))
 
@@ -398,6 +537,7 @@ void rlc_free():
 	free(rlc_live)
 	free(rlc_site_index)
 	free(rlc_site_base)
+	free(rlc_block)
 
 
 # Lay the program out again. Collection stops here: what the finish
@@ -409,9 +549,12 @@ void reloc_apply():
 	if (reloc_extent_count == 0): return
 	rlc_old_end = codepos
 	rlc_build_segments()
+	rlc_index_blocks()
 	rlc_index_sites()
 	rlc_choose()
 	rlc_count_functions()
+	if (reloc_report): rlc_report()
+	free(rlc_why)
 	rlc_layout()
 	int changed = 0
 	for s in range(rlc_count):

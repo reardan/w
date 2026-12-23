@@ -2034,3 +2034,44 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   of a bare type parameter (the way a borrowed bare parameter is
   skipped already, `generic_check_needs_record`), or report the probe's
   failure as a note that names the probe.
+## Build-runner friction met during the dead-function work (2026-12-23, #939)
+
+- **`./wbuild --help` is an unknown target.** `wexec: error: unknown
+  target --help` is all it prints; the flags (`--keep-going`,
+  `--no-cache`, `--list`, `--explain-cache`) are only in the comments of
+  `wbuild` and `tools/wexec.w`. Direction: `--help`/`-h` prints them.
+- **A `# wbuild: step=` can only require output, not forbid it.** A step
+  takes `expect_stdout=`/`expect_stderr=`, but there is no
+  `reject_stdout=`, so "this symbol is not in the image" cannot be
+  asserted on `bin/wv2 inspect --symbols` output. `dead_function_test`
+  reads its own symbol table at run time instead. Direction: give steps
+  the `reject_*` fields `bin/wfixture` already has.
+- **`# wbuild:` lines move the line numbers a test asserts.** Adding a
+  step to a test that checks `stack_trace_line` exactly shifted every
+  expectation. `dead_function_test` keeps the expected line in a `const`
+  beside the function. Direction: nothing to change in the tools; worth
+  a sentence where the directives are documented.
+- **A single-architecture test cannot carry extra steps.** `# wbuild:
+  arch_only=x64` together with `step=` fails manifest generation
+  (`'step=' needs a generated default-arch target`), and the failure
+  only shows when a generated target is asked for: `./wbuild build
+  verify verify_x64` printed the error, fell back to
+  `build.base.json`'s targets and still ended `wexec: OK`.
+  `dead_function_align_test` dropped its `--no-dce` and `--no-pie`
+  variants for that reason. Direction: let `step=` attach to the one
+  target an `arch_only=` source yields, and make a failed generation
+  fail the run even when every requested target is a base target.
+- **`wtest changed` output cannot be handed to `./wbuild` as it is.**
+  For a compiler-tree diff it printed 157 names: the umbrellas, but also
+  host-only umbrellas (`tests_android`, on which `wexec` refuses the
+  whole run before starting anything) and hand-run targets that
+  `build.base.json` lists under `no_umbrella` because they rewrite the
+  checkout (`update_win`, `mermaid_corpus_update`, `grammars_refresh`).
+  The run that worked was the umbrellas this host can execute, picked by
+  hand. Direction: `wtest changed` leaves out `no_umbrella` targets and
+  the umbrellas the current host cannot run (or prints them on stderr
+  as skipped), so that `./wbuild test_changed` and a copy-paste agree.
+- **Running `tests` rewrites a tracked file.**
+  `tools/__pycache__/javascript_compatibility.cpython-313.pyc` shows as
+  modified after every full run and has to be restored before a commit.
+  Direction: untrack it and ignore `__pycache__/`.

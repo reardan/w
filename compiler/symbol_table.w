@@ -1315,9 +1315,11 @@ int emit_string_table():
 		char* sym = table + t
 		n = strlen(table + t)
 		t = t + n
-		emit(n + 1, sym)
+		# 'X': a function the layout pass dropped (compiler/relocate.w)
+		if (table[t + 1] != 'X'):
+			emit(n + 1, sym)
+			count = count + 1
 		t = next_token(t)
-		count = count + 1
 
 	return count
 
@@ -1335,6 +1337,10 @@ int emit_symbol_table():
 		t = t + n
 
 		int visibility = table[t + 1]
+		if (visibility == 'X'):
+			# dropped with its code: emit_string_table left its name out
+			t = next_token(t)
+			continue
 		int binding = 1  /* global by default */
 		if (visibility != 'D'): binding = 0
 		int symtype = table[t + 10]

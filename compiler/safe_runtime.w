@@ -86,7 +86,11 @@ char* safe_runtime_digest(char* path):
 	# by the same st_base check. st_write_frame looks a pc inside a
 	# function's prologue up at its first statement: one more read of the
 	# entry bytes st_prologue_len already reads for the unwinder.
-	if (ends_with(path, c"/lib/stack_trace.w")): return c"2b322052ab7e0247a753328a71dbd390d2e30a27a3002757b0f23db3bae2b3e6"
+	# st_page_readable's one-byte mincore result goes to a static cell
+	# instead of a 16-byte malloc: one allocation fewer, same bound, and
+	# the default crash report no longer keeps the allocator in an image
+	# that does not use it (docs/projects/dead_functions.md).
+	if (ends_with(path, c"/lib/stack_trace.w")): return c"544d8e8a0a5411b20245072eb35c3f23eece8c19774b6aefba6fbd8a04647654"
 	# The default crash report (W0.2), installed by the entry stub: one
 	# 17-page mmap kept for the process (handler buffers and the alternate
 	# signal stack), no malloc, and no entry point a program calls.

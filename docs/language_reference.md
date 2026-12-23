@@ -174,7 +174,7 @@ inside a function body is computed at runtime and is not checked.
 | Type alias | `type size_t = uint` | Transparent. |
 | Operator overload | `vec3 operator+(vec3 a, vec3 b):`, `bool operator<(point a, point b):`, `bool operator==(point a, point b):` | At least one struct (or union) value operand. The definable spellings are `+ - * / %`, `<` and `==`; a comparison definition returns `bool`. `>`, `<=` and `>=` are derived from `operator<` (`a > b` calls `operator<(b, a)`) and `!=` from `operator==`, and cannot be defined separately. `list.sort()`/`sorted()` order struct elements with their `operator<` ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
-| Wasm export | `export int f(...)` | Accepted and ignored on native targets. In a `module private` file `export` has its other meaning (the name stays visible to importers) and is not a host export ([namespaces.md](projects/namespaces.md#export-two-meanings-kept-apart)). |
+| Wasm export | `export int f(...)` | On native targets it only keeps the function in an executable that drops unreached functions ([dead_functions.md](projects/dead_functions.md)). In a `module private` file `export` has its other meaning (the name stays visible to importers) and is not a host export ([namespaces.md](projects/namespaces.md#export-two-meanings-kept-apart)). |
 
 Initial values:
 

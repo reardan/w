@@ -394,6 +394,12 @@ Implemented and covered by tests:
   that return, `defer`, `goto`, `raw_asm`, f-strings or `yield` stay
   calls, and a breakpoint on an inlined callee is reached only through
   its out-of-line body.
+  An x86 or x64 Linux executable holds only the functions something
+  reaches: after the last function is compiled the image is laid out
+  again from relocation records without the others
+  (`docs/projects/dead_functions.md`). `export` and `@used` keep a
+  function nothing refers to, `--no-dce`/`-O0` keeps them all, and
+  `--dce-report` lists what kept each one.
 - Modules: `import dotted.path` maps to `dotted/path.w`; the reserved
   `__arch__` path segment resolves to `x86` or `x64` per target;
   `__word_size__` is a compile-time constant (4 or 8).
@@ -496,8 +502,11 @@ Toolchain beyond the compiler:
   sees is unchanged (139 for SIGSEGV, 136 for SIGFPE, 132 for SIGILL,
   135 for SIGBUS) and core dumps still follow `RLIMIT_CORE`. A stack
   overflow is reported from an alternate signal stack, with the repeated
-  call site folded into one line. It costs about 3.2 KB per executable
-  and six system calls at start-up (one `mmap`, one `sigaltstack`, four
+  call site folded into one line. It is what keeps the stack-trace
+  reader in a program that does not otherwise use it: about 25 KB of an
+  x86 executable and 33 KB of an x64 one, code and the tables that
+  describe it (`docs/projects/dead_functions.md`), and six system
+  calls at start-up (one `mmap`, one `sigaltstack`, four
   `rt_sigaction`). Compile with `--no-crash-handler` to leave it out, or
   set `W_CRASH_TRACE=0` to switch it off for one run; a program that
   installs its own handlers replaces it. `lib/crash.w`'s

@@ -21,8 +21,10 @@
 # @section, @align and the weak binding take effect in --emit=obj
 # objects; elsewhere they are accepted and ignored, like 'export' on a
 # native executable. @alias works everywhere: the declared name is a
-# second W name for the target's definition. @used is accepted for
-# compatibility: W never drops an unreferenced function or global.
+# second W name for the target's definition. @used keeps a function
+# that nothing refers to in an executable whose unreferenced functions
+# are dropped (docs/projects/dead_functions.md); a global is never
+# dropped, so there it changes nothing.
 #
 # This file is compiled by the committed seed: only seed-understood
 # syntax here.
@@ -118,6 +120,8 @@ void object_attributes_extern(char* import_name):
 # for a definition, spans the code buffer offsets [start, end).
 void object_attributes_function(int t, char* name, int start, int end):
 	if (attribute_count == 0): return
+	# '@used': the function stays even when nothing refers to it
+	if (attribute_used && reloc_mode): reloc_note_root(t)
 	if (attribute_alias != 0):
 		if (end > start): error(c"an '@alias' declaration has no body")
 		object_note_alias(t, name, attribute_alias, 1)

@@ -85,7 +85,8 @@ one (debugger/attach.w). Passing the program's source as well lets attach
 mode symbolize addresses; without it, attach runs in raw-address mode.
 The recompile that builds the tables must match the binary: a binary
 built with --inline needs `wdbg --inline --attach <pid> file.w`, one
-built with --no-inline `wdbg --no-inline --attach <pid> file.w` (and a
+built with --no-inline `wdbg --no-inline --attach <pid> file.w`, one
+built with --no-dce `wdbg --no-dce --attach <pid> file.w` (and a
 breakpoint on a small callee of an inlining binary -- tiny leaves are
 inlined by default -- is reached only through the out-of-line body,
 since its calls were emitted in place).
@@ -1257,6 +1258,10 @@ void wdbg_attach_compile(char* target, int pid):
 	if (with_inline): n = n + 1
 	int without_inline = args_has_flag(c"no-inline")
 	if (without_inline): n = n + 1
+	# and one built with --no-dce still holds the functions nothing
+	# reaches, at the addresses they were emitted at
+	int without_dce = args_has_flag(c"no-dce")
+	if (without_dce): n = n + 1
 	# Likewise a binary built with --no-crash-handler: its image has no
 	# default crash report (lib/crash_default.w) and no entry thunk.
 	int without_crash_handler = args_has_bool_flag(c"no-crash-handler")
@@ -1295,6 +1300,9 @@ void wdbg_attach_compile(char* target, int pid):
 		idx = idx + 1
 	if (without_inline):
 		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-inline"))
+		idx = idx + 1
+	if (without_dce):
+		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-dce"))
 		idx = idx + 1
 	if (without_crash_handler):
 		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-crash-handler"))
@@ -1348,7 +1356,7 @@ int wdbg_main(int argc, int argv):
 
 	if (target == 0):
 		println2(c"usage: wdbg <file.w> [--break_start] [--break_end] [--streaming] [--ast-emit-retained]")
-		println2(c"   or: wdbg [--inline|--no-inline] [--no-crash-handler] --attach <pid> [file.w]")
+		println2(c"   or: wdbg [--inline|--no-inline] [--no-dce] [--no-crash-handler] --attach <pid> [file.w]")
 		exit(1)
 
 	# The in-process model (repl/core.w's repl_inprocess_setup): the

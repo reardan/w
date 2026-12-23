@@ -128,9 +128,11 @@ void fail_banner(int timed_out, char* desc):
 
 
 # Fixed wdbg argv: <dbg> --attach <pid> [src]. A target built with
-# --no-crash-handler is recompiled the same way when wdbg is told.
+# --no-crash-handler or --no-dce is recompiled the same way when wdbg is
+# told.
 int pie_test_mode
 int nohandler_test_mode
+int nodce_test_mode
 
 
 char** wdbg_argv(char* dbg, int pid, char* src):
@@ -141,6 +143,7 @@ char** wdbg_argv(char* dbg, int pid, char* src):
 	if (src != 0): strv_set(argv, 3, src)
 	if (pie_test_mode): strv_set(argv, 4, c"--pie")
 	if (nohandler_test_mode): strv_set(argv, 4, c"--no-crash-handler")
+	if (nodce_test_mode): strv_set(argv, 4, c"--no-dce")
 	return argv
 
 
@@ -450,6 +453,7 @@ void run_detach_case(char* prefix, char* dbg, char* fixture):
 void exec_case(attach_case* c):
 	pie_test_mode = index_of(c.fixture, c"_pie") >= 0
 	nohandler_test_mode = index_of(c.fixture, c"_nohandler") >= 0
+	nodce_test_mode = index_of(c.fixture, c"_nodce") >= 0
 	if (c.kind == 0):
 		check_contains(c.desc, run_attach(c.dbg, c.fixture, c.src, c.commands, c.want_stderr), c.expect)
 	else:
@@ -803,6 +807,10 @@ int main(int argc, char** argv):
 	run_case_on(c"x64: continue to natural exit", WDBG64, FINITE_BIN64, FINITE_SRC, c"c\ndetach\n", c"process exited with code")
 
 	add_case(0, c"--no-crash-handler target: symbols and breakpoint", WDBG, c"bin/attach_target_nohandler", FIXTURE_SRC, c"b bump\nc\nbt\nkill\n", c"main (")
+	# The default targets above have their unreached functions dropped and
+	# wdbg's recompile drops the same ones; a --no-dce image keeps them
+	# all, at other addresses, and validates only when wdbg is told.
+	add_case(0, c"--no-dce target: symbols and breakpoint", WDBG64, c"bin/attach_target_nodce", FIXTURE_SRC, c"b bump\nc\nbt\nkill\n", c"main (")
 	# bin/attach_target64 above is position-independent (the x64 default) and
 	# wdbg64 is given no flag for it: it reads the kind of image from the
 	# target's ELF header. The --no-pie twin proves the other direction, and

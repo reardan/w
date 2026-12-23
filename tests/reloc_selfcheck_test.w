@@ -11,6 +11,14 @@
 # wbuild: step="bin/wv2 x64 --no-pie --reloc-selfcheck tests/reloc_selfcheck_test.w -o bin/reloc_selfcheck_moved_nopie"
 # wbuild: step="cmp bin/reloc_selfcheck_plain_nopie bin/reloc_selfcheck_moved_nopie"
 # wbuild: step="bin/reloc_selfcheck_moved_nopie"
+# wbuild: step="bin/wv2 x86 --no-dce tests/reloc_selfcheck_test.w -o bin/reloc_selfcheck_plain_kept"
+# wbuild: step="bin/wv2 x86 --no-dce --reloc-selfcheck tests/reloc_selfcheck_test.w -o bin/reloc_selfcheck_moved_kept"
+# wbuild: step="cmp bin/reloc_selfcheck_plain_kept bin/reloc_selfcheck_moved_kept"
+# wbuild: step="bin/reloc_selfcheck_moved_kept"
+# wbuild: step="bin/wv2 x64 --no-dce tests/reloc_selfcheck_test.w -o bin/reloc_selfcheck_plain_kept_64"
+# wbuild: step="bin/wv2 x64 --no-dce --reloc-selfcheck tests/reloc_selfcheck_test.w -o bin/reloc_selfcheck_moved_kept_64"
+# wbuild: step="cmp bin/reloc_selfcheck_plain_kept_64 bin/reloc_selfcheck_moved_kept_64"
+# wbuild: step="bin/reloc_selfcheck_moved_kept_64"
 # wbuild: step="bin/wv2 x86 --stats w.w -o bin/reloc_selfcheck_w"
 # wbuild: step="bin/wv2 x86 --stats --reloc-selfcheck w.w -o bin/reloc_selfcheck_w_moved" expect_stderr="Functions laid out: kept "
 # wbuild: step="cmp bin/reloc_selfcheck_w bin/reloc_selfcheck_w_moved"
@@ -32,7 +40,9 @@ address taken, a pointer kept in data, a row of a debugging table) would
 still hold the padded address and show up as a difference. The steps
 above compare the two images for this program and for the compiler
 itself, on x86 and x64 (position independent and --no-pie), and run the
-moved programs.
+moved programs. The plain compile drops the functions nothing reaches
+(unit C3), so those pairs cover dropping as well as moving; the --no-dce
+pairs compare against an image written with no records at all.
 
 The program holds one of each kind of reference: direct calls forward
 and backward, a call the compiler emits before it has seen the

@@ -370,6 +370,8 @@ void dw_address(int position):
 
 void dw_subprogram_emit(int f):
 	int record = f * dwarf_func_stride
+	# dropped by the layout pass (compiler/relocate.w)
+	if (dwarf_funcs[record + 1] < 0): return
 	int symbol = dwarf_funcs[record]
 	int arg_words = dwarf_funcs[record + 4]
 	int return_type = load_int(table + symbol + 6)
@@ -526,6 +528,8 @@ void dwarf_frame_emit():
 		int start = dwarf_funcs[record + 1]
 		int body = dwarf_funcs[record + 2]
 		int end = dwarf_funcs[record + 3]
+		# dropped by the layout pass (compiler/relocate.w)
+		if (start < 0): continue
 		int fde = codepos
 		emit_int32(0) /* length, patched */
 		emit_int32(0) /* CIE_pointer: the CIE opens .debug_frame */

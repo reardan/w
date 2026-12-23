@@ -123,6 +123,8 @@ void generator_function_definition(int current_symbol):
 		pointer_indirection = 0
 		if (ast_expressions_mode >= 2): ast_function_body(current_symbol, function_start, ast_function_generator, 0, 0, 0, 0)
 		else:
+			# a generator body has no prologue: its extent opens here
+			if (reloc_mode): reloc_function_begin(current_symbol)
 			sym_define_global(current_symbol)
 			profile_generator_enter(current_symbol, last_global_declaration)   # P1: --profile-generate
 			current_function_symbol = current_symbol
@@ -137,6 +139,7 @@ void generator_function_definition(int current_symbol):
 			# Falling off the end finishes the generator; __w_gen_return
 			# switches back to the consumer and never returns
 			emit_generator_finish_call()
+			if (reloc_mode): reloc_function_end()
 			in_generator_body = 0
 			save_int(table + current_symbol + 14, codepos - function_start)
 
