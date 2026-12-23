@@ -64,6 +64,7 @@ rt_sigaction note in lib/__arch__/x64/syscalls.w).
 */
 import lib.lib
 import lib.env
+import lib.__arch__.pipe_write
 import structures.string
 
 const int process_status_running = -1000
@@ -770,6 +771,16 @@ int process_pollfd_revents(char* fds, int i):
 	return load_int16(fds + i * 8 + 6)
 
 
+# write() to the child's stdin pipe. A child that closed its end (it
+# exited, or never reads stdin) makes this fail with -32 (EPIPE); on
+# Linux it cannot raise the SIGPIPE that would kill this process
+# (lib/pipe_write_linux.w). On the other targets it is a plain write,
+# and process_run's poll check below is what avoids the write to a pipe
+# that is already closed.
+int process_write_stdin(int fd, char* data, int length):
+	return pipe_write_quiet(fd, data, length)
+
+
 struct process_capture:
 	char* data
 	int length
@@ -997,12 +1008,19 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 			stderr_open = 0
 		else:
 			if (stdin_slot >= 0):
-				if (process_pollfd_revents(fds, stdin_slot) != 0):
+				int stdin_events = process_pollfd_revents(fds, stdin_slot)
+				if ((stdin_events & 24) != 0):
+					# POLLERR (8), or POLLHUP (16) where the kernel
+					# reports it on a write end: the child closed its
+					# stdin or exited without reading it. The rest of
+					# the input has nowhere to go.
+					process_close_stdin(p)
+				else if (stdin_events != 0):
 					# POLLOUT guarantees PIPE_BUF (4096) writable
 					# bytes, so a bounded write cannot block.
 					int chunk = stdin_length - stdin_offset
 					if (chunk > 4096): chunk = 4096
-					int written = write(p.stdin_fd, stdin_text + stdin_offset, chunk)
+					int written = process_write_stdin(p.stdin_fd, stdin_text + stdin_offset, chunk)
 					if (written > 0): stdin_offset = stdin_offset + written
 					if ((written < 0) || (stdin_offset >= stdin_length)): process_close_stdin(p)
 			if (stdout_slot >= 0):
