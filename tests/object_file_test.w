@@ -338,6 +338,30 @@ void test_object_freestanding_div_trap():
 	free(object)
 
 
+# A failed overflow check (K2, --overflow=trap) in a freestanding object
+# stops on the same ud2; an object that defines the check's helper above
+# the arithmetic gets a call to it instead.
+void test_object_freestanding_overflow_trap():
+	object_write(c"overflow.w", c"export int total(int a, int b):\n\treturn a + b\n")
+	char* object = object_path(c"overflow.o")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", c"--overflow=trap", object_path(c"overflow.w"), c"-o", object)
+	object_write(c"overflow.c", c"#include <limits.h>\nlong total(long, long);\nint main(int argc, char** argv) {\n\tif (total(40, argc + 1) != 42) return 3;\n\treturn (int)total(LONG_MAX, argc);\n}\n")
+	char* exe = object_path(c"overflow_host")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"overflow.c")), strjoin(c" ", object))))
+	char* status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=132")
+	free(status)
+	object_write(c"overflow_own.w", c"extern void c_overflow_trap()\nvoid __w_overflow_trap_add():\n\tc_overflow_trap()\nexport int total(int a, int b):\n\treturn a + b\n")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", c"--overflow=trap", object_path(c"overflow_own.w"), c"-o", object)
+	object_write(c"overflow_own.c", c"#include <limits.h>\n#include <stdlib.h>\nlong total(long, long);\nvoid c_overflow_trap(void) { exit(43); }\nint main(int argc, char** argv) { return (int)total(LONG_MAX, argc); }\n")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"overflow_own.c")), strjoin(c" ", object))))
+	status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=43")
+	free(status)
+	free(exe)
+	free(object)
+
+
 # Address initializers (grammar/program.w) name a global variable, a
 # function or a c"..." literal and need a word to hold the address.
 void test_global_address_initializer_rejections():

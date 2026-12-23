@@ -26,7 +26,7 @@ import lib.memory
 import code_generator.integer
 
 
-int sha256_mask32():
+int sha256_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -48,7 +48,7 @@ int sha256_xor(int a, int b):
 
 # Logical shift right of a 32-bit word: mask away the (arithmetic) sign
 # copies a 32-bit host would shift in from bit 31.
-int sha256_shr(int x, int n):
+int sha256_shr(int x, int n): # overflow: wrap ((1 << 31) - 1 in a 32-bit word)
 	return (x >> n) & ((1 << (32 - n)) - 1)
 
 

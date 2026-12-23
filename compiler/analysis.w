@@ -87,6 +87,7 @@ struct analysis_state:
 	int contract_scope
 	char* contract_function
 	int contract_body_pending
+	int overflow_mode
 	int in_generator_body
 	int in_gpu_for_body
 	int device_symbol_base

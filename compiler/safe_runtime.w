@@ -43,7 +43,7 @@ char* safe_runtime_digest(char* path):
 	# GENERIC_READ spelled cast(int, 2147483648) (same bit pattern) so the
 	# decimal-literal wrap warning stays quiet; no contract change.
 	if (ends_with(path, c"/lib/__arch__/win64/syscalls.w")): return c"e3dcb6062ef9f7182de7df643bc62b73364f9b9014c163a44d63342ea55e80fb"
-	if (ends_with(path, c"/code_generator/integer.w")): return c"fc29beab52cc9fc74d3db3e3bcdc99e299514b590ce1450626270e924f594bbb"
+	if (ends_with(path, c"/code_generator/integer.w")): return c"27d1c7457ebb2680a7b2d01cb6724cc61fb7d679b2d6223a239a229f61889a2d"
 	if (ends_with(path, c"/lib/__arch__/x64/android.w")): return c"c3dedd9815d6a3b7af6d035889328b6028af988db1caac5b10e6beba63413ee3"
 	if (ends_with(path, c"/lib/__arch__/x64/context.w")): return c"ee3c5d5dc3c91bc1b7c13cf690bf1da4eda806216ee600b2981d5fe793fda032"
 	if (ends_with(path, c"/lib/__arch__/x64/syscalls.w")): return c"acd91dabd567bd150ef64d210e56c81ed49a09bbbd115b9831784165912bcedc"
@@ -102,12 +102,15 @@ char* safe_runtime_digest(char* path):
 	# and index accesses stay below used / capacity, and the entry points
 	# keep their signatures and contracts (value addresses stay valid until
 	# the next insertion rebuilds the table, as before).
-	if (ends_with(path, c"/structures/hash_table.w")): return c"9bc166c4ae6dc4ffc6f5c51bdadeac4f96c24cb8204343cbf2a28764158afc16"
+	if (ends_with(path, c"/structures/hash_table.w")): return c"244f7ebb2746dde273faf837e29966dcd0fba49fccec2a5b05558a39d77cfd6f"
 	if (ends_with(path, c"/structures/prelude.w")): return c"f31e10b8d3101e7087b15f61307bfafd3a3ab8af534ccc91d1a1d73151786867"
 	# K3 adds __w_div_trap beside __w_bounds_trap: it prints a fixed
 	# message and the stack trace and exits, takes no arguments, and
 	# allocates and stores nothing; every other entry point is unchanged.
 	# K1 adds __w_contract_trap beside it: the same shape, with the
 	# report passed in as a C string the compiler built.
-	if (ends_with(path, c"/structures/w_list.w")): return c"f4b4a40b6d82e3a4dad19f2838339be189faea8fc8c892a8196e793b9d3aa1ab"
+	# K2 adds the seven __w_overflow_trap_* helpers, each a fixed message
+	# in the shape of __w_div_trap, and rewrites three (1 << (bits-1)) - 1
+	# bounds as ~(1 << (bits-1)) so they do not overflow.
+	if (ends_with(path, c"/structures/w_list.w")): return c"380fcfaa3afaef21c5fb7a9b45a0aed267d6ca75a575d06b6b26f93199049f1f"
 	return 0

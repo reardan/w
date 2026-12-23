@@ -96,7 +96,7 @@ int cpp_expr_hex_value(int c):
 
 
 # Integer constants: decimal, hex, octal; integer suffixes are ignored.
-int cpp_expr_parse_number(char* text):
+int cpp_expr_parse_number(char* text): # overflow: wrap (C literal digits wrap in the host word)
 	int base = 10
 	int i = 0
 	if (text[0] == '0'):

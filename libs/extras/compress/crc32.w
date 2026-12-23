@@ -42,7 +42,7 @@ import lib.memory
 # 0xFFFFFFFF, built without a literal token that has bit 31 set: identity
 # on the 32-bit target (h*h wraps to 0, so h*h-1 is -1, i.e. every bit
 # set), the same bit pattern as a non-negative int on x64.
-int crc32_mask32():
+int crc32_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

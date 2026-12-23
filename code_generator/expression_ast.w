@@ -226,6 +226,7 @@ void emit_ast_binary_tail(expression_ast* tree, int id):
 		return
 	if ((op == 'L') || (op == 'R')):
 		stack_pos = stack_pos - 1
+		overflow_arm_shift()
 		if (op == 'L'): alu_shl()
 		else if (type_is_unsigned_word(left_type)): alu_shr()
 		else: alu_sar()
@@ -262,6 +263,7 @@ void emit_ast_binary_tail(expression_ast* tree, int id):
 		return
 	if ((op == '+') || (op == '-') || (op == '*')):
 		pop_ebx_slot()
+		overflow_arm(left_type, right_type)
 		if (op == '+'): alu_add()
 		else if (op == '-'): alu_sub()
 		else: alu_imul()
@@ -539,7 +541,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int argument = tree.left[id]
 		emit_expression_ast(tree, argument)
 		coerce(tree.high[id], promote(tree.result_type[argument]))
-		if (kind >= 7):
+		if ((kind >= 7) && (kind < 10)):
 			if (kind == 7): alu_popcount32()
 			else if (kind == 8): alu_clz32()
 			else: alu_ctz32()
@@ -562,6 +564,9 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		else:
 			pop_ebx_slot()
 			if (kind == 1): alu_mul_hi()
+			else if (kind == 10): alu_add()
+			else if (kind == 11): alu_sub()
+			else if (kind == 12): alu_imul()
 			else if (kind == 4): alu_shr32()
 			else if (kind == 5): alu_rotl32()
 			else: alu_rotr32()
@@ -1425,7 +1430,10 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int decay = tree.value[id]
 		if (decay == 1): promote_eax()
 		else if (decay == 2): be_br(h_join)
-		else if (yt != 3): coerce(yt, nt)
+		else if (yt != 3):
+			overflow_narrow_off = overflow_narrow_off + 1
+			coerce(yt, nt)
+			overflow_narrow_off = overflow_narrow_off - 1
 		be_ctrl_end(h_stub)
 		if (decay == 2): promote_eax()
 		be_ctrl_end(h_join)
@@ -1523,7 +1531,9 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		if (op == 'n'):
 			if (kind == 1): xor_eax_int32(1 << 31)
 			else if (kind == 2): btc_rax_63()
-			else: neg_eax()
+			else:
+				overflow_arm(left_type, 3)
+				neg_eax()
 		if (op == '~'): not_eax()
 		if (op == '!'): alu_test_set(0x94)
 		if (op == 'b'): alu_test_set(0x95)

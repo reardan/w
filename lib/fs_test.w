@@ -29,7 +29,7 @@ int fs_test_open_rw(char* path):
 # The largest word: 2^63 - 1 on x86-64, 2^31 - 1 on i386.
 int fs_test_word_max():
 	int top = 1 << (__word_size__ * 8 - 1)
-	return top - 1
+	return ~top
 
 
 void test_fs_positional_io_keeps_file_position():

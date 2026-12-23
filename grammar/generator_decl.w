@@ -114,6 +114,12 @@ void generator_function_definition(int current_symbol):
 	save_int(table + current_symbol + 22, param_count)
 	sym_set_generator(current_symbol)
 
+	# K2: '@wrapping' and '# overflow: wrap', as in function_definition
+	int outer_wrap_fn = overflow_wrap_fn
+	int outer_def_serial = overflow_def_serial
+	overflow_wrap_fn = attribute_wrapping
+	attribute_wrapping = 0
+	overflow_def_serial = token_serial
 	if (accept(c";")): effects_definition_prototype()
 	else:
 		# The hidden self parameter sits just above the return-address
@@ -141,6 +147,8 @@ void generator_function_definition(int current_symbol):
 			in_generator_body = 0
 			save_int(table + current_symbol + 14, codepos - function_start)
 		effects_definition_end(0)
+	overflow_wrap_fn = outer_wrap_fn
+	overflow_def_serial = outer_def_serial
 
 	table_pos = n
 

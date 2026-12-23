@@ -56,6 +56,11 @@ int attribute_must_use
 char* attribute_must_use_reason
 int attribute_must_use_line
 int attribute_must_use_column
+# '@wrapping' (K2, docs/projects/overflow_trap.md): the function
+# definition that follows keeps wraparound arithmetic under
+# --overflow=trap. It sets attribute_wrapping (compiler/tokenizer.w)
+# and is not counted in attribute_count: it is no object attribute, and
+# function_definition (grammar/program.w) takes it.
 
 
 # A "..." (or c"...") argument; returns a fresh copy.
@@ -86,6 +91,7 @@ int effect_mark_named(char* name):
 # set; returns the number parsed.
 int object_attributes_parse():
 	attribute_count = 0
+	attribute_wrapping = 0
 	attribute_section = 0
 	attribute_weak = 0
 	attribute_used = 0
@@ -124,6 +130,9 @@ int object_attributes_parse():
 				attribute_must_use_reason = attribute_string_argument(name)
 				expect(c")")
 		else if (strcmp(name, c"weak") == 0): attribute_weak = 1
+		else if (strcmp(name, c"wrapping") == 0):
+			attribute_wrapping = 1
+			attribute_count = attribute_count - 1
 		else if (strcmp(name, c"used") == 0): attribute_used = 1
 		else if (effect_mark_named(name)):
 			effects_pending_marks = effects_pending_marks | effect_mark_named(name)
@@ -159,6 +168,9 @@ void object_attributes_generic(int def):
 
 
 void object_attributes_unconsumed():
+	if (attribute_wrapping):
+		attribute_wrapping = 0
+		error(c"'@wrapping' must precede a function definition")
 	if (attribute_count):
 		attribute_count = 0
 		error(c"attributes must precede a function, global or extern declaration")

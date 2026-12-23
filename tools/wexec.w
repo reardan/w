@@ -734,6 +734,11 @@ char* wexec_cache_key(char* name, json_value* target):
 	char* definition = json_stringify(target)
 	deps_hash_cstr(&h, definition)
 	free(definition)
+	# $W_FLAGS changes what every compile step builds (compiler/cli.w,
+	# compile_env_flags), so a set value is part of every key: a build
+	# made under it is never taken for a plain one, or the reverse.
+	char* env_flags = env_get(c"W_FLAGS")
+	if ((env_flags != 0) && (env_flags[0] != 0)): deps_hash_cstr(&h, env_flags)
 
 	json_value* deps = jfield_array(target, c"deps")
 	if (deps != 0):

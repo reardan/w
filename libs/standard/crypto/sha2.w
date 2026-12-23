@@ -132,7 +132,7 @@ int whash_state_words(int alg):
 # r[0] = hi, r[1] = lo of the pair sum r + (bh, bl), both masked. The low
 # word is added in 16-bit halves: every partial sum stays below 2^17, so
 # the carry into the high word is exact on a 32-bit target.
-void sha2_add64(int* r, int bh, int bl):
+void sha2_add64(int* r, int bh, int bl): # overflow: wrap (32-bit modular arithmetic)
 	int mask = sha256_mask32()
 	int lo0 = (r[1] & 0xffff) + (bl & 0xffff)
 	int lo1 = sha256_shr(r[1], 16) + sha256_shr(bl, 16) + (lo0 >> 16)

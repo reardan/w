@@ -98,6 +98,56 @@ void __w_contract_trap(char* message):
 	exit(1)
 
 
+# Compiler-emitted overflow checks (--overflow=trap;
+# docs/projects/overflow_trap.md), one helper per kind of check so a
+# call site passes no argument: signed '+', '-', '*' and unary minus
+# whose result leaves the word, a computed value stored into a narrower
+# integer type that cannot hold it, a shift count that is negative or
+# not below the word's width, and the minimum value divided by -1.
+# Each prints its message and the stack trace and exits like the bounds
+# and division traps. Never return.
+void __w_overflow_trap_add():
+	__w_trap_cstr(c"integer overflow: add\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_sub():
+	__w_trap_cstr(c"integer overflow: subtract\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_mul():
+	__w_trap_cstr(c"integer overflow: multiply\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_neg():
+	__w_trap_cstr(c"integer overflow: negate\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_narrow():
+	__w_trap_cstr(c"integer overflow: value does not fit the destination type\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_shift():
+	__w_trap_cstr(c"integer overflow: shift count out of range\n")
+	print_stack_trace()
+	exit(1)
+
+
+void __w_overflow_trap_div():
+	__w_trap_cstr(c"integer overflow: division of the minimum value by -1\n")
+	print_stack_trace()
+	exit(1)
+
+
 # new type[count] with a negative or implausibly large element count
 # (grammar/unary_expression.w). Never returns.
 void __w_alloc_trap(int length, int limit):
@@ -136,7 +186,7 @@ void __w_size_overflow_trap(int a, char* op, int b):
 # Largest positive word (2^31 - 1 or 2^63 - 1), built at run time.
 int __w_word_max():
 	int top = 1 << (__word_size__ * 8 - 1)
-	return top - 1
+	return ~top
 
 
 # a * b for non-negative sizes; traps on a negative operand or overflow.
@@ -145,7 +195,7 @@ int __w_size_mul(int a, int b):
 	if (a == 0): return 0
 	# The word maximum is spelled inline rather than through
 	# __w_word_max(): these helpers sit on every container growth path.
-	if (b > ((1 << (__word_size__ * 8 - 1)) - 1) / a): __w_size_overflow_trap(a, c" * ", b)
+	if (b > (~(1 << (__word_size__ * 8 - 1))) / a): __w_size_overflow_trap(a, c" * ", b)
 	return a * b
 
 
@@ -153,7 +203,7 @@ int __w_size_mul(int a, int b):
 # With both operands non-negative the sum overflows the word exactly when
 # the wrapped two's-complement sum comes out negative, so one sign test
 # of a | b | sum covers both trap conditions.
-int __w_size_add(int a, int b):
+int __w_size_add(int a, int b): # overflow: wrap (the wrapped sum is the test)
 	int sum = a + b
 	if ((a | b | sum) < 0): __w_size_overflow_trap(a, c" + ", b)
 	return sum
@@ -162,7 +212,7 @@ int __w_size_add(int a, int b):
 # Growth target for a container holding capacity slots that needs at
 # least needed: double, unless doubling would overflow or fall short.
 int __w_grow_capacity(int capacity, int needed):
-	if (capacity > ((1 << (__word_size__ * 8 - 1)) - 1) / 2): return needed
+	if (capacity > (~(1 << (__word_size__ * 8 - 1))) / 2): return needed
 	int doubled = capacity * 2
 	if (doubled < needed): return needed
 	return doubled
@@ -233,7 +283,7 @@ char* __w_list_addr(__w_list* list, int index):
 	return list.items + i * list.element_size
 
 
-void __w_list_store_word(char* addr, int element_size, int value):
+void __w_list_store_word(char* addr, int element_size, int value): # overflow: wrap (stores the value's low bytes: a narrow element, a float32's bits)
 	if (element_size == 1): addr[0] = value
 	else if (element_size == 2):
 		int16* addr16 = cast(int16*, addr)

@@ -25,7 +25,7 @@ int sc_by_tens(int a, int b):
 	return a / 10 - b / 10
 
 
-int sc_mask32():
+int sc_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

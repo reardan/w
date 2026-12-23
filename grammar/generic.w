@@ -117,6 +117,9 @@ struct generic_def_record:
 	# 1 for a generic enum with payload variants (grammar/sum_type.w):
 	# instances parse its variant lines instead of struct fields
 	int sum_type
+	# K2: a generic function declared '@wrapping'; every instance keeps
+	# wraparound arithmetic under --overflow=trap
+	int wrapping
 
 
 list[generic_def_record] generic_defs
@@ -198,6 +201,7 @@ int generic_def_add(char* name, int kind, char* file_path, int offset, int line,
 	rec.column = column
 	rec.param_count = param_count
 	rec.param_names = param_names
+	rec.wrapping = 0
 	rec.signature_ast = 0
 	rec.source = -1
 	if (ast_retain_mode): rec.source = retained_source_find(file_path)
@@ -967,6 +971,8 @@ void generic_register_definition(int first_offset, int first_line, int first_col
 	int def = generic_def_add(fname, 0, strclone(filename), first_offset, first_line - 1, first_column - 1, n, params)
 	generic_registered_def = def
 	generic_defs[def].signature_ast = generic_signature_ast_capture_result(result)
+	generic_defs[def].wrapping = attribute_wrapping
+	attribute_wrapping = 0
 	# S2.3: a header whose lexing printed nothing may be walked instead
 	# of re-parsed (a re-parse would print it again)
 	# A constrained header is reparsed under its concrete substitution so
@@ -1748,6 +1754,7 @@ void generic_instantiate_function(int inst):
 	expect(c"(")
 	profile_use_definition_start = generic_def_offset(def)   # P2: --profile-use
 	effects_generic_instantiate(def)   # the definition's marks (compiler/effects.w)
+	attribute_wrapping = generic_defs[def].wrapping
 	function_definition(current_symbol)
 	if (table[current_symbol + 1] != 'D'):
 		error3(c"generic function '", generic_def_name(def), c"' has no body")

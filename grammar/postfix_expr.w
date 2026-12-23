@@ -79,6 +79,46 @@ void div_trap_call():
 	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
 
 
+# The overflow checks' trap path (K2, --overflow=trap:
+# code_generator/x86.w "overflow checks"): call the noreturn runtime
+# helper for the check's kind (structures/w_list.w), found, declared
+# and counted like __w_div_trap above. Reached only when the check
+# failed, so nothing it would do for a call that returns is done: no
+# parked register is spilled (code_generator/x86.w, ers_spill_all), no
+# loop-owned register saved, and the call does not make its operand
+# impure for the bool-bitwise hint (emitted_call_count).
+char* overflow_trap_name(int kind):
+	if (kind == 1): return c"__w_overflow_trap_add"
+	if (kind == 2): return c"__w_overflow_trap_sub"
+	if (kind == 3): return c"__w_overflow_trap_mul"
+	if (kind == 4): return c"__w_overflow_trap_neg"
+	if (kind == 5): return c"__w_overflow_trap_narrow"
+	if (kind == 6): return c"__w_overflow_trap_shift"
+	return c"__w_overflow_trap_div"
+
+
+void overflow_trap_call(int kind):
+	char* helper_name = overflow_trap_name(kind)
+	int t = sym_lookup(helper_name)
+	overflow_note_simple = 0
+	# --freestanding: ud2, unless the object defined the helper above
+	if (freestanding_mode && (t < 0)):
+		emit(2, c"\x0f\x0b")
+		return;
+	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
+	int calls = inline_real_calls
+	int emitted = emitted_call_count
+	int start = codepos
+	call_noreturn_cold = 2
+	call_symbol(t, helper_name)
+	call_noreturn_cold = 0
+	emitted_call_count = emitted
+	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
+	# one 'call rel32' to the defined helper: a store fold may take the
+	# check back and emit it again (overflow_note_take)
+	if ((target_isa == 0) && (table[t + 1] == 'D') && (codepos - start == 5) && (inline_real_calls - calls == 1)): overflow_note_simple = 1
+
+
 void buffer_bounds_check():
 	if (bounds_mode == 0): return;
 	# eax = index, stack top = the buffer descriptor. Load the length

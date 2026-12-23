@@ -149,7 +149,9 @@ int conditional_expr():
 		# Convert the else value to the then arm's representation while
 		# still on the else path, ahead of the join point; the then arm
 		# resumes directly at the join (an empty stub region)
+		overflow_narrow_off = overflow_narrow_off + 1
 		coerce(then_type, else_type)
+		overflow_narrow_off = overflow_narrow_off - 1
 		conditional_then_stub(h_join, h_stub, then_pad)
 	int arms_compatible = types_compatible(type_real(result), type_real(else_type))
 	if (arms_compatible == 0):

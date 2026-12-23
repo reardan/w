@@ -135,9 +135,13 @@ int compound_assign_apply(int op, int left_type, int right_type):
 		else if (op == '%'):
 			if (is_unsigned): alu_umod()
 			else: alu_imod()
-		else if (op == 'l'): alu_shl()
-		else if (is_unsigned): alu_shr()
-		else: alu_sar()
+		else if (op == 'l'):
+			overflow_arm_shift()
+			alu_shl()
+		else:
+			overflow_arm_shift()
+			if (is_unsigned): alu_shr()
+			else: alu_sar()
 		stack_pos = stack_pos - 1
 		if ((op == 'l') || (op == 'r')): return integer_result_type(left_type, 3)
 		return integer_result_type(left_type, right_type)
@@ -147,6 +151,7 @@ int compound_assign_apply(int op, int left_type, int right_type):
 		if (result_type):
 			return result_type
 	if (binary_float_kind(left_type, right_type)): error(c"float operands only support += -= *= /=")
+	if ((op == '+') || (op == '-') || (op == '*')): overflow_arm(left_type, right_type)
 	if (op == '+'): alu_add()
 	else if (op == '-'): alu_sub()
 	else if (op == '*'): alu_imul()

@@ -138,6 +138,9 @@ int fold_mul_fits(int a, int b);
 int fold_add_fits(int a, int b);
 
 void peep_rollback(int pos);
+int overflow_note_ready();   /* overflow checks (K2), below */
+int overflow_note_take();
+void overflow_flag_check(int kind);
 void be_cmp_note_reset();
 void be_imm_note_reset();
 void be_notes_reset();
@@ -745,6 +748,8 @@ int memload_is_word();
 # exactly the words stack_pos describes.
 void ers_spill_all():
 	if (ers_count == 0): return
+	# a trap path's call never returns (K2): the parks stay registers
+	if (call_noreturn_cold == 2): return
 	ers_spill_prev_end = ers_spill_end
 	ers_spill_start = codepos
 	int i = 0
@@ -1795,11 +1800,18 @@ void mem_store_eax(int size, int base, int index, int scale, int disp, int pos, 
 int mem_store_compound(int size, int base, int index, int scale, int disp, int pos, int depth):
 	if (size != word_size): return 0
 	if (base == 4): disp = disp + ((depth - pos) << word_size_log2)
-	if ((binop_end == 0) || (binop_end != codepos)): return 0
+	# K2 (--overflow=trap): the operator's flag check may stand between
+	# it and this store; 'op [mem],X' sets the same overflow flag, so
+	# the check is taken back and emitted again behind it
+	int check_bytes = 0
+	if (overflow_note_ready()): check_bytes = codepos - overflow_note_start
+	if ((binop_end == 0) || (binop_end != codepos - check_bytes)): return 0
 	if ((binop_left_reg != 0) || (binop_op == 8) || (binop_kind == 2)): return 0
 	if ((memload_end == 0) || (memload_end != binop_start) || (memload_is_word() == 0)): return 0
 	if ((memload_base != base) || (memload_index != index) || (memload_scale != scale) || (memload_disp != disp)): return 0
 	if ((binop_kind == 1) && (word_size == 8) && (((binop_value >> 31) != 0) && ((binop_value >> 31) != -1))): return 0
+	int checked = 0
+	if (check_bytes): checked = overflow_note_take()
 	int ext = binop_op
 	int kind = binop_kind
 	int value = binop_value
@@ -1807,6 +1819,7 @@ int mem_store_compound(int size, int base, int index, int scale, int disp, int p
 	peep_rollback(memload_start)
 	if (kind == 1): alu_mem_imm(ext, value, base, index, scale, disp)
 	else: alu_mem_reg(ext, reg, base, index, scale, disp)
+	if (checked): overflow_flag_check(checked)
 	return 1
 
 # Tier B: the lea (from mem_lv_start) was parked by the push that ended
@@ -2230,7 +2243,7 @@ int k64_wrap32(int x):
 	return (x << spare) >> spare
 
 # (1 << n) - 1 for 1 <= n <= 31.
-int k64_mask(int n):
+int k64_mask(int n): # overflow: wrap ((1 << 31) - 1 in a 32-bit host word)
 	return (1 << n) - 1
 
 int k64_join(int low16, int high16):
@@ -2262,7 +2275,7 @@ int k64_limb(int hi, int lo, int i):
 # The low 64 bits of a * b. A 16x16-bit limb product can exceed a 32-bit
 # host's signed int, but its bit pattern is exact, and only its two
 # 16-bit halves are used; each column sum stays far below 2^31.
-void k64_mul(int ahi, int alo, int bhi, int blo):
+void k64_mul(int ahi, int alo, int bhi, int blo): # overflow: wrap (a 16x16-bit limb product wraps in a 32-bit host word)
 	int c0 = 0
 	int c1 = 0
 	int c2 = 0
@@ -3804,7 +3817,11 @@ void inc_dword_esp_plus(int v):
 		emit_int(esp_disp(v))
 
 
+void overflow_neg();
 void neg_eax():
+	if (overflow_armed):
+		overflow_neg()
+		return
 	if (target_isa == 3): ptx_neg_ax()
 	elif (target_isa == 2): wasm_neg_eax()
 	elif (target_isa == 1): a64(op(0xcb, 0x0003e0))   # neg x0,x0
@@ -3960,6 +3977,15 @@ void regalloc_reg_store(int r, int keep_eax):
 		emit(1, c"\x89")
 		emit_int8(0xc0 | ((src & 7) << 3) | (r & 7))
 		return
+	# K2 (--overflow=trap): the operator's flag check stands between it
+	# and this store. When the fold below applies to a word register,
+	# take the check back and emit it again behind the folded operator,
+	# which sets the overflow flag exactly as the one it replaces did.
+	int checked = 0
+	if ((kind == 0) && overflow_note_ready()):
+		int same_left = binop_left_reg == r
+		int same_right = ((binop_op == 0) || (binop_op == 8)) && (binop_kind == 3) && (binop_reg == r)
+		if (same_left || same_right): checked = overflow_note_take()
 	if ((binop_end != 0) && (binop_end == codepos)):
 		# A narrow register (A8) runs the operation at 32 bits -- the
 		# truncation the memory path's store did -- and an int32 one
@@ -3970,6 +3996,7 @@ void regalloc_reg_store(int r, int keep_eax):
 		if (binop_left_reg == r):
 			peep_rollback(binop_start)
 			emit_alu_reg_x_w(kind == 0, ext, r, binop_kind, binop_value, binop_disp, binop_reg)
+			if (checked): overflow_flag_check(checked)
 			if (kind == 2): regalloc_reg_sx(r)
 			if (keep_eax): mov_eax_reg(r)
 			return
@@ -3977,13 +4004,277 @@ void regalloc_reg_store(int r, int keep_eax):
 			peep_rollback(binop_start)
 			if (binop_left_reg != 0): emit_alu_reg_reg_w(kind == 0, ext, r, binop_left_reg)
 			else: emit_alu_reg_reg_w(kind == 0, ext, r, 0)
+			if (checked): overflow_flag_check(checked)
 			if (kind == 2): regalloc_reg_sx(r)
 			if (keep_eax): mov_eax_reg(r)
 			return
 	mov_reg_eax(r)
 
+########################## overflow checks (K2) ###########################
+# --overflow=trap (docs/projects/overflow_trap.md). Under the flag, in a
+# function not marked wrapping, these stop the program through a
+# noreturn runtime helper (structures/w_list.w, __w_overflow_trap_*)
+# that prints 'integer overflow: ...' and a stack trace and exits 1:
+#   1 add, 2 sub, 3 mul  a signed word '+', '-' or '*' whose result
+#          leaves the word;
+#   4 neg  unary minus of the word's minimum value;
+#   5 narrow  a computed value stored into a narrower integer type
+#          that cannot hold it (grammar/promote.w, coerce);
+#   6 shift  a shift count that is negative or not below the word's
+#          width;
+#   7 div  the minimum value divided by -1 (div_minus_one_x86 below,
+#          wasm_idiv_guarded, alu_idiv's arm64 arm).
+# The grammar arms an operator it has typed as a signed integer one
+# (overflow_armed; grammar/binary_op.w), and the emitter that runs next
+# takes the arm. x86 and x64 read the overflow flag the operator leaves
+# ('jno' around the trap call): every form alu_add, alu_sub and alu_imul
+# emit ends in the flag-setting instruction itself, and a fold of two
+# constants is decided here, at compile time. arm64 turns the operator
+# into its flag-setting twin (adds, subs, negs) and tests V, and
+# multiplies through smulh; wasm computes the predicate explicitly
+# (code_generator/wasm.w). With the mode off nothing below runs and the
+# emitters produce the bytes they produced before the unit.
+void overflow_trap_call(int kind);   /* grammar/postfix_expr.w */
+void inline_exclude_bytes(int start);   /* compiler/inline_table.w */
+void k64_add(int ahi, int alo, int bhi, int blo);
+void k64_sub(int ahi, int alo, int bhi, int blo);
+void k64_mul(int ahi, int alo, int bhi, int blo);
+int arm64_shuttle_take();
+void arm64_alu_addsub(int base, int plain, int sign);
+
+# 1 while the code being compiled traps on overflow: the flag is on, the
+# function is not marked '@wrapping' or '# overflow: wrap', and the code
+# is not a GPU kernel's.
+int overflow_on():
+	if (overflow_mode == 0): return 0
+	return (overflow_wrap_fn == 0) && (target_isa != 3)
+
+# The tail of every check on x86, x64 and arm64: a short branch around
+# the trap call, taken when the check passes (jcc: the x86 short jCC
+# opcode; a64_branch: the arm64 conditional branch with a zero offset).
+# start is where the check's own bytes begin: they are noted, so a store
+# fold can take a flag check back (overflow_note_take), and left out of
+# an inline capture's byte budget, like the division check's.
+void overflow_skip_trap(int start, int jcc, int a64_branch, int kind):
+	if (target_isa == 1):
+		a64(a64_branch)
+		int a64_site = codepos
+		overflow_trap_call(kind)
+		int word = load_int32(code + a64_site - 4)
+		save_int32(code + a64_site - 4, word | (((codepos - a64_site + 4) >> 2) << 5))
+	else:
+		emit_int8(jcc)
+		emit_int8(0)
+		int site = codepos
+		overflow_trap_call(kind)
+		code[site - 1] = codepos - site
+	overflow_note_start = start
+	overflow_note_end = codepos
+	overflow_note_kind = kind
+	inline_exclude_bytes(start)
+
+# The operator just emitted left its signed overflow in OF (x86, x64).
+void overflow_flag_check(int kind):
+	overflow_skip_trap(codepos, 0x71, 0, kind)   # jno
+
+# The flag check that guards the operator ending at binop_end is the
+# last thing emitted, and its trap call was a plain 'call rel32' to the
+# defined helper: take it back, so the store fold that follows can
+# rewrite the operator in place, and return its kind for
+# overflow_flag_check to emit again behind the rewritten operator. 0
+# when there is no such check.
+void inline_restore_bytes(int count);   /* compiler/inline_table.w */
+int overflow_note_ready():
+	if ((overflow_note_end == 0) || (overflow_note_end != codepos)): return 0
+	if ((binop_end == 0) || (binop_end != overflow_note_start)): return 0
+	return overflow_note_simple
+
+int overflow_note_take():
+	if (overflow_note_ready() == 0): return 0
+	inline_restore_bytes(codepos - overflow_note_start)
+	inline_real_calls = inline_real_calls - 1
+	inline_noreturn_calls = inline_noreturn_calls - 1
+	int end = binop_end
+	peep_rollback(overflow_note_start)
+	binop_end = end
+	overflow_note_end = 0
+	return overflow_note_kind
+
+# Whether a op b (kind 1 add, 2 sub, 3 mul) of two constants stays in
+# the target word: 1 yes, 0 no, -1 not decided here (a product with an
+# operand outside int32 on a 64-bit word; the run-time check decides).
+# On a 32-bit word the limb arithmetic gives the exact 64-bit result of
+# the two 32-bit operands; on a 64-bit word a sum or difference
+# overflows when the operands' signs allow it and the result's sign is
+# not the left operand's.
+int overflow_const_fits(int kind, int ahi, int alo, int bhi, int blo):
+	if (word_size == 4):
+		ahi = alo >> 31
+		bhi = blo >> 31
+		if (kind == 1): k64_add(ahi, alo, bhi, blo)
+		elif (kind == 2): k64_sub(ahi, alo, bhi, blo)
+		else: k64_mul(ahi, alo, bhi, blo)
+		return k64_hi == (k64_lo >> 31)
+	if (kind == 3):
+		if ((ahi == (alo >> 31)) && (bhi == (blo >> 31))): return 1
+		return 0 - 1
+	int left_sign = ahi >> 31
+	int right_sign = bhi >> 31
+	if (kind == 1):
+		if (left_sign != right_sign): return 1
+		k64_add(ahi, alo, bhi, blo)
+	else:
+		if (left_sign == right_sign): return 1
+		k64_sub(ahi, alo, bhi, blo)
+	return (k64_hi >> 31) == left_sign
+
+void overflow_const_error():
+	error(c"integer overflow in a constant expression under --overflow=trap; use wrap_add(), wrap_sub() or wrap_mul() where wraparound is intended")
+
+void alu_add();
+void alu_sub();
+void alu_imul();
+
+# An armed alu_add (kind 1), alu_sub (2) or alu_imul (3).
+void overflow_alu(int kind):
+	overflow_armed = 0
+	if (target_isa == 2):
+		wasm_overflow_alu(kind)
+		return
+	if (target_isa == 1):
+		if (kind == 3):
+			int left = shuttle_left_reg
+			int right = arm64_shuttle_take()
+			if (right < 0):
+				# the pop left the left operand in x1, the right one in x0
+				left = 1
+				right = 0
+			# x10 takes the high half: the right operand may be in x9
+			int start = codepos
+			a64(op(0x9b, 0x407c0a) | (right << 16) | (left << 5))   # smulh x10,xL,xR
+			a64(op(0x9b, 0x007c00) | (right << 16) | (left << 5))   # mul x0,xL,xR
+			a64(op(0xeb, 0x80fd5f))   # cmp x10,x0,asr #63
+			overflow_skip_trap(start, 0, op(0x54, 0x000000), 3)   # b.eq
+			return
+		if (kind == 1): arm64_alu_addsub(op(0x8b, 0x000000), op(0x8b, 0x010000), 1)
+		else: arm64_alu_addsub(op(0xcb, 0x000000), op(0xcb, 0x000020), -1)
+		# the instruction just emitted, as its flag-setting twin (adds, subs)
+		int word = load_int32(code + codepos - 4)
+		save_int32(code + codepos - 4, word | (1 << 29))
+		binop_end = 0
+		overflow_skip_trap(codepos, 0, op(0x54, 0x000007), kind)   # b.vc
+		return
+	# Two constants fold here or not at all
+	if ((binfold_end != 0) && (binfold_end == codepos)):
+		int fits = overflow_const_fits(kind, binfold_lhi, binfold_left, binfold_rhi, binfold_right)
+		if (fits == 0): overflow_const_error()
+		if (fits < 0): binfold_end = 0
+	int folds = k64_folds
+	if (kind == 1): alu_add()
+	elif (kind == 2): alu_sub()
+	else: alu_imul()
+	if (k64_folds == folds): overflow_flag_check(kind)
+
+# An armed neg_eax: the negation of the minimum value.
+void neg_eax();
+int k64_current();
+void overflow_neg():
+	overflow_armed = 0
+	if (target_isa == 2):
+		wasm_overflow_neg()
+		return
+	if (target_isa == 1):
+		a64(op(0xeb, 0x0003e0))   # negs x0,x0
+		overflow_skip_trap(codepos, 0, op(0x54, 0x000007), 4)   # b.vc
+		return
+	if ((addr_modes_disabled == 0) && k64_current()):
+		# a constant: only the word's minimum has no negation
+		int minimum_hi = 0 - 2147483647 - 1
+		if (word_size == 4):
+			if (k64_lo == minimum_hi): overflow_const_error()
+		elif ((k64_hi == minimum_hi) && (k64_lo == 0)): overflow_const_error()
+		neg_eax()
+		return
+	emit_x64_opcode()
+	emit(2, c"\xf7\xd8") /* neg %eax */
+	overflow_flag_check(4)
+
+# A value in the accumulator about to be stored into an integer type of
+# size bytes, narrower than the word (grammar/promote.w, coerce). mode 0:
+# a signed type, the value must equal its own sign extension from that
+# width; 1: an unsigned type, the value must be within 0..2^bits-1; 2:
+# char and byte, W's raw byte types, which take -128..255 as their
+# literals do. ebx (x9 on arm64) is the scratch register.
+void overflow_narrow_check(int size, int mode):
+	if (target_isa == 2):
+		wasm_overflow_narrow(size, mode)
+		return
+	int start = codepos
+	int bits = size * 8
+	if (target_isa == 1):
+		if (mode == 1):
+			a64(op(0xd3, 0x40fc09) | (bits << 16))   # lsr x9,x0,#bits
+			overflow_skip_trap(start, 0, op(0xb4, 0x000009), 5)   # cbz x9
+		elif (mode == 2):
+			a64(op(0x91, 0x020009))   # add x9,x0,#128
+			a64(op(0xf1, 0x05fd3f))   # cmp x9,#383
+			overflow_skip_trap(start, 0, op(0x54, 0x000009), 5)   # b.ls
+		else:
+			a64(op(0x93, 0x400009) | ((bits - 1) << 10))   # sxtb / sxth / sxtw x9,w0
+			a64(op(0xeb, 0x00013f))   # cmp x9,x0
+			overflow_skip_trap(start, 0, op(0x54, 0x000000), 5)   # b.eq
+		return
+	if (mode == 1):
+		emit_x64_opcode()
+		emit(1, c"\x3d") /* cmp eax,imm32 */
+		emit_int32((1 << bits) - 1)
+		overflow_skip_trap(start, 0x76, 0, 5)   # jbe
+	elif (mode == 2):
+		emit_x64_opcode()
+		emit(2, c"\x8d\x98") /* lea ebx,[eax+128] */
+		emit_int32(128)
+		emit_x64_opcode()
+		emit(2, c"\x81\xfb") /* cmp ebx,383 */
+		emit_int32(383)
+		overflow_skip_trap(start, 0x76, 0, 5)   # jbe
+	else:
+		emit_x64_opcode()
+		if (size == 1): emit(3, c"\x0f\xbe\xd8") /* movsx ebx,al */
+		elif (size == 2): emit(3, c"\x0f\xbf\xd8") /* movsx ebx,ax */
+		else: emit(2, c"\x63\xd8") /* movsxd rbx,eax */
+		emit_x64_opcode()
+		emit(2, c"\x39\xc3") /* cmp ebx,eax */
+		overflow_skip_trap(start, 0x74, 0, 5)   # je
+
+# An armed shift: the count is in the accumulator. A constant count
+# within the word needs no check; any other count is compared with the
+# word's width, unsigned, so a negative count fails too. A constant
+# count outside the word keeps the run-time check instead of becoming a
+# compile error: 'if (__word_size__ == 8): x = y << 40' is how W code
+# selects by target, and that branch is never run on a 32-bit word.
+void overflow_shift_check():
+	overflow_armed = 0
+	int limit = word_size * 8 - 1
+	if (target_isa == 2):
+		wasm_overflow_shift(limit)
+		return
+	if ((imm_note_end != 0) && (imm_note_end == codepos) && (imm_note_value >= 0) && (imm_note_value <= limit)): return
+	int start = codepos
+	if (target_isa == 1):
+		a64(op(0xf1, 0x00001f) | (limit << 10))   # cmp x0,#limit
+		overflow_skip_trap(start, 0, op(0x54, 0x000009), 6)   # b.ls
+		return
+	emit_x64_opcode()
+	emit(2, c"\x83\xf8") /* cmp eax,imm8 */
+	emit_int8(limit)
+	overflow_skip_trap(start, 0x76, 0, 6)   # jbe
+
+
 /* add %ebx,%eax */
 void alu_add():
+	if (overflow_armed):
+		overflow_alu(1)
+		return
 	if (target_isa == 3): ptx_alu_ax_bx(c"add.s64")
 	elif (target_isa == 2): wasm_ax_op_bx(0x6a)
 	elif (target_isa == 1): arm64_alu_addsub(op(0x8b, 0x000000), op(0x8b, 0x010000), 1)   # add x0,x0,x1
@@ -3998,6 +4289,9 @@ void alu_add():
 
 /* sub %eax,%ebx ; mov %ebx,%eax */
 void alu_sub():
+	if (overflow_armed):
+		overflow_alu(2)
+		return
 	if (target_isa == 3): ptx_alu_sub()
 	elif (target_isa == 2): wasm_bx_op_ax(0x6b)
 	elif (target_isa == 1): arm64_alu_addsub(op(0xcb, 0x000000), op(0xcb, 0x000020), -1)   # sub x0,x1,x0
@@ -4014,6 +4308,9 @@ void alu_sub():
 
 /* imul %ebx,%eax */
 void alu_imul():
+	if (overflow_armed):
+		overflow_alu(3)
+		return
 	if (target_isa == 3): ptx_alu_ax_bx(c"mul.lo.s64")
 	elif (target_isa == 2): wasm_ax_op_bx(0x6c)
 	elif (target_isa == 1): arm64_alu_rr(op(0x9b, 0x007c00), op(0x9b, 0x017c00))   # mul x0,x0,x1
@@ -4065,11 +4362,17 @@ int div_const_known():
 	return 0
 
 int div_guard(int is_signed):
-	if ((div_check_mode == 0) || (target_isa == 3)): return 0
-	int guard = 1
-	if (is_signed && (target_isa != 1)): guard = 3
+	if (target_isa == 3): return 0
+	int guard = 0
+	if (div_check_mode):
+		guard = 1
+		if (is_signed && (target_isa != 1)): guard = 3
+	# --overflow=trap (K2): the minimum value divided by -1 traps, on
+	# arm64 too and whatever --div-check says
+	if (is_signed && overflow_on()): guard = guard | 2
+	if (guard == 0): return 0
 	if (div_const_known()):
-		if (div_const_value == 0): return 1
+		if (div_const_value == 0): return guard & 1
 		if (div_const_value != 0 - 1): return 0
 		return guard & 2
 	return guard
@@ -4094,8 +4397,24 @@ void div_zero_check():
 void div_minus_one_x86():
 	emit_x64_opcode()
 	emit(2, c"\xf7\xd8")
+	# K2: 'neg eax' overflows exactly when the dividend is the minimum
+	if (overflow_on()):
+		int check = codepos
+		overflow_flag_check(7)
+		# the caller leaves the whole arm out of the inline byte budget
+		inline_restore_bytes(codepos - check)
 	emit_x64_opcode()
 	emit(2, c"\xf7\xdb")
+
+
+# The arm64 twin (K2): the divisor is in x0, the dividend in x9. 'negs'
+# sets V for the minimum dividend, and the conditional compare then
+# leaves Z set only when the divisor is -1 as well.
+void div_minimum_check_arm64():
+	int start = codepos
+	a64(op(0xeb, 0x0903ea))   # negs x10,x9
+	a64(op(0xba, 0x416800))   # ccmn x0,#1,#0,vs
+	overflow_skip_trap(start, 0, op(0x54, 0x000001), 7)   # b.ne
 
 
 /* mov %eax,%ebx ; pop %eax ; cdq/cqo ; idiv %ebx (quotient in eax) */
@@ -4107,8 +4426,10 @@ void alu_idiv():
 		if (guard & 2): wasm_idiv_guarded()
 		else: wasm_pop_op_ax(0x6d)
 	elif (target_isa == 1):
-		if (div_guard(1)): div_zero_check()
+		int guard_a64 = div_guard(1)
+		if (guard_a64 & 1): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
+		if (guard_a64 & 2): div_minimum_check_arm64()
 		a64(op(0x9a, 0xc00d20))   # sdiv x0,x9,x0
 	else: alu_idiv_x86(0)
 
@@ -4152,12 +4473,17 @@ void alu_idiv_x86(int remainder):
 void alu_imod():
 	if (target_isa == 3): ptx_alu_pop(c"rem.s64")
 	elif (target_isa == 2):
-		# i32.rem_s of INT_MIN by -1 is 0 already: only the zero check
-		if (div_guard(1) & 1): div_zero_check()
-		wasm_pop_op_ax(0x6f)
+		# i32.rem_s of INT_MIN by -1 is 0 already: only the zero check,
+		# and under --overflow=trap (K2) the trap for that pair
+		int guard_wasm = div_guard(1)
+		if (guard_wasm & 1): div_zero_check()
+		if ((guard_wasm & 2) && overflow_on()): wasm_imod_trapping()
+		else: wasm_pop_op_ax(0x6f)
 	elif (target_isa == 1):
-		if (div_guard(1)): div_zero_check()
+		int guard_a64 = div_guard(1)
+		if (guard_a64 & 1): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
+		if (guard_a64 & 2): div_minimum_check_arm64()
 		a64(op(0x9a, 0xc00d2a))   # sdiv x10,x9,x0
 		a64(op(0x9b, 0x00a540))   # msub x0,x10,x0,x9  (x0 = x9 - x10*x0)
 	else: alu_idiv_x86(1)
@@ -4245,6 +4571,7 @@ int shift_imm_fold(int modrm_ext):
 
 /* mov %eax,%ecx ; pop %eax ; shl %cl,%eax */
 void alu_shl():
+	if (overflow_armed): overflow_shift_check()
 	if (target_isa == 3): ptx_alu_shift(c"shl.b64")
 	elif (target_isa == 2): wasm_pop_op_ax(0x74)
 	elif (target_isa == 1):
@@ -4264,6 +4591,7 @@ void alu_shl():
 
 /* mov %eax,%ecx ; pop %eax ; sar %cl,%eax */
 void alu_sar():
+	if (overflow_armed): overflow_shift_check()
 	if (target_isa == 3): ptx_alu_shift(c"shr.s64")
 	elif (target_isa == 2): wasm_pop_op_ax(0x75)
 	elif (target_isa == 1):
@@ -4283,6 +4611,7 @@ void alu_sar():
 /* mov %eax,%ecx ; pop %eax ; shr %cl,%eax: the logical (unsigned) twin
    of alu_sar, for an unsigned word left operand */
 void alu_shr():
+	if (overflow_armed): overflow_shift_check()
 	if (target_isa == 3): ptx_alu_shift(c"shr.u64")
 	elif (target_isa == 2): wasm_pop_op_ax(0x76)   # i32.shr_u
 	elif (target_isa == 1):

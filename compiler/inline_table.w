@@ -160,6 +160,7 @@ struct inline_record:
 	int free_text_size
 	int param_ro       # bit i: parameter i is never written or address-taken in the body
 	int profile_class  # the profile's class of the callee (0 unknown, 1 cold, 2 hot)
+	int wrapping       # the function is marked '@wrapping' / '# overflow: wrap' (K2)
 	int sites          # --stats: call sites that inlined this body
 	int refused        # --stats: eligible sites refused by a site rule
 	int clause_to      # K1: file offset where the body's head clauses end, -1 none
@@ -247,7 +248,7 @@ char* inline_scratch_name_copy(char* name):
 
 # The slot of sym in the record hash: where it is, or the empty slot
 # where it goes.
-int inline_hash_slot(int sym):
+int inline_hash_slot(int sym): # overflow: wrap (hash mixing)
 	int mask = inline_hash_size - 1
 	int i = (sym * 40503 + (sym >> 11)) & mask
 	while (1):
@@ -467,6 +468,7 @@ inline_record* inline_record_keep(inline_record* s):
 		rec.free_lens[i] = s.free_lens[i]
 	rec.param_ro = s.param_ro
 	rec.profile_class = s.profile_class
+	rec.wrapping = s.wrapping
 	rec.sites = 0
 	rec.refused = 0
 	rec.clause_to = s.clause_to
@@ -555,6 +557,11 @@ char* inline_clause_blank(char* text, int from, int to):
 		held[i - from] = text[i]
 		if ((text[i] != 9) && (text[i] != 10)): text[i] = ' '
 	return held
+# count bytes that inline_exclude_bytes left out are about to be rolled
+# back (an overflow check a store fold takes back, K2:
+# code_generator/x86.w, overflow_note_take).
+void inline_restore_bytes(int count):
+	if (inline_capture_active): inline_capture_codepos = inline_capture_codepos - count
 
 
 # A copy of the source bytes offset..end of the file being compiled,
@@ -778,6 +785,7 @@ void inline_body_end():
 	rec.has_calls = (inline_real_calls - inline_capture_calls) > (inline_noreturn_calls - inline_capture_noreturn)
 	rec.has_clobber = inline_clobber_count != inline_capture_clobbers
 	rec.code_bytes = codepos - inline_capture_codepos
+	rec.wrapping = overflow_wrap_fn
 	if (inline_loop_count != inline_capture_loops): rec.ok = 0
 	if (inline_hazard_count != inline_capture_hazards): rec.ok = 0
 	if (warning_count != inline_capture_warnings): rec.ok = 0
@@ -844,7 +852,7 @@ void inline_body_end():
 # sym_lookup's hook while a body is being captured: a name that
 # resolved outside the body (a global, or nothing at all -- a builtin,
 # a helper declared on demand) is one the call site must check.
-void inline_note_lookup(char* s, int found):
+void inline_note_lookup(char* s, int found): # overflow: wrap (string hash)
 	if (inline_capture_record <= 0): return;
 	if (found >= 0):
 		char scope = table[found + 1]

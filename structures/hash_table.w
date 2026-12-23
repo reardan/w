@@ -199,7 +199,7 @@ void __w_hash_seed_init(int salt):
 # masked-32-bit-word convention so x86, x64 and arm64 compute the same
 # value. lib/byte_map.w's bytes_hash_seeded is the 2-4 variant of the
 # same construction. The result is a masked 32-bit word.
-int __w_hash_sip(__w_hash_table* table, int data, int length):
+int __w_hash_sip(__w_hash_table* table, int data, int length): # overflow: wrap (hash mixing)
 	# The state words are uint32 (unit A8, docs/projects/
 	# codegen_gap_plan.md §2.7): the 32-bit word on a 32-bit host, a
 	# zero-extended 32-bit register on x64, so every store truncates
@@ -261,7 +261,7 @@ int __w_hash_sip(__w_hash_table* table, int data, int length):
 # arithmetic keeps every step a masked 32-bit word on each target (the
 # multipliers are murmur3's and the golden ratio's, spelled negative to
 # avoid bit-31 literals). Returns 31 bits, like __w_hash_key_hash.
-int __w_hash_word(__w_hash_table* table, int key):
+int __w_hash_word(__w_hash_table* table, int key): # overflow: wrap (hash mixing)
 	uint32 h = key ^ table.seed0
 	if (__word_size__ == 8):
 		h = h * (0 - 1640531535)
@@ -383,7 +383,7 @@ __w_hash_table* __w_hash_table_new(int key_kind, int value_size, int capacity):
 # whose entry holds key, or -1 when key is absent. Entries fill at most
 # half the index, so the walk always reaches an empty slot, and a
 # slot's hash word means only a full 31-bit hash match reads the entry.
-int __w_hash_probe(__w_hash_table* table, int key):
+int __w_hash_probe(__w_hash_table* table, int key): # overflow: wrap (hash mixing and the doubled probe index)
 	int kind = table.key_kind
 	int by_content = (kind == __w_hash_key_cstr) || (kind == __w_hash_key_string)
 	int hv = __w_hash_key_hash(table, key)
@@ -409,7 +409,7 @@ int __w_hash_probe(__w_hash_table* table, int key):
 
 # Entry index of key, or -1 when it is absent: __w_hash_probe with the
 # word-key hash inlined, since every lookup comes through here.
-int __w_hash_table_find(__w_hash_table* table, int key):
+int __w_hash_table_find(__w_hash_table* table, int key): # overflow: wrap (hash mixing and the doubled probe index)
 	int kind = table.key_kind
 	int by_content = (kind == __w_hash_key_cstr) || (kind == __w_hash_key_string)
 	int hv = 0
@@ -451,7 +451,7 @@ int __w_hash_table_find(__w_hash_table* table, int key):
 # their stored hashes. Otherwise the live entries move to the front of a
 # fresh entries array in insertion order, dropping the dead ones and
 # every tombstone.
-void __w_hash_table_rehash(__w_hash_table* table, int new_capacity):
+void __w_hash_table_rehash(__w_hash_table* table, int new_capacity): # overflow: wrap (the doubled probe index)
 	int32* old_index = table.index
 	char* old_entries = table.entries
 	int old_used = table.used
@@ -523,7 +523,7 @@ __w_hash_table* __w_map_new(int key_kind, int value_size):
 # order) with a zeroed value slot and takes the first tombstone on its
 # probe path, else the empty slot that ended it; an existing key keeps
 # its position. The lookup is __w_hash_table_find's, inlined.
-int __w_map_insert_slot(__w_hash_table* table, int key):
+int __w_map_insert_slot(__w_hash_table* table, int key): # overflow: wrap (hash mixing and the doubled probe index)
 	int kind = table.key_kind
 	int by_content = (kind == __w_hash_key_cstr) || (kind == __w_hash_key_string)
 	int hv = 0

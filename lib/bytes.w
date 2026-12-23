@@ -96,7 +96,7 @@ void string_append_be32(string_builder* b, int v):
 
 # 0xffffffff built at runtime (lib/sha256.w's sha256_mask32 discipline):
 # -1 on a 32-bit target, 4294967295 on a 64-bit one; the same low 32 bits.
-int bytes_mask32():
+int bytes_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

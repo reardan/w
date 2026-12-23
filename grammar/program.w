@@ -203,7 +203,7 @@ int const_primary():
 		value = int_literal_wrap32(value)
 	else if (('0' <= token[0]) && (token[0] <= '9')):
 		int_literal_decimal_check()
-		value = int_literal_wrap32(atoi(token))
+		value = int_literal_wrap32(int_literal_decimal(token))
 	else: value = const_symbol_value(sym_lookup(token))
 	get_token()
 	return value
@@ -540,7 +540,22 @@ void function_definition(int current_symbol):
 	if (is_c_variadic): c_variadic_definition_note(current_symbol, param_count - 1)
 
 	int* lifetime_order = function_lifetime_order(current_symbol, declared_return_type, param_count)
+	# K2 (--overflow=trap): the body wraps when the definition carries
+	# '@wrapping' (grammar/object_attributes.w) or, for sources the seed
+	# compiles, the comment '# overflow: wrap' directly after the ':'
+	# below, which the tokenizer reports through overflow_def_serial
+	int outer_wrap_fn = overflow_wrap_fn
+	int outer_def_serial = overflow_def_serial
+	overflow_wrap_fn = attribute_wrapping
+	attribute_wrapping = 0
+	overflow_def_serial = token_serial
 	if (accept(c";")):
+		# a prototype compiles no body: the mark belongs on the definition
+		if (overflow_wrap_fn):
+			overflow_wrap_fn = outer_wrap_fn
+			error(c"'@wrapping' must precede a function definition")
+		overflow_wrap_fn = outer_wrap_fn
+		overflow_def_serial = outer_def_serial
 		inline_definition_abandon()
 		effects_definition_prototype()
 		if (ast_retain_mode):
@@ -614,6 +629,8 @@ void function_definition(int current_symbol):
 			save_int(table + current_symbol + 14, codepos - function_start)
 		inline_body_end()
 		effects_definition_end(function_is_noreturn(effects_cur_name))
+		overflow_wrap_fn = outer_wrap_fn
+		overflow_def_serial = outer_def_serial
 
 	table_pos = n
 

@@ -1170,3 +1170,5 @@ void diag_code_table():
 	diag_code_row(c"W0522", c"result of this call is discarded; it returns @ [unused-result]")
 	diag_code_row(c"W0523", c"'@must_use' on '@', which returns no value")
 	diag_code_row(c"W0524", c"'@must_use' on '@', which is not a function")
+	diag_code_row(c"W0525", c"integer overflow in a constant expression under --overflow=trap; use wrap_add(), wrap_sub() or wrap_mul() where wraparound is intended")
+	diag_code_row(c"W0526", c"'@wrapping' must precede a function definition")

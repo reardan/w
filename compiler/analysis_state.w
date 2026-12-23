@@ -51,6 +51,7 @@ void analysis_capture(analysis_state* state):
 	state.contract_scope = contract_scope
 	state.contract_function = contract_function
 	state.contract_body_pending = contract_body_pending
+	state.overflow_mode = overflow_mode
 	state.in_generator_body = in_generator_body
 	state.in_gpu_for_body = in_gpu_for_body
 	state.device_symbol_base = device_symbol_base
@@ -125,6 +126,7 @@ void analysis_restore(analysis_state* state):
 	contract_truncate(state.contract_clauses, state.contract_frames, state.contract_base, state.contract_scope, state.contract_function)
 	contract_body_pending = state.contract_body_pending
 	sym_hide_to = 0
+	overflow_mode = state.overflow_mode
 	in_generator_body = state.in_generator_body
 	in_gpu_for_body = state.in_gpu_for_body
 	device_symbol_base = state.device_symbol_base

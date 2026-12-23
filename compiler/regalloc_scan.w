@@ -915,7 +915,7 @@ void rs_ident_put(int c):
 	rs_ident_len = rs_ident_len + 1
 
 
-void rs_take_ident_slow():
+void rs_take_ident_slow(): # overflow: wrap (identifier hash)
 	int n = 0
 	int h = 0
 	int c = rs_c
@@ -951,7 +951,7 @@ void rs_take_ident_slow():
 # The run holds the whole identifier (rs_p is past its first byte, rs_c)
 # unless it ends inside it, which only the end of the file or a window
 # can do: then the general path.
-void rs_take_ident():
+void rs_take_ident(): # overflow: wrap (identifier hash)
 	int h = rs_c
 	char* p = rs_p
 	char* end = rs_end
@@ -994,7 +994,7 @@ int rs_weight():
 # The candidate index: a 256-bucket chained table on a cheap string
 # hash. One lookup per identifier in every scanned body makes this the
 # scan's hot spot, and a siphash map here costs more than the lexing.
-int rs_hash_str(char* s):
+int rs_hash_str(char* s): # overflow: wrap (string hash)
 	int h = 0
 	int i = 0
 	while (s[i] != 0):
@@ -1372,6 +1372,9 @@ int rs_intrinsic_name(char* name):
 	elif (strcmp(name, c"mul_hi") == 0): hit = 1
 	elif (strcmp(name, c"mul_wide") == 0): hit = 1
 	elif (strcmp(name, c"add_carry") == 0): hit = 1
+	elif (strcmp(name, c"wrap_add") == 0): hit = 1
+	elif (strcmp(name, c"wrap_sub") == 0): hit = 1
+	elif (strcmp(name, c"wrap_mul") == 0): hit = 1
 	if (hit == 0): return 0
 	return sym_probe(name) < 0
 

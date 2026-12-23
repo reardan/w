@@ -29,7 +29,7 @@ import lib.testing
 
 # 0xffffffff as this target represents a masked 32-bit word: -1 on the
 # 32-bit target, 4294967295 zero-extended on the 64-bit ones.
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

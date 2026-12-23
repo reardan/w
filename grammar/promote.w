@@ -462,6 +462,101 @@ int promote(int type):
 	return type
 
 
+######################## overflow checks (K2) #########################
+# --overflow=trap (docs/projects/overflow_trap.md; the emitters are in
+# code_generator/x86.w, "overflow checks").
+
+# 1 when an operand of this expression type takes part in checked
+# signed arithmetic: an integer that is not an unsigned word type (the
+# untyped constant, int, char, byte, intN, an enum, bool, and uint8 and
+# uint16, which promote to signed int). uint32 is an unsigned word type
+# on the 32-bit targets, so it wraps on the 64-bit ones too; pointers
+# (and the untyped 'pointer' word), floats, vars and records are not
+# checked either.
+int overflow_signed_operand(int type):
+	int t = type_unqualified(type)
+	if (t == 3): return 1
+	if ((t <= 0) || (t == 4)): return 0
+	if (type_get_pointer_level(t) > 0): return 0
+	if (type_num_args(t) > 0): return 0
+	if (type_float_kind(t) || type_is_narrow_float(t)): return 0
+	if (type_is_var(t) || type_is_string(t)): return 0
+	if (type_is_unsigned_word(t)): return 0
+	if (type_is_unsigned_fixed(t) && (type_get_size(t) == 4)): return 0
+	int kind = type_get_kind(t)
+	if ((kind != 0) && (kind != type_kind_enum)): return 0
+	return strcmp(type_get_name(t), c"pointer") != 0
+
+
+# The alu_add, alu_sub, alu_imul or neg_eax the caller emits next works
+# on operands of these types: arm its overflow check when both are
+# signed integers and the code being compiled traps.
+void overflow_arm(int left_type, int right_type):
+	if (overflow_on() == 0): return;
+	if (overflow_signed_operand(left_type) && overflow_signed_operand(right_type)): overflow_armed = 1
+
+
+# The shift the caller emits next: every count is checked, whatever the
+# left operand's type.
+void overflow_arm_shift():
+	if (overflow_on()): overflow_armed = 1
+
+
+# Set around the coerce() of an explicit cast (the spelling for an
+# intended truncation) and of a conditional expression's else arm (no
+# store happens there): no narrowing check.
+int overflow_narrow_off
+
+
+# coerce() left a value of expression type got in the accumulator for a
+# destination of type want (both canonical): when want is an integer
+# type narrower than the word and the value may not fit it, check it.
+# A literal was checked at compile time (grammar/type_check.w,
+# check_constant_narrowing), and a source type whose every value fits
+# needs no check. char and byte, W's raw byte types, take -128..255 as
+# their literals do, and a char or byte stored into another 1-byte type
+# is the same byte; a signed intN takes its signed range, uint8 and
+# uint16 their unsigned range. uint32 on a 64-bit word keeps wrapping:
+# it is an unsigned word type on the 32-bit targets, where the same
+# store does not narrow.
+void overflow_narrow(int want, int got):
+	if (overflow_narrow_off || (overflow_on() == 0)): return;
+	want = type_unqualified(want)
+	if ((want <= 0) || (want == bool_type) || (want == 3) || (want == 4)): return;
+	if ((type_get_pointer_level(want) > 0) || (type_num_args(want) > 0)): return;
+	if (type_float_kind(want) || type_is_narrow_float(want)): return;
+	if (type_is_var(want) || type_is_string(want) || type_is_array(want)): return;
+	if (type_get_kind(want) != 0): return;
+	int size = type_get_size(want)
+	if (((size != 1) && (size != 2) && (size != 4)) || (size >= word_size)): return;
+	int want_unsigned = type_is_unsigned_fixed(want)
+	if (want_unsigned && (size == 4)): return;
+	int want_byte = 0
+	if (size == 1): want_byte = (strcmp(type_get_name(want), c"char") == 0) || (strcmp(type_get_name(want), c"byte") == 0)
+	got = type_unqualified(got)
+	if ((got < 0) || (got == 4) || (got == bool_type)): return;
+	if (got == 3):
+		if (const_note_current()): return;
+	else:
+		if ((type_get_pointer_level(got) > 0) || (type_num_args(got) > 0)): return;
+		if (type_is_var(got) || type_is_string(got)): return;
+		int got_kind = type_get_kind(got)
+		if ((got_kind != 0) && (got_kind != type_kind_enum)): return;
+		int got_size = type_get_size(got)
+		if ((type_float_kind(got) == 0) && (type_is_narrow_float(got) == 0) && (got_size > 0) && (got_size < word_size)):
+			# a narrower source: its loaded value is within its own range
+			int got_unsigned = type_is_unsigned_fixed(got)
+			if ((got_unsigned == want_unsigned) && (got_size <= size)): return;
+			if (got_unsigned && (got_size < size)): return;
+			if (want_byte && (got_size == 1)): return;
+			# and a raw byte read back as any 1-byte type is the same byte
+			if ((size == 1) && (got_size == 1) && ((strcmp(type_get_name(got), c"char") == 0) || (strcmp(type_get_name(got), c"byte") == 0))): return;
+	int mode = 0
+	if (want_unsigned): mode = 1
+	if (want_byte): mode = 2
+	overflow_narrow_check(size, mode)
+
+
 void coerce(int want, int got):
 	want = type_canonical(want)
 	got = type_canonical(got)
@@ -490,6 +585,7 @@ void coerce(int want, int got):
 		return;
 	if (want_kind == got_kind):
 		if (type_is_narrow_float(want) && (type_unqualified(want) != type_unqualified(got))): coerce_narrow_float(want)
+		else if (overflow_mode && (want_kind == 0)): overflow_narrow(want, got)
 		return;
 
 	if (want_kind == 1):
@@ -517,10 +613,12 @@ void coerce(int want, int got):
 	if ((got_kind == 1) & (type_get_pointer_level(want) == 0)):
 		movd_xmm0_eax()
 		cvttss2si_eax_xmm0()
+		if (overflow_mode): overflow_narrow(want, got)
 		return;
 	if ((got_kind == 2) & (type_get_pointer_level(want) == 0)):
 		movq_xmm0_rax()
 		cvttsd2si_rax_xmm0()
+		if (overflow_mode): overflow_narrow(want, got)
 
 
 # coerce(), then the usual mismatch warning naming the construct.
@@ -564,7 +662,10 @@ void coerce_explicit(int want, int got):
 				# Word-sized integer target: decay to the data pointer,
 				# the same value coerce() produces for pointer targets
 				promote_eax()
+	int outer_narrow_off = overflow_narrow_off
+	overflow_narrow_off = 1
 	coerce(want, got)
+	overflow_narrow_off = outer_narrow_off
 	if (type_canonical(want_real) != type_canonical(got_real)): coerce_narrow_integer(want_real)
 
 

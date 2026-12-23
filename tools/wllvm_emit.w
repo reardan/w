@@ -2817,6 +2817,14 @@ char* llvm_value_inner(int group, int operand):
 			retained_node argument
 			retained_node_load(llvm_node_id(group, arg), &argument)
 			arg = argument.next_arg
+		if ((kind >= 10) && (kind <= 12) && (arguments.length == 2)):
+			# wrap_add, wrap_sub, wrap_mul: the word operation itself
+			char* wrap_op = c"add"
+			if (kind == 11): wrap_op = c"sub"
+			if (kind == 12): wrap_op = c"mul"
+			char* wrapped = llvm_instruction(wrap_op, arguments[0], arguments[1])
+			arguments.free()
+			return wrapped
 		if ((kind < 1) || (kind > 9) || (arguments.length < 1)):
 			llvm_error_at(id, c"integer intrinsic", llvm_number(kind))
 			return c"0"

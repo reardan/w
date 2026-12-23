@@ -20,6 +20,43 @@ int subcommand_of(char* word):
 	return 0
 
 
+# $W_FLAGS (K2, docs/projects/overflow_trap.md "Building existing
+# targets under the flag"): extra options for a plain compile, split at
+# spaces and inserted before the command line's own arguments, so the
+# command line still wins wherever an option's last spelling wins.
+# 'W_FLAGS=--overflow=trap ./wbuild <targets>' builds existing targets
+# in another mode without editing them; tools/wexec.w hashes the
+# variable into its cache keys. The subcommands (check, deps, symbols,
+# inspect, ...) do not read it. Returns argv, or the widened copy, and
+# its length through argc_out.
+int compile_env_flags(int argc, int argv, int* argc_out):
+	*argc_out = argc
+	char* flags = env_get(c"W_FLAGS")
+	if (flags == 0): return argv
+	char* words = strclone(flags)
+	int count = 0
+	int i = 0
+	while (words[i]):
+		if ((words[i] != ' ') && ((i == 0) || (words[i - 1] == ' '))): count = count + 1
+		i = i + 1
+	if (count == 0): return argv
+	char** old_args = cast(char**, argv)
+	char** args = cast(char**, malloc((argc + count + 1) * __word_size__))
+	args[0] = old_args[0]
+	int n = 1
+	i = 0
+	while (words[i]):
+		if (words[i] == ' '): words[i] = 0
+		else if ((i == 0) || (words[i - 1] == 0)):
+			args[n] = words + i
+			n = n + 1
+		i = i + 1
+	for k in range(1, argc): args[n + k - 1] = old_args[k]
+	args[argc + count] = 0
+	*argc_out = argc + count
+	return cast(int, args)
+
+
 export int compiler_main(int argc, int argv):
 	# A library call bypasses lib.lib._main, so capture its environment here.
 	environ_ptr = argv + (argc + 1) * __word_size__
@@ -70,7 +107,9 @@ export int compiler_main(int argc, int argv):
 			# that disagrees with either.
 			println(c"w 0.3.0")
 			return 0
-	return link(argc, argv)
+	int compile_argc = argc
+	int compile_argv = compile_env_flags(argc, argv, &compile_argc)
+	return link(compile_argc, compile_argv)
 
 # wbuild: library=wcompiler kind=shared arch=x64
 # wbuild: library=wcompiler_static kind=static arch=x64

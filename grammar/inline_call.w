@@ -266,6 +266,10 @@ void inline_emit_call(int r, int s, int passed_args):
 	int saved_retain = ast_retain_mode
 	int saved_emit_retained = ast_emit_retained_mode
 	int saved_indirection = pointer_indirection
+	# K2: the body wraps or traps as its own definition says, wherever
+	# it is inlined
+	int saved_wrap_fn = overflow_wrap_fn
+	overflow_wrap_fn = rec.wrapping
 	char* saved_identifier = strclone(last_identifier)
 	# A declaration's initializer is where a call sits most often: the
 	# body's own declarations must not become "the last declared"
@@ -324,6 +328,7 @@ void inline_emit_call(int r, int s, int passed_args):
 	free(cast(char*, frame))
 	inline_open_syms.pop()
 	inline_depth = inline_depth - 1
+	overflow_wrap_fn = saved_wrap_fn
 	inline_const_count = saved_const_count
 	inline_const_note_end = 0
 

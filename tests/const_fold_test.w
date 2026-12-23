@@ -158,7 +158,7 @@ void test_unsigned_shifts():
 	assert1(m == (u >> 1))
 
 
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

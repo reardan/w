@@ -28,7 +28,7 @@ we will have to use 'uint' as the filename and 'int' in the code
 # every layer of delegation is a real call on a path the compiler walks
 # millions of times per build.
 
-void save_i(char* p, int v, int n):
+void save_i(char* p, int v, int n): # overflow: wrap (stores the value's low bytes)
 	if (n == __word_size__):
 		*cast(int*, p) = v
 		return
@@ -55,19 +55,19 @@ void save_int64(char *p, int v):
 	save_i(p, v, 8)
 
 
-void save_int32(char *p, int v):
+void save_int32(char *p, int v): # overflow: wrap (stores the value's low bytes)
 	*cast(int32*, p) = v
 
 
-void save_int16(char *p, int v):
+void save_int16(char *p, int v): # overflow: wrap (stores the value's low bytes)
 	*cast(int16*, p) = v
 
 
-void save_int8(char *p, int v):
+void save_int8(char *p, int v): # overflow: wrap (stores the value's low bytes)
 	p[0] = v
 
 
-void save_int(char *p, int v):
+void save_int(char *p, int v): # overflow: wrap (stores the value's low bytes)
 	*cast(int32*, p) = v
 
 

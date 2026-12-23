@@ -26,7 +26,7 @@ struct prng:
 
 # 0xffffffff as this target represents a masked 32-bit word
 # (identity mask on the 32-bit target, where h * h wraps to 0).
-int prng_mask32():
+int prng_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

@@ -45,7 +45,7 @@ import lib.byte_buf
 # FNV-1a, 32-bit: offset basis 0x811c9dc5, prime 16777619. A fixed
 # function of the bytes on every target, for persisted/stable use. The
 # result is a masked 32-bit word.
-int bytes_hash_stable(char* data, int length):
+int bytes_hash_stable(char* data, int length): # overflow: wrap (32-bit modular arithmetic)
 	int mask = bytes_mask32()
 	int h = ((0x811c << 16) | 0x9dc5) & mask
 	for i in range(length):
@@ -61,7 +61,7 @@ struct bytes_halfsip:
 	int v3
 
 
-void bytes_halfsip_round(bytes_halfsip* s):
+void bytes_halfsip_round(bytes_halfsip* s): # overflow: wrap (32-bit modular arithmetic)
 	int mask = bytes_mask32()
 	s.v0 = (s.v0 + s.v1) & mask
 	s.v1 = rotl(s.v1, 5) ^ s.v0

@@ -20,6 +20,7 @@ int shift_expr():
 			if (var_binary_operands(left_type, right_type)):
 				error(c"var operands do not support <<")
 			type = binary2_finish(right_type)
+			overflow_arm_shift()
 			alu_shl()
 			type = shift_result_type(left_type)
 
@@ -30,6 +31,7 @@ int shift_expr():
 				error(c"var operands do not support >>")
 			type = binary2_finish(right_type)
 			# An unsigned word left operand shifts logically
+			overflow_arm_shift()
 			if (type_is_unsigned_word(left_type)): alu_shr()
 			else: alu_sar()
 			type = shift_result_type(left_type)

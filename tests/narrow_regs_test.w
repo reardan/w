@@ -37,7 +37,7 @@ import lib.assert
 
 
 # 2^32 - 1 as a word: 4294967295 on x64, -1 on x86 (the product wraps).
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

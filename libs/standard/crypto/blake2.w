@@ -72,7 +72,7 @@ struct blake2:
 
 # 0xffffffff built at runtime: -1 on a 32-bit target, 4294967295 on a
 # 64-bit one; the same low 32 bits.
-int blake2_mask32():
+int blake2_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

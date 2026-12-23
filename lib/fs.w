@@ -105,7 +105,7 @@ int fs_result_exists(io_result* r):
 
 # Validates a positional request: a non-negative offset and length whose
 # sum fits a word. Returns IO_OK or fills r with EINVAL.
-int fs_check_range(int offset, int length, io_result* r):
+int fs_check_range(int offset, int length, io_result* r): # overflow: wrap (the wrapped sum is the test)
 	if ((offset < 0) || (length < 0)): return io_result_set(r, 0, IO_IO_ERROR, FS_EINVAL)
 	# Both are non-negative, so a wrapped sum is negative.
 	if ((offset + length) < 0): return io_result_set(r, 0, IO_IO_ERROR, FS_EINVAL)
