@@ -64,6 +64,9 @@ check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture --disasm explicit_casts" expect_stdout="sar eax,0x18" expect_stdout="shr eax,0x18" reject_stdout="cmp" reject_stdout="call"
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture --disasm pointer_arithmetic" expect_stdout="add eax,[esp+8]" reject_stdout="jno" reject_stdout="call"
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture --disasm constants_fit" expect_stdout="jno" expect_stdout="shl eax,3" expect_stdout="sar eax,2" reject_stdout="cmp" reject_stdout="movsx ebx"
+# wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture --disasm constant_stores" expect_stdout="mov byte" expect_stdout="mov word" reject_stdout="cmp" reject_stdout="call"
+# wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture_streaming --disasm constant_stores" expect_stdout="mov byte" expect_stdout="mov word" reject_stdout="cmp" reject_stdout="call"
+# wbuild: step="cmp bin/overflow_trap_fixture bin/overflow_trap_fixture_streaming"
 # wbuild: step="bin/wv2 x86 tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture_wrap"
 # wbuild: step="bin/overflow_trap_fixture_wrap add" expect_stderr="no trap: -2147483648" reject_stderr="integer overflow"
 # wbuild: step="bin/overflow_trap_fixture_wrap narrow" expect_stderr="no trap: -56" reject_stderr="integer overflow"
@@ -97,6 +100,8 @@ check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wv2 wasm --overflow=trap tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture_cc.wasm"
 # wbuild: step="bin/wv2 arm64 --streaming --overflow=trap tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture_cc_arm64_streaming"
 # wbuild: step="bin/wv2 wasm --streaming --overflow=trap tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture_cc_streaming.wasm"
+# wbuild: step="cmp bin/overflow_trap_fixture_cc_arm64 bin/overflow_trap_fixture_cc_arm64_streaming"
+# wbuild: step="cmp bin/overflow_trap_fixture_cc.wasm bin/overflow_trap_fixture_cc_streaming.wasm"
 # wbuild: target=overflow_trap_fixture_x64_test tag=tests_x64 dep=wv2
 # wbuild: step="bin/wv2 x64 --overflow=trap tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture64"
 # wbuild: step="bin/overflow_trap_fixture64 add" expect_status=1 expect_stderr="integer overflow: add\nstack trace (most recent call first):\n  at __w_overflow_trap_add (" expect_stderr="at case_add (" expect_stderr="at main ("
@@ -142,6 +147,9 @@ check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture64 --disasm comment_form" expect_stdout="add rax,[rsp+0x10]" expect_stdout="imul rax,[rsp+0x10]" expect_stdout="sub rax,[rsp+0x18]" reject_stdout="jno" reject_stdout="call"
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture64 --disasm intrinsics" expect_stdout="add rax" expect_stdout="sub rax" expect_stdout="imul rax" reject_stdout="jno" reject_stdout="call"
 # wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture64 --disasm explicit_casts" reject_stdout="cmp" reject_stdout="call"
+# wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture64 --disasm constant_stores" expect_stdout="mov byte" expect_stdout="mov word" expect_stdout="mov dword" reject_stdout="cmp" reject_stdout="call"
+# wbuild: step="bin/wv2 inspect bin/overflow_trap_fixture64_streaming --disasm constant_stores" expect_stdout="mov byte" expect_stdout="mov word" expect_stdout="mov dword" reject_stdout="cmp" reject_stdout="call"
+# wbuild: step="cmp bin/overflow_trap_fixture64 bin/overflow_trap_fixture64_streaming"
 # wbuild: step="bin/wv2 x64 tests/overflow_trap_fixture.w -o bin/overflow_trap_fixture64_wrap"
 # wbuild: step="bin/overflow_trap_fixture64_wrap add" expect_stderr="no trap: -9223372036854775808" reject_stderr="integer overflow"
 # wbuild: step="bin/overflow_trap_fixture64_wrap audit" expect_stderr="no trap: -9223372036854775808" reject_stderr="integer overflow"
@@ -362,6 +370,22 @@ int constants_fit(int a):
 	return small + octet + (a << 3) + (a >> 2) + (1000 * 1000 - 7)
 
 
+# A constant stored through an element needs no check either, whichever
+# front end compiles it: the AST lowering converts the value after the
+# parse, so the check is dropped where the constant is emitted
+# (code_generator/x86.w, overflow_narrow_const_fits). The targets also
+# compare the two front ends' builds of this file byte for byte.
+void constant_stores(char* text, uint8* octets, int16* halves, int32* words):
+	text[0] = '0'
+	text[1] = 200
+	text[2] = -100
+	octets[0] = 255
+	halves[0] = -30000
+	halves[1] = 30000
+	words[0] = 2000000000
+	words[1] = -5
+
+
 int main(int argc, int argv):
 	char** args = cast(char**, argv)
 	char* name = c"none"
@@ -371,6 +395,8 @@ int main(int argc, int argv):
 	int top = ~(one << (__word_size__ * 8 - 1))
 	int bottom = one << (__word_size__ * 8 - 1)
 	int result = cast(int, unsigned_word(top, 3)) ^ intrinsics(top, 3) ^ attribute_form(top, 3) ^ comment_form(top, 3)
+	char[16] stored
+	constant_stores(&stored[0], cast(uint8*, &stored[4]), cast(int16*, &stored[4]), cast(int32*, &stored[8]))
 	result = result ^ explicit_casts(1000 * one) ^ cast(int, pointer_arithmetic(cast(char*, top), 100)) ^ constants_fit(one)
 	if (strcmp(name, c"add") == 0): result = case_add(top, one)
 	else if (strcmp(name, c"sub") == 0): result = case_sub(bottom, one)

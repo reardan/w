@@ -593,6 +593,13 @@ void wasm_overflow_alu(int kind):
 	wasm_bx_op_ax(opcode)
 
 void wasm_overflow_neg():
+	# A constant in the int32 range (so that a 64-bit host decides as a
+	# 32-bit one does) other than the minimum negates exactly: load the
+	# result, which keeps it a noted constant for the store after it
+	int v = wasm_const_note_value
+	if ((wasm_const_note_end != 0) && (wasm_const_note_end == codepos) && (v > 0 - 2147483647 - 1) && (((v >> 31) == 0) || ((v >> 31) == 0 - 1))):
+		wasm_mov_eax_int(0 - v)
+		return
 	wasm_get_ax()
 	wasm_minimum_const()
 	wasm_op(0x46)   # i32.eq

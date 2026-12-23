@@ -4184,6 +4184,12 @@ void overflow_neg():
 		wasm_overflow_neg()
 		return
 	if (target_isa == 1):
+		# A constant in the int32 range (the only kind a 32-bit host can
+		# note) other than its minimum negates exactly: load the result,
+		# which also keeps it a noted constant for the store after it
+		if ((imm_note_end != 0) && (imm_note_end == codepos) && (imm_note_value > 0 - 2147483647 - 1) && (((imm_note_value >> 31) == 0) || ((imm_note_value >> 31) == 0 - 1))):
+			mov_eax_int(0 - imm_note_value)
+			return
 		a64(op(0xeb, 0x0003e0))   # negs x0,x0
 		overflow_skip_trap(codepos, 0, op(0x54, 0x000007), 4)   # b.vc
 		return
@@ -4205,7 +4211,30 @@ void overflow_neg():
 # width; 1: an unsigned type, the value must be within 0..2^bits-1; 2:
 # char and byte, W's raw byte types, which take -128..255 as their
 # literals do. ebx (x9 on arm64) is the scratch register.
+#
+# A value the last instruction materialized as a constant the type holds
+# needs no check (overflow_narrow_const_fits). grammar/promote.w already
+# skips a literal the streaming grammar just parsed; the AST lowering
+# converts after the parse, where that test cannot see the literal, so
+# the emitted instruction is what both front ends agree on.
+int overflow_narrow_const_fits(int size, int mode):
+	int v = 0
+	if (target_isa == 2):
+		if ((wasm_const_note_end == 0) || (wasm_const_note_end != codepos)): return 0
+		v = wasm_const_note_value
+	elif ((imm_note_end != 0) && (imm_note_end == codepos)): v = imm_note_value
+	else: return 0
+	# an int32 on a 64-bit word: the note only ever holds an int32
+	if (size >= 4): return mode == 0
+	int bits = size * 8
+	if (mode == 1): return (v >= 0) && (v < (1 << bits))
+	if (mode == 2): return (v >= 0 - 128) && (v <= 255)
+	int half = 1 << (bits - 1)
+	return (v >= 0 - half) && (v < half)
+
+
 void overflow_narrow_check(int size, int mode):
+	if (overflow_narrow_const_fits(size, mode)): return;
 	if (target_isa == 2):
 		wasm_overflow_narrow(size, mode)
 		return
