@@ -17,7 +17,7 @@
 # wbuild: step="bin/testing_isolate_fixture --test-timeout=soon" expect_fail expect_stderr="--test-timeout requires a number of milliseconds" reject_stdout="Run:"
 # wbuild: step="bin/testing_isolate_fixture" env="W_TEST_TIMEOUT_MS=1s" expect_fail expect_stderr="W_TEST_TIMEOUT_MS requires a number of milliseconds" reject_stdout="Run:"
 # wbuild: step="bin/wv2 x86 tests/testing_isolate_more_fixture.w -o bin/testing_isolate_more_fixture"
-# wbuild: step="bin/testing_isolate_more_fixture --filter=state" expect_fail expect_stdout="Tests FAILED: assertion in 'test_state_is_fresh()'."
+# wbuild: step="bin/testing_isolate_more_fixture --isolate=off --filter=state" expect_fail expect_stdout="Tests FAILED: assertion in 'test_state_is_fresh()'."
 # wbuild: step="bin/testing_isolate_more_fixture --isolate --filter=state" expect_stdout="Summary: 2 passed, 0 failed, 5 skipped (filter 'state') [isolated]" expect_stdout="All tests passed!"
 # wbuild: step="bin/testing_isolate_more_fixture --isolate --filter=state,leaks,last" env="W_TEST_LEAKS=1" expect_fail expect_stdout="LEAK: 'test_leaks_one_block()' returned with 1 heap block(s), 40 byte(s) still allocated" expect_stdout="Test 'test_runs_last()' passed!" expect_stdout="Summary: 3 passed, 1 failed, 3 skipped (filter 'state,leaks,last') [leak check] [isolated]" expect_stdout="Leaked: test_leaks_one_block" expect_stdout="Tests FAILED: leak check." reject_stdout="All tests passed!"
 # wbuild: step="bin/testing_isolate_more_fixture --isolate --filter=state,last" env="W_TEST_LEAKS=1" expect_stdout="Summary: 3 passed, 0 failed, 4 skipped (filter 'state,last') [leak check] [isolated]" expect_stdout="All tests passed!"

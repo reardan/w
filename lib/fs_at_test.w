@@ -35,6 +35,13 @@ void fa_setup():
 	assert1(fa_fd >= 0)
 
 
+# Every test builds the tree for itself and removes it, so each one
+# passes on its own (the runner's --isolate mode, --filter).
+void fa_teardown():
+	close(fa_fd)
+	assert_equal(0, dir_remove_all(fa_root))
+
+
 # The regular file's contents through fs_at_open_regular, or 0.
 char* fa_read(char* rel):
 	file_stat st
@@ -51,9 +58,11 @@ char* fa_read(char* rel):
 void test_fs_at_supported():
 	fa_setup()
 	assert_equal(1, fs_at_supported())
+	fa_teardown()
 
 
 void test_fs_at_open_beneath_inside():
+	fa_setup()
 	int fd = fs_at_open_beneath(fa_fd, c"sub/b.txt", FS_O_RDONLY, 0)
 	assert1(fd >= 0)
 	close(fd)
@@ -65,23 +74,29 @@ void test_fs_at_open_beneath_inside():
 	assert1(fd >= 0)
 	close(fd)
 	assert_equal(-2, fs_at_open_beneath(fa_fd, c"missing", FS_O_RDONLY, 0))
+	fa_teardown()
 
 
 void test_fs_at_open_beneath_refuses_escapes():
+	fa_setup()
 	assert1(fs_at_open_beneath(fa_fd, c"..", FS_O_DIRECTORY, 0) < 0)
 	assert1(fs_at_open_beneath(fa_fd, c"sub/../..", FS_O_DIRECTORY, 0) < 0)
 	assert1(fs_at_open_beneath(fa_fd, c"/", FS_O_DIRECTORY, 0) < 0)
 	assert1(fs_at_open_beneath(fa_fd, c"/etc/hosts", FS_O_RDONLY, 0) < 0)
+	fa_teardown()
 
 
 void test_fs_at_open_beneath_refuses_symlinks():
+	fa_setup()
 	assert1(fs_at_open_beneath(fa_fd, c"link/b.txt", FS_O_RDONLY, 0) < 0)
 	assert1(fs_at_open_beneath(fa_fd, c"link", FS_O_DIRECTORY, 0) < 0)
 	assert1(fs_at_open_beneath(fa_fd, c"file_link", FS_O_RDONLY, 0) < 0)
 	assert1(fa_read(c"file_link") == 0)
+	fa_teardown()
 
 
 void test_fs_at_open_regular():
+	fa_setup()
 	assert_strings_equal(c"alpha", fa_read(c"a.txt"))
 	assert_strings_equal(c"beta", fa_read(c"sub/b.txt"))
 	file_stat st
@@ -92,9 +107,11 @@ void test_fs_at_open_regular():
 	assert1(dev >= 0)
 	assert_equal(-22, fs_at_open_regular(dev, c"null", &st))
 	close(dev)
+	fa_teardown()
 
 
 void test_fs_at_create_chmod_rename():
+	fa_setup()
 	int fd = fs_at_open_beneath(fa_fd, c"new.tmp", FS_O_WRONLY | FS_O_CREAT | FS_O_EXCL, 384)
 	assert1(fd >= 0)
 	assert_equal(5, write(fd, c"gamma", 5))
@@ -108,9 +125,11 @@ void test_fs_at_create_chmod_rename():
 	assert_equal(0, fs_at_rename(fa_fd, c"new.tmp", c"a.txt"))
 	assert_strings_equal(c"gamma", fa_read(c"a.txt"))
 	assert_equal(-2, fs_at_open_beneath(fa_fd, c"new.tmp", FS_O_RDONLY, 0))
+	fa_teardown()
 
 
 void test_fs_at_leaf_only():
+	fa_setup()
 	assert_equal(-22, fs_at_rename(fa_fd, c"sub/b.txt", c"b.txt"))
 	assert_equal(-22, fs_at_rename(fa_fd, c"a.txt", c"../a.txt"))
 	assert_equal(-22, fs_at_unlink(fa_fd, c"sub/b.txt"))
@@ -120,25 +139,28 @@ void test_fs_at_leaf_only():
 	assert_equal(1, fs_at_leaf(c"..."))
 	# Unlinking a symlink removes the link, not its target.
 	assert_equal(0, fs_at_unlink(fa_fd, c"file_link"))
-	assert_strings_equal(c"gamma", fa_read(c"a.txt"))
+	assert_strings_equal(c"alpha", fa_read(c"a.txt"))
+	fa_teardown()
 
 
 void test_fs_at_dir_read_fd():
+	fa_setup()
 	int fd = fs_at_open_beneath(fa_fd, c".", FS_O_DIRECTORY, 0)
 	assert1(fd >= 0)
 	list[dir_entry*] entries = dir_read_fd(fd)
 	close(fd)
 	assert1(entries != 0)
-	assert_equal(3, entries.length)
+	assert_equal(4, entries.length)
 	assert_strings_equal(c"a.txt", entries[0].name)
 	assert_equal(DIR_KIND_FILE, entries[0].kind)
-	assert_strings_equal(c"link", entries[1].name)
+	assert_strings_equal(c"file_link", entries[1].name)
 	assert_equal(DIR_KIND_LINK, entries[1].kind)
-	assert_strings_equal(c"sub", entries[2].name)
-	assert_equal(DIR_KIND_DIR, entries[2].kind)
+	assert_strings_equal(c"link", entries[2].name)
+	assert_equal(DIR_KIND_LINK, entries[2].kind)
+	assert_strings_equal(c"sub", entries[3].name)
+	assert_equal(DIR_KIND_DIR, entries[3].kind)
 	dir_entries_free(entries)
 	fd = fs_at_open_beneath(fa_fd, c"a.txt", FS_O_RDONLY, 0)
 	assert1(dir_read_fd(fd) == 0)
 	close(fd)
-	close(fa_fd)
-	assert_equal(0, dir_remove_all(fa_root))
+	fa_teardown()

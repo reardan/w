@@ -40,8 +40,12 @@ historical format, plus one "Summary:" line before "All tests passed!"):
                                and wasm one line says so and the tests run
                                in one process.
   W_TEST_TIMEOUT_MS=MS         per-test deadline under isolation (default
-  --test-timeout MS            60000; 0 = none). The child is killed and
+  --test-timeout MS            300000; 0 = none). The child is killed and
   --test-timeout=MS            the test recorded as timed out.
+
+expect_trap(function, text) and expect_exit(function, status) (lib/expect_trap.w)
+run one function in a forked child and assert that it trapped with that
+text or exited with that status; both work with or without --isolate.
 
 With isolation off the output is the historical format, byte for byte.
 
@@ -415,7 +419,7 @@ void testing_configure(int argc, int argv):
 	if ((env_filter != 0) && (env_filter[0] != 0)): testing_filter = env_filter
 	char* env_isolate = env_get(c"W_TEST_ISOLATE")
 	if ((env_isolate != 0) && (env_isolate[0] != 0) && (strcmp(env_isolate, c"0") != 0)): testing_isolate = 1
-	testing_timeout_ms = 60000
+	testing_timeout_ms = 300000
 	char* env_timeout = env_get(c"W_TEST_TIMEOUT_MS")
 	if ((env_timeout != 0) && (env_timeout[0] != 0)): testing_set_timeout(env_timeout, c"W_TEST_TIMEOUT_MS")
 	char** args = cast(char**, argv)

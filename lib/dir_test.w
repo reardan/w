@@ -33,6 +33,12 @@ void dt_setup():
 	assert_equal(0, symlink(c"a", dt_path(c"l")))
 
 
+# Every test builds the tree for itself and removes it, so each one
+# passes on its own (the runner's --isolate mode, --filter).
+void dt_teardown():
+	assert_equal(0, dir_remove_all(dt_root))
+
+
 void test_dir_read_sorted_kinds():
 	dt_setup()
 	list[dir_entry*] entries = dir_read(dt_root)
@@ -47,26 +53,32 @@ void test_dir_read_sorted_kinds():
 	assert_strings_equal(c"l", entries[3].name)
 	assert_equal(DIR_KIND_LINK, entries[3].kind)
 	dir_entries_free(entries)
+	dt_teardown()
 
 
 void test_dir_read_missing_and_empty():
+	dt_setup()
 	assert1(dir_read(dt_path(c"missing")) == 0)
 	assert1(dir_read(dt_path(c"b.txt")) == 0)
 	list[char*] names = dir_names(dt_path(c"c"))
 	assert1(names != 0)
 	assert_equal(0, names.length)
+	dt_teardown()
 
 
 void test_dir_walk_files():
+	dt_setup()
 	list[char*] files = new list[char*]
 	dir_walk_files(dt_root, files)
 	assert_equal(3, files.length)
 	assert_strings_equal(dt_path(c"a/y/x.w"), files[0])
 	assert_strings_equal(dt_path(c"a/z.w"), files[1])
 	assert_strings_equal(dt_path(c"b.txt"), files[2])
+	dt_teardown()
 
 
 void test_dir_remove_all():
+	dt_setup()
 	# A symlink to a directory goes, not the directory behind it.
 	assert_equal(0, dir_remove_all(dt_path(c"l")))
 	assert1(path_exists(dt_path(c"a/z.w")))

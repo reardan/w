@@ -127,9 +127,12 @@ The child shares the runner's stdout and stderr, so an assertion message
 or a crash report (`lib/crash.w`) appears between the test's `Run:` line
 and its verdict, as it does in one process.
 
-- **Timeout.** Each test has a deadline, 60000 ms unless
+- **Timeout.** Each test has a deadline, 300000 ms unless
   `--test-timeout MS` (also `--test-timeout=MS`) or `W_TEST_TIMEOUT_MS`
-  says otherwise; `0` means no deadline. At the deadline the runner
+  says otherwise; `0` means no deadline. The default is a third of
+  `wexec`'s 900000 ms step default, so a hung test is named before its
+  step is killed, and well above the slowest test in the tree (about
+  40 s alone, over 60 s on a loaded machine). At the deadline the runner
   kills the child with SIGKILL and records
   `timed out after MS ms`. Only the child is killed: processes it
   started stay in the runner's process group, where `wexec`'s own step
