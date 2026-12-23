@@ -19,13 +19,15 @@ subset got in the way. The language rules themselves are in
 | PNG decoding | `graphics/image/png_scan.w`, `graphics/image/png_checked.w`, `graphics/image/image_codes.w` | 463 + 164 + 29 | 0 | `graphics/image/png.w` (150 lines): the raw-pointer API, its storage, and the PNG writer. The decoder itself is all in the checked source |
 | JPEG decoding | `graphics/image/jpeg_scan.w`, `graphics/image/jpeg_checked.w` | 683 + 107 | 0 | `graphics/image/jpeg.w` (70 lines): the raw-pointer API, its storage, the `fcos` computation of the inverse DCT's basis (entry 30), and `jpeg_decode_oriented_n`, whose rotation is `image.w`'s. The decoder itself, floating point included, is all in the checked source |
 | bzip2 decoding | `libs/standard/compression/bzip2_scan.w`, `libs/standard/compression/bzip2_checked.w` | 673 + 161 | 0 | `libs/standard/compression/bzip2.w` (292 lines): the raw-pointer API (one-shot and incremental) and the buffers it grows. The decoder itself is all in the checked source |
+| xz and `.lzma` decoding, SHA-256 | `libs/standard/compression/xz_scan.w`, `libs/standard/compression/xz_checked.w`, `libs/standard/crypto/sha256_scan.w` | 1282 + 86 + 218 | 0 | `libs/standard/compression/xz.w` (148 lines): the raw-pointer API and the buffers it grows. The decoder itself, with its three integrity checks, is all in the checked source. `lib/sha256.w` and `libs/standard/crypto/sha2.w` are untouched: the compiler and every other caller still use them |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
 had 262 lines, `structures/json.w` 791,
 `libs/extras/compress/inflate.w` 691, `graphics/image/png.w` 372,
 `zlib.w` 142, `crc32.w` 98, `adler32.w` 38,
-`graphics/image/jpeg.w` 523 and
-`libs/standard/compression/bzip2.w` 746.
+`graphics/image/jpeg.w` 523,
+`libs/standard/compression/bzip2.w` 746 and
+`libs/standard/compression/xz.w` 1045.
 
 The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
@@ -634,6 +636,187 @@ stream no longer costs a 7 MB allocation whatever its size: `bzip2.w`
 gives the decoder room for a block of 4096 bytes, then of 65536, then
 of the stream's block size, as the stream turns out to need them.
 
+### xz
+
+- `libs/standard/compression/xz_scan.w` holds the `.xz` and `.lzma`
+  decoder: the stream header and footer, block headers with their
+  filter chains, the index, stream padding and concatenated streams,
+  the LZMA2 chunk layer, the legacy `.lzma` header, the CRC-32 and
+  CRC-64 checks, the Delta filter, and the LZMA decoder with its range
+  coder. The old decoder was one pass of nested calls that grew its
+  output wherever it needed room; a caller's sequence cannot be grown
+  from inside shared code, so the decoder is now a state machine:
+  `xz_step` runs as far as it can and returns to the caller when the
+  output needs room for the next symbols or the index records for one
+  more block, and continues where it stopped.
+- The scalars are in `xz_state`, a pointer-free record passed as a
+  type parameter. The tables are a caller-owned sequence of 15,040
+  ints, the workspace, laid out by offset functions as in the bzip2
+  port and for the same reason (entry 31): the LZMA probabilities,
+  the CRC-32 table, the two halves of the CRC-64 table, and SHA-256's
+  storage. The output is a second sequence and the index records a
+  third.
+- `libs/standard/crypto/sha256_scan.w` is SHA-256 written the same
+  way, over 136 ints of a caller's sequence: an `.xz` block may carry a
+  SHA-256 check, and `lib/sha256.w`, which `xz.w` called through
+  `libs/standard/crypto/sha2.w`, is raw-pointer code in the compiler's
+  own import graph.
+- `xz.w` keeps `xz_decompress`, `lzma_alone_decompress`,
+  `lzma_decompress`, the error constants and strings. `xz_run` is now
+  the buffers around the shared decoder.
+- `xz_checked.w` is the checked counterpart:
+  `xz_decompress_bytes(ref byte[] data, int max_output)`,
+  `lzma_alone_decompress_bytes` and `lzma_decompress_bytes` return an
+  owned `xz_decoded` with the error code and the bytes as an owned
+  `WByteString`. Nothing of the decoder was left out of the checked
+  subset.
+
+The checker rejected nothing in this port: the shared source was
+written from the start for entries 7, 21 and 33 (state as a type
+parameter, no field of the record as an argument next to the record,
+a non-generic function to borrow an owner for a generic), and compiled
+under `--safe` on the first attempt.
+
+In the checked build every read of the input, every read and write of
+a probability, every table lookup of the three checks, every byte a
+match copies from the dictionary and every output byte is bounds
+checked. LZMA's dictionary is the output itself: a match may reach
+back to the first byte the dictionary produced, megabytes ago, so the
+checked reader cannot decode through a window as the DEFLATE reader
+does. It decodes into a `WBuffer[byte]` that it grows as the decoder
+asks, and copies the bytes to the result at the end (entry 24).
+
+**Error contract.** A malformed, truncated, unsupported or oversized
+input is reported as one of `xz_format_error()` 1,
+`xz_options_error()` 2, `xz_data_error()` 3, `xz_check_error()` 4,
+`xz_truncated_error()` 5 or `xz_too_large_error()` 6, the same code
+`xz.w` reports for the same bytes in the same format (`.xz` only,
+`.lzma` only, or detected per stream), with no output. No input makes
+the checked decoder trap. The rules of Python's `lzma.decompress` that
+`xz.w` follows, and its documented deviations, hold for both:
+concatenated streams are all decoded, stream padding is honored,
+trailing bytes that are not a stream are ignored once one stream
+decoded, and a trailing stream that is cut short is an error.
+
+Tests under `--safe`: `safe_xz_runtime_test` checks, compiles and runs
+`tests/safe_xz_runtime_fixture.w` (370 lines) the same way as the
+framing fixture, and `safe_opt_diff_test` includes it. The fixture
+decodes a 121-input corpus (`tests/safe_xz_corpus.w`) and compares
+error, output length and a digest of the output with the corpus entry:
+47 inputs that decode (streams from Python's `lzma.compress` with each
+check type, presets 0, 6 and 9, five `lc`/`lp`/`pb` settings and one
+to three Delta filters; containers assembled by hand around raw LZMA2
+data, with several blocks, declared sizes, stored chunks, reserved
+check ids and header padding; 250,000 bytes with matches 6,000 bytes
+back, 4,200,000 bytes in three LZMA2 chunks, a million zero bytes;
+`.lzma` streams with an end marker and with a known size; two and
+three streams joined, in one format and mixed, with stream padding;
+a stream followed by bytes or by a broken stream that must be
+ignored) and 74 that must fail (8 format, 10 unsupported options, 35
+corrupt data, 3 check mismatches, 17 truncated, 1 too large), most of
+them a stream with one named field changed and the CRC-32 over it
+made right. Python's `lzma.decompress` agrees on which decode and to
+what, except for the five inputs where `xz.w` differs by design. The
+fixture also decodes every input in the two formats that are not its
+own; cuts the valid inputs short; flips every bit of three short
+streams; tries the output cap at, below and far below an output's
+length for an LZMA2 stream and for both kinds of `.lzma` stream; and
+builds `.xz` streams of stored chunks in checked code, up to 200,000
+random bytes, at the sizes around one chunk, then with a payload byte
+changed and with a chunk's size raised. `tests/safe_xz_tool.w` (41
+lines, no `unsafe:` block) is a checked decompressor from standard
+input to standard output.
+
+`tests/safe_xz_diff_test.w` runs in default mode, for x86 and x64, and
+holds both decoders. It covers every corpus input in each of the three
+formats, in its own also under output caps around its length; every
+prefix of every corpus input (a dozen prefixes of the four that decode
+megabytes); every single-bit flip of every input up to 150 bytes and
+300 random ones of each longer input; every byte of every input up to
+300 bytes replaced by 0x00, 0x7F, 0x80 and 0xFF, which makes every
+length field of both formats small, large and over-long in turn, and
+250 random replacements in each longer input; the size and dictionary
+size fields of each `.lzma` header replaced by extreme values, with
+and without a cap; 2,400 random pairs of corpus inputs joined, with
+valid, invalid or no stream padding between; and streams of stored
+chunks built in the test, each also damaged: 182,653 comparisons,
+all equal. It compares `sha256_scan.w` in both instantiations with
+`lib/sha256.w` for every message length from 0 to 300 and two long
+ones, and compiles the checked tool under `--safe` and pipes the
+250,000-byte stream through it.
+
+Before any of this, the old `xz.w` (the file at commit `e5d7767`) and
+the new one were run over 222,396 inputs made the same ways from the
+same corpus by a script, on x86 and x64: every error code, output
+length and output digest was the same.
+
+Five deliberate faults were each caught by the fixture and by the
+differential test: the checked reader dropping the last byte of an
+output, the checked reader making room for one byte too few (the
+decoder then asks again without end, and the fixture's run times
+out), the shared decoder not verifying the CRC-64, ignoring the
+footer's backward size, and not checking a match distance against the
+dictionary. The last one is the bug class the port is for:
+`libs/standard/compression/xz_test.w`, over the unchecked decoder,
+dies of a segmentation fault on it, and the checked fixture stops at
+`index out of range`.
+
+The fixture has two `unsafe:` blocks (the debug allocator's live
+count, entry 11) and the corpus three (its string literals, entry 6).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `xz.w`, one decode each, identical output. The
+text is 3,293,964 bytes of this repository's compiler sources:
+
+| Input | Output | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| text, preset 6 (663,100 bytes) | 3,293,964 | 462 M | 1,346 M | 2.91 | 545 M | 1,363 M | 2.50 |
+| text, preset 0 (915,980 bytes) | 3,293,964 | 633 M | 1,666 M | 2.63 | 727 M | 1,687 M | 2.32 |
+| text, preset 9, SHA-256 check (663,124 bytes) | 3,293,964 | 812 M | 1,923 M | 2.37 | 882 M | 1,933 M | 2.19 |
+| text, `.lzma` (662,955 bytes) | 3,293,964 | 388 M | 1,068 M | 2.75 | 415 M | 1,088 M | 2.62 |
+| random bytes, stored chunks (1,048,688 bytes) | 1,048,576 | 27.4 M | 255 M | 9.33 | 45.3 M | 262 M | 5.79 |
+| zero bytes (860 bytes) | 5,000,000 | 178 M | 1,117 M | 6.27 | 272 M | 1,140 M | 4.19 |
+| runs of 1 to 300 bytes (44,400 bytes) | 3,000,000 | 127 M | 711 M | 5.62 | 183 M | 724 M | 3.95 |
+| 45 bytes of text (104 bytes) | 45 | 216,406 | 269,496 | 1.25 | 231,618 | 291,434 | 1.26 |
+
+Per bit of a literal the range decoder reads and writes one
+probability, and a text spends most of its bits there; every match
+byte is a read and a write of the output; and the CRC-64 is two table
+lookups and one read of the output per byte. Each of those is an
+index at entry 27's price. On top of that the checked reader pays 69
+instructions for each byte the output grows (`buffer_push`) and 27 to
+copy it to the result (entry 24), which is nearly all of the ratio for
+the inputs that are cheap to decode: stored chunks, zero bytes and
+runs cost the unchecked decoder 26 to 42 instructions a byte on x64.
+
+The unchecked decoder got faster from the move. One decode before and
+after (a program that decodes and sums the output), same output:
+
+| Input | x64 before | x64 after | x86 before | x86 after |
+|---|---:|---:|---:|---:|
+| text, preset 6 | 563.7 M | 489.6 M | 717.7 M | 585.1 M |
+| text, preset 0 | 767.2 M | 657.7 M | 963.2 M | 765.2 M |
+| text, preset 9, SHA-256 check | 822.0 M | 838.9 M | 935.5 M | 922.3 M |
+| text, `.lzma` | 493.3 M | 415.8 M | 601.1 M | 455.3 M |
+| random bytes, stored chunks | 38.4 M | 37.8 M | 57.4 M | 60.0 M |
+| zero bytes | 244.9 M | 228.0 M | 366.3 M | 341.7 M |
+| runs of 1 to 300 bytes | 170.1 M | 156.0 M | 246.8 M | 224.6 M |
+| 45 bytes of text | 223,388 | 219,613 | 240,046 | 235,145 |
+
+The old decoder called a function for every bit; the shared one
+decodes the bits of a literal, of a length and of a distance slot in
+loops that keep the range coder's two registers in locals. That is
+the 13% to 24% on text. Two rows are slower. With a SHA-256 check the
+x64 build executes 2% more: `sha256_scan.w` spells each rotation as
+two shifts and an or, because checked code has no `rotr` (entry 34),
+and `lib/sha256.w` uses the intrinsic. Stored chunks on x86 execute
+5% more: the shared decoder copies them in a loop of its own, four
+bytes a turn, where `xz.w` called `mem_copy`.
+
+Two things changed besides speed, both listed under "Findings outside
+the checker": `xz.w` no longer reserves the size a `.lzma` header
+declares before decoding a byte, and its internal functions are gone.
+
 ## How checked and unchecked code mix
 
 These are the rules as the compiler enforces them today, each confirmed
@@ -771,11 +954,11 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 18 | 2567 | 0 | 0.0 |
-| Tests and fixtures | 37 | 4624 | 72 | 15.6 |
-| All | 55 | 7191 | 72 | 10.0 |
+| Libraries and tools | 21 | 3727 | 0 | 0.0 |
+| Tests and fixtures | 40 | 5391 | 77 | 14.3 |
+| All | 61 | 9118 | 77 | 8.4 |
 
-33 build targets compile or check 86 roots under `--safe`. Not counted,
+34 build targets compile or check 94 roots under `--safe`. Not counted,
 because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
@@ -805,12 +988,13 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds eighteen files: the
-framing, JSON, DEFLATE, zlib, PNG, JPEG and bzip2 sources and their
-checked readers described above, the shared CRC-32 and Adler-32 loops,
-`graphics/image/image_codes.w` and `lib/safe.w`. With framing and JSON
-alone it was 5 files and 483 code lines, with DEFLATE 7 files and 900,
-with PNG 14 files and 1437, and with JPEG 16 files and 2009. On the
+The row to move is "Libraries and tools". It holds twenty-one files: the
+framing, JSON, DEFLATE, zlib, PNG, JPEG, bzip2 and xz sources and their
+checked readers described above, the shared CRC-32, Adler-32 and
+SHA-256 loops, `graphics/image/image_codes.w` and `lib/safe.w`. With
+framing and JSON alone it was 5 files and 483 code lines, with DEFLATE
+7 files and 900, with PNG 14 files and 1437, with JPEG 16 files and
+2009, and with bzip2 18 files and 2567. On the
 tree before this work the same report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
 files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
@@ -1004,7 +1188,13 @@ covers it.
     scanline, so it reconstructs into two `WBuffer` scanlines that
     swap roles instead of in place, and an interlaced image, whose
     passes scatter their pixels, is built whole in a `WBuffer` filled
-    one push per byte and then appended to the result. Owner: #697.
+    one push per byte and then appended to the result. The xz reader
+    cannot use a window at all: an LZMA match may reach back to the
+    first byte of the dictionary, and the dictionary is the output.
+    It decodes the whole output into a `WBuffer[byte]`, one push per
+    byte of growth, and appends it to the result at the end: 96
+    instructions a byte that the unchecked decoder, which decodes into
+    the block it returns, does not spend. Owner: #697.
 25. **Constant tables.** Extends entry 5. Wanted: the 29-entry and
     30-entry tables of RFC 1951 and the fixed Huffman code as data.
     Checked code has no globals, constants or literals to hold them.
@@ -1088,6 +1278,18 @@ covers it.
     bzip2_state*`, which the call borrows for. Owner: new (inferring a
     borrow for a type parameter that is only indexed and assigned
     through).
+34. **`rotr` is not available.** Extends entry 29. Wanted: SHA-256's
+    rotations as `lib/sha256.w` writes them, `rotr(x, 7)`. `safe:
+    unsupported expression operation`. Workaround: `sha256_scan.w`
+    keeps its words in `uint32` locals, where `>>` is a logical shift
+    and a store truncates, and writes a rotation as `(x >> n) | (x <<
+    (32 - n))`: three operations where the intrinsic is one
+    instruction. An `.xz` stream of text with a SHA-256 check costs
+    the unchecked x64 build 2% more than it did over `lib/sha256.w`
+    (the xz record's second table), while every other part of that
+    decode got cheaper. Owner: new (the shift and rotate intrinsics
+    are pure functions of two integers; the checker could accept them
+    as it accepts `>>`).
 
 ## Findings outside the checker
 
@@ -1165,6 +1367,41 @@ covers it.
   `bzip2_scan.w`'s `bzip2_*` generics, and `bzip2_crc_table_new` and
   `bzip2_crc_run` no longer exist. Nothing outside `bzip2.w` used
   them.
+- **Under a cap, `xz_decompress` drops a later stream that does not
+  fit.** With two streams that decode to `hello ` and `world` and
+  `max_output` between 6 and 10, the result is `hello ` and success:
+  the second stream fails with "too large", and a failure after one
+  good stream is treated as trailing bytes to ignore. Only a cap the
+  first stream exceeds is reported as `XZ_ERR_TOO_LARGE`. The old
+  decoder behaves the same way and the port preserved it (the
+  differential test's caps cover it); `bzip2.w` reports the error in
+  the same situation. A caller that passes a cap and must know whether
+  it got everything cannot tell from the result.
+- **`xz.w` reserved what a `.lzma` header declares.** The old decoder
+  asked the allocator for the header's uncompressed size (up to the
+  cap, or up to 2 GB without one) before decoding a byte, so a
+  13-byte input could request gigabytes. The new one grows the output
+  as bytes are decoded, by doubling, for both formats; the declared
+  size is only a limit. Results are unchanged.
+- **`xz.w`'s internals are gone.** `xz_dec`, the `XZP_*` and
+  `XZ_MODE_*` constants and the `xz_*`/`xzr_*` functions over raw
+  pointers were replaced by `xz_state` and `xz_scan.w`'s generics,
+  several under the same names with other parameters, and `xz.w` no
+  longer imports `lib/mem.w`, `libs/extras/compress/crc32.w` or
+  `libs/standard/crypto/sha2.w`. Its importers
+  (`libs/standard/compression/xz_test.w` and `tools/wvm_image.w`) use
+  only the three decompress functions, the error constants and
+  `xz_error_string`, and build unchanged. A block with a SHA-256
+  check no longer leaves `lib/sha256.w`'s constant table allocated
+  behind it: the CRC and SHA tables a stream uses are built in the
+  workspace of the call that decodes it.
+- **The x86 heap and many large decodes.** The freelist finding above
+  shaped the xz differential test too: decoding every prefix of an
+  input whose damaged forms produce megabytes ran x86 out of address
+  space (a peak of 3.19 GB), in the old decoder as in the new. The
+  test caps the output of damaged inputs at 20,000 bytes where the
+  original output is larger, and ends at 255 MB on x86 and 641 MB on
+  x64.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
@@ -1202,6 +1439,9 @@ audited runtime file or in the generator.
    a pointer-free record passed as a type parameter, with any tables as
    its fixed-array fields, unless a hot loop of the unchecked module
    indexes them: then they are a sequence the caller owns (entry 31).
+   Shared code cannot grow a caller's sequence, so a decoder that
+   grows its output returns to the caller with the room it needs and
+   continues where it stopped (`bzip2_run`, `xz_step`).
    Rewire the existing module onto it and run
    its existing tests unchanged. Make sure the existing module uses
    every generic that takes a record, or `check` of its importers
