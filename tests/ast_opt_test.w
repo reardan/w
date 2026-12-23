@@ -85,6 +85,8 @@ void test_fold_word_size():
 
 # Values the pass will not fold (out of its +-2^30 range, a zero divisor
 # behind '&&') still compute what the instructions compute.
+# wraps: the unfolded 0x40000000 + 0x40000000 must compute what the add instruction computes
+@wrapping
 void test_fold_edges():
 	int x = 0
 	if (0x40000000 + 0x40000000 != 0): x = x + 1

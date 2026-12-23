@@ -2,6 +2,10 @@
 # wbuild: step="bin/wv2 wasm graphics/demo_web.w -o bin/wasm_interpreter_demo.wasm"
 # wbuild: step="bin/wv2 x64 tests/wasm_interpreter_test.w -o bin/wasm_interpreter_test"
 # wbuild: step="bin/wasm_interpreter_test" expect_stdout="graphics demo: 3 frames OK"
+# wbuild: step="bin/wv2 wasm --overflow=trap graphics/demo_web.w -o bin/wasm_interpreter_demo_trap.wasm"
+# wbuild: step="bin/wasm_interpreter_test bin/wasm_interpreter_demo_trap.wasm" expect_stdout="graphics demo: 3 frames OK"
+# The second pair runs the module built with --overflow=trap, whose
+# checks use instructions the plain build does not (i64.ne).
 import libs.extras.wasm.runtime
 import lib.file
 import lib.assert
@@ -38,9 +42,11 @@ int probe_host(void* context, wwasm* m, list[int] args):
 	if (strcmp(name, c"glShaderSource") == 0): shader_count = shader_count + 1
 	return 0
 
-int main():
-	char* bytes = file_read_text(c"bin/wasm_interpreter_demo.wasm")
-	int fd = open(c"bin/wasm_interpreter_demo.wasm", 0, 0)
+int main(int argc, char** argv):
+	char* path = c"bin/wasm_interpreter_demo.wasm"
+	if (argc > 1): path = argv[1]
+	char* bytes = file_read_text(path)
+	int fd = open(path, 0, 0)
 	int length = file_size(fd)
 	close(fd)
 	wwasm* m = wwasm_load(bytes, length)

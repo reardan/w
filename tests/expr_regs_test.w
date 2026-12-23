@@ -184,6 +184,8 @@ void test_branches():
 
 
 # --- loops owning caller-saved registers (R3) ---------------------------------
+# wraps: a nested product chain that overflows the word within a few rounds; the test compares it with loop_reference
+@wrapping
 int loop_pressure(int n):
 	int s = 0
 	int t = 1
@@ -203,6 +205,8 @@ int loop_pressure(int n):
 	return s + t + u + v + w
 
 
+# wraps: the same products as loop_pressure, spelled one statement at a time
+@wrapping
 int loop_reference(int n):
 	int s = 0
 	int t = 1
@@ -269,6 +273,8 @@ int rotr32_lit(int x):
 	return ((((x >> 7) & 0x1ffffff) | (x << 25)) ^ (((x >> 18) & 0x3fff) | (x << 14)) ^ ((x >> 3) & 0x1fffffff)) & mask
 
 
+# wraps: a 32-bit rotate spelled with word shifts: on x86 (1 << (32 - n)) - 1 wraps for n = 1
+@wrapping
 int rotr32_var(int x, int n):
 	int mask = 0xffff + (0xffff << 16)
 	int low = (1 << (32 - n)) - 1

@@ -128,7 +128,7 @@ void check_flags_conditions():
 	assert1(wg_flags_condition(c, &f, 12, 6, &condition))
 	assert_equal(1, condition.undefined)
 	int top = 1 << (__word_size__ * 8 - 1)
-	wg_value_set(&a, top - 1, 0, 0)
+	wg_value_set(&a, ~top, 0, 0)
 	assert1(wg_binary(c, WG_ADD, __word_size__, &a, &b, &result))
 	assert1(wg_flags_update(c, &f, WG_ADD, __word_size__, &a, &b, &result, 7))
 	assert_equal(1, f.of.value)

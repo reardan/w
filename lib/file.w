@@ -30,7 +30,9 @@ char* file_read_text(char* path):
 	# and /proc files report nothing useful), but reserving it lets
 	# stream_read_all read straight into the result with no regrowth.
 	int size = file_size(in.fd)
-	if (size > 0): string_reserve(contents, size + in.capacity)
+	# A directory can report the word's maximum: a hint that large is
+	# no hint, and adding the buffer's capacity to it would overflow.
+	if ((size > 0) && (size < (1 << 30))): string_reserve(contents, size + in.capacity)
 	io_result r
 	int status = stream_read_all_checked(in, contents, &r)
 	stream_close(in)

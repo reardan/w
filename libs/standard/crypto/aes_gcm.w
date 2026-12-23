@@ -82,7 +82,7 @@ aes_gcm_key* aes_gcm_key_new(char* raw, int len):
 			int first = t[0] & 255
 			for i in range(3): t[i] = aes_sbox(t[i + 1] & 255)
 			t[3] = aes_sbox(first)
-			t[0] ^= rc
+			t[0] = cast(char, t[0] ^ rc)
 			rc = aes_xtime(rc)
 		else if (len == 32 && pos % len == 16):
 			for i in range(4): t[i] = aes_sbox(t[i] & 255)

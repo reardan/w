@@ -1,10 +1,10 @@
 # wbuild: target=regalloc_arm64_structure_test tag=tests dep=wv2 input=libs/asm/ input=tests/regalloc_arm64_test.w input=tests/regalloc_arm64_structure_test.w
-# wbuild: step="bin/wv2 arm64 tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_regs"
-# wbuild: step="bin/wv2 arm64 --no-regs tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_noregs"
-# wbuild: step="bin/wv2 arm64 --streaming tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_streaming"
-# wbuild: step="bin/wv2 arm64 -O0 tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_o0"
-# wbuild: step="bin/wv2 arm64_darwin tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_darwin"
-# wbuild: step="bin/wv2 arm64_darwin --no-regs tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_darwin_noregs"
+# wbuild: step="bin/wv2 arm64 --overflow=wrap tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_regs"
+# wbuild: step="bin/wv2 arm64 --overflow=wrap --no-regs tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_noregs"
+# wbuild: step="bin/wv2 arm64 --overflow=wrap --streaming tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_streaming"
+# wbuild: step="bin/wv2 arm64 --overflow=wrap -O0 tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_o0"
+# wbuild: step="bin/wv2 arm64_darwin --overflow=wrap tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_darwin"
+# wbuild: step="bin/wv2 arm64_darwin --overflow=wrap --no-regs tests/regalloc_arm64_test.w -o bin/regalloc_arm64_structure_darwin_noregs"
 # wbuild: step="bin/wv2 tests/regalloc_arm64_structure_test.w -o bin/regalloc_arm64_structure_test"
 # wbuild: step="bin/regalloc_arm64_structure_test" expect_stdout="regalloc_arm64_structure_test passed"
 /*
@@ -14,7 +14,8 @@ cross-compiles tests/regalloc_arm64_test.w for arm64 with promotion on
 (the default), with --no-regs, with -O0, with the streaming front end,
 and for arm64_darwin with and without --no-regs, then this x86 program
 decodes the functions it names with libs/asm and asserts, without
-executing anything:
+executing anything (the arm64 compiles name --overflow=wrap: the
+assertions count the instructions of the unchecked loops):
  - sum_to keeps its counter, accumulator and bound in x19-x21: the
    prologue saves exactly those three, and the loop is four
    register-only instructions with no load or store;

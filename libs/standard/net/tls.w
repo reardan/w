@@ -223,14 +223,14 @@ void tls_nonce(char* iv, int seq_hi, int seq_lo, char* out):
 	while (i < TLS_AEAD_IV_LEN):
 		out[i] = iv[i] & 255
 		i = i + 1
-	out[4] = out[4] ^ ((seq_hi >> 24) & 255)
-	out[5] = out[5] ^ ((seq_hi >> 16) & 255)
-	out[6] = out[6] ^ ((seq_hi >> 8) & 255)
-	out[7] = out[7] ^ (seq_hi & 255)
-	out[8] = out[8] ^ ((seq_lo >> 24) & 255)
-	out[9] = out[9] ^ ((seq_lo >> 16) & 255)
-	out[10] = out[10] ^ ((seq_lo >> 8) & 255)
-	out[11] = out[11] ^ (seq_lo & 255)
+	out[4] = cast(char, out[4] ^ ((seq_hi >> 24) & 255))
+	out[5] = cast(char, out[5] ^ ((seq_hi >> 16) & 255))
+	out[6] = cast(char, out[6] ^ ((seq_hi >> 8) & 255))
+	out[7] = cast(char, out[7] ^ (seq_hi & 255))
+	out[8] = cast(char, out[8] ^ ((seq_lo >> 24) & 255))
+	out[9] = cast(char, out[9] ^ ((seq_lo >> 16) & 255))
+	out[10] = cast(char, out[10] ^ ((seq_lo >> 8) & 255))
+	out[11] = cast(char, out[11] ^ (seq_lo & 255))
 
 
 # ---- key schedule helpers (reusable by #203) ----------------------------------

@@ -60,7 +60,7 @@ void test_mul_wide():
 	int a = 305419896   # 0x12345678
 	int b = 461845907   # 0x1b873593
 	int lo = mul_wide(a, b, &hi)
-	assert_equal((a * b) & mask32(), lo & mask32())
+	assert_equal(wrap_mul(a, b) & mask32(), lo & mask32())
 	assert_equal(mul_hi(a, b), hi)
 
 

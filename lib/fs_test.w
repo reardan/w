@@ -93,7 +93,7 @@ void test_fs_sparse_positional_write_at_large_offset():
 	int offset = 0
 	if (__word_size__ == 8):
 		# 5 GiB: beyond any 32-bit offset.
-		offset = 5 * 1024 * 1024 * 1024
+		offset = 5 << 30
 		assert_equal(5, offset / 1073741824)
 	else:
 		# i386: the documented limit is the word, 2^31 - 1.

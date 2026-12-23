@@ -563,7 +563,7 @@ char* wfz_mutate_bytes_once(wfz_state* st, prng* r, char* text, int length, int*
 		if (action < 5): action = 5
 	if (action == 0):
 		# Flip one bit.
-		buf[0] = text[pos] ^ (1 << prng_range(r, 8))
+		buf[0] = cast(char, text[pos] ^ (1 << prng_range(r, 8)))
 		return wfz_edit(text, length, pos, 1, &buf[0], 1, st.max_len, out_length)
 	if (action == 1):
 		buf[0] = prng_range(r, 256)

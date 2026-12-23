@@ -483,8 +483,8 @@ int pb_decode_scalar_field(int kind, char* data, int length, char* out_addr, int
 			return PB_ERR_BAD_VARINT
 		int32* lo_p = cast(int32*, out_addr)
 		int32* hi_p = cast(int32*, out_addr + 4)
-		lo_p[0] = lo
-		hi_p[0] = hi
+		lo_p[0] = cast(int32, lo)
+		hi_p[0] = cast(int32, hi)
 		consumed_out[0] = n
 		return 0
 	if (kind == PB_KIND_SINT64):
@@ -500,8 +500,8 @@ int pb_decode_scalar_field(int kind, char* data, int length, char* out_addr, int
 		zigzag_decode64_parts(lo, hi, &dlo, &dhi)
 		int32* lo_p = cast(int32*, out_addr)
 		int32* hi_p = cast(int32*, out_addr + 4)
-		lo_p[0] = dlo
-		hi_p[0] = dhi
+		lo_p[0] = cast(int32, dlo)
+		hi_p[0] = cast(int32, dhi)
 		consumed_out[0] = n
 		return 0
 	return PB_ERR_BAD_WIRE_TYPE

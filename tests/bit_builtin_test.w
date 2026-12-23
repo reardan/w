@@ -51,7 +51,7 @@ void test_shr_basics():
 void test_shr_is_logical_not_arithmetic():
 	int m = mask32()
 	# an arithmetic >> would smear the sign bit into all of these
-	assert_equal((1 << 31) - 1, shr(m, 1))
+	assert_equal(0x7fffffff, shr(m, 1))
 	assert_equal(1, shr(m, 31))
 	assert_equal(1, shr(1 << 31, 31))
 	assert_equal(1 << 30, shr(1 << 31, 1))

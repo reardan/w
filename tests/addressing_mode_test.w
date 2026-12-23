@@ -480,7 +480,7 @@ void test_byte_compares():
 	for i in range(16):
 		s[i] = 0
 		if (i % 3 == 0): s[i] = 'a'
-		u[i] = i * 20              # 0,20,..,300 wraps: i=13 -> 260-256 = 4, 14 -> 24, 15 -> 44
+		u[i] = cast(uint8, i * 20) # 0,20,..,300 wraps: i=13 -> 260-256 = 4, 14 -> 24, 15 -> 44
 		sg[i] = -1
 		if (i % 2 == 0): sg[i] = -120
 	# n = 16: zeros: i not multiple of 3 -> 10 ; lows: s != 'a' -> 10, u < 3 -> i=0 -> 1 : 11

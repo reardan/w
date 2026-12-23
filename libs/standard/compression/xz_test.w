@@ -185,7 +185,7 @@ char* repeat_text(char* unit, int times):
 void lcg_fill(char* out, int n, int seed):
 	int x = seed
 	for i in range(n):
-		x = (x * 1103515245 + 12345) & 2147483647
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 2147483647
 		out[i] = (x >> 16) & 255
 
 
@@ -384,7 +384,7 @@ void test_alone_corruption_stays_in_bounds():
 	char* data = hex_decode(fx_alone_rep(), strlen(fx_alone_rep()), &n)
 	for i in range(13, n):
 		for bit in range(8):
-			data[i] = data[i] ^ (1 << bit)
+			data[i] = cast(char, data[i] ^ (1 << bit))
 			int len = -1
 			int err = -1
 			char* out = lzma_alone_decompress(data, n, 100000, &len, &err)
@@ -393,7 +393,7 @@ void test_alone_corruption_stays_in_bounds():
 				free(out)
 			else:
 				assert1(err != XZ_OK)
-			data[i] = data[i] ^ (1 << bit)
+			data[i] = cast(char, data[i] ^ (1 << bit))
 	free(data)
 
 
@@ -423,7 +423,7 @@ int fuzz_seed
 
 
 int fuzz_next(int n):
-	fuzz_seed = (fuzz_seed * 1103515245 + 12345) & 2147483647
+	fuzz_seed = wrap_add(wrap_mul(fuzz_seed, 1103515245), 12345) & 2147483647
 	return (fuzz_seed >> 8) % n
 
 
@@ -440,7 +440,7 @@ void test_random_corruption_stays_in_bounds():
 		int flips = 1 + fuzz_next(4)
 		for k in range(flips):
 			int i = fuzz_next(n)
-			copy[i] = copy[i] ^ (1 + fuzz_next(255))
+			copy[i] = cast(char, copy[i] ^ (1 + fuzz_next(255)))
 		int len = n
 		if (fuzz_next(4) == 0): len = fuzz_next(n)
 		int out_len = 0
@@ -459,7 +459,7 @@ void test_huge_distance_rejected():
 	int n = 0
 	char* data = hex_decode(fx_rep_p9(), strlen(fx_rep_p9()), &n)
 	data[398] = data[398] ^ 95
-	data[279] = data[279] ^ 144
+	data[279] = cast(char, data[279] ^ 144)
 	int out_len = -1
 	int err = -1
 	char* out = xz_decompress(data, n, 0, &out_len, &err)

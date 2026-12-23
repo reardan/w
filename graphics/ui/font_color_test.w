@@ -314,8 +314,8 @@ void scramble_and_render(char* path, char* tag, int seed):
 	for i in range(font.size): copy[i] = font.data[i]
 	int state = seed
 	for i in range(length):
-		state = (state * 1103515245 + 12345) & 0x7fffffff
-		if ((state >> 16) % 7 == 0): copy[at + i] = state >> 8
+		state = wrap_add(wrap_mul(state, 1103515245), 12345) & 0x7fffffff
+		if ((state >> 16) % 7 == 0): copy[at + i] = cast(char, state >> 8)
 	ttf_font scrambled
 	if (!ttf_load_bytes(&scrambled, copy, font.size)): return
 	ttf_color_font cf

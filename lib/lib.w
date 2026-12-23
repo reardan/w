@@ -199,7 +199,7 @@ int atoi(char* s):
 		s = s + 1
 		negative = 1
 	while (s[0] >= '0' && s[0] <= '9'):
-		result = result * 10 + s[0] - '0'
+		result = result * 10 + (s[0] - '0')
 		s = s + 1
 	if (negative == 1): return 0-result
 	return result

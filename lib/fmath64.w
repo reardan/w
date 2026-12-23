@@ -62,9 +62,9 @@ int f64is_nan(float64 f):
 # relying on NaN comparison ordering.
 float64 fabs64(float64 f):
 	# 0x7fffffffffffffff: every bit except the sign bit. (1 << 63) is the
-	# sign-bit-only pattern; subtracting 1 wraps it to all-ones-below,
-	# per the header comment's literal-width workaround.
-	int sign_clear = (1 << 63) - 1
+	# sign-bit-only pattern and its complement is all-ones-below, per the
+	# header comment's literal-width workaround.
+	int sign_clear = ~(1 << 63)
 	return float64_from_bits(float64_bits(f) & sign_clear)
 
 
@@ -108,7 +108,7 @@ float64 fmod64(float64 a, float64 b):
 # algorithm rather than something specific to the float64 port).
 float64 fsqrt64(float64 f):
 	if (f <= 0.0): return 0.0
-	int sign_clear = (1 << 63) - 1
+	int sign_clear = ~(1 << 63)
 	int bits = float64_bits(f) & sign_clear
 	int magic = (0x1ff7a3be << 32) | (0xa000 << 16)
 	float64 guess = float64_from_bits(magic + (bits >> 1))
@@ -374,7 +374,7 @@ float64 flog1064(float64 x):
 float64 fpow64(float64 x, float64 y):
 	int xbits = float64_bits(x)
 	int ybits = float64_bits(y)
-	int abs_mask = (1 << 63) - 1
+	int abs_mask = ~(1 << 63)
 	int one_bits = 1023 << 52
 	int inf_bits = 0x7ff << 52
 	# bit tests, not float compares: nan == 0.0 is true in W
@@ -518,7 +518,7 @@ int ftrig_reduce64(float64 x, float64* r_out):
 float64 fsin64(float64 x):
 	if (f64is_nan(x)):
 		return x
-	int ab = float64_bits(x) & ((1 << 63) - 1)
+	int ab = float64_bits(x) & ~(1 << 63)
 	if (ab == (0x7ff << 52)): return float64_from_bits(0x7ff8 << 48)
 	if (ab < (0x3e4 << 52)):
 		return x
@@ -538,7 +538,7 @@ float64 fsin64(float64 x):
 float64 fcos64(float64 x):
 	if (f64is_nan(x)):
 		return x
-	int ab = float64_bits(x) & ((1 << 63) - 1)
+	int ab = float64_bits(x) & ~(1 << 63)
 	if (ab == (0x7ff << 52)): return float64_from_bits(0x7ff8 << 48)
 	if (ab >= (0x433 << 52)): return 1.0
 	float64 r = 0.0
@@ -559,7 +559,7 @@ float64 fcos64(float64 x):
 float64 ftan64(float64 x):
 	if (f64is_nan(x)):
 		return x
-	int ab = float64_bits(x) & ((1 << 63) - 1)
+	int ab = float64_bits(x) & ~(1 << 63)
 	if (ab == (0x7ff << 52)): return float64_from_bits(0x7ff8 << 48)
 	if (ab < (0x3e4 << 52)):
 		return x
@@ -634,7 +634,7 @@ float64 fatan264(float64 y, float64 x):
 	if (ybits < 0): sy = 1
 	float64 pi = 3.1415926535897931e+00
 	float64 pio2 = 1.5707963267948966e+00
-	int abs_mask = (1 << 63) - 1
+	int abs_mask = ~(1 << 63)
 	int inf_bits = 0x7ff << 52
 	int x_inf = 0
 	if ((xbits & abs_mask) == inf_bits): x_inf = 1
@@ -768,7 +768,7 @@ float64 facos64(float64 x):
 
 # 1 when f is +inf or -inf.
 int f64is_inf(float64 f):
-	int abs_mask = (1 << 63) - 1
+	int abs_mask = ~(1 << 63)
 	return (float64_bits(f) & abs_mask) == (0x7ff << 52)
 
 
@@ -782,7 +782,7 @@ int f64is_finite(float64 f):
 # zeros, infinities and NaNs alike since it only moves the sign bit.
 float64 fcopysign64(float64 mag, float64 sgn):
 	int sign_bit = 1 << 63
-	int abs_mask = sign_bit - 1
+	int abs_mask = ~sign_bit
 	return float64_from_bits((float64_bits(mag) & abs_mask) | (float64_bits(sgn) & sign_bit))
 
 
@@ -791,7 +791,7 @@ float64 fcopysign64(float64 mag, float64 sgn):
 # minus the OverflowError). Zeros, infinities and NaN pass through.
 float64 fldexp64(float64 f, int n):
 	int sign_bit = 1 << 63
-	int abs_mask = sign_bit - 1
+	int abs_mask = ~sign_bit
 	int bits = float64_bits(f)
 	int mag = bits & abs_mask
 	if (mag == 0 || mag >= (0x7ff << 52) || n == 0): return f

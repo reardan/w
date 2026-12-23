@@ -717,6 +717,8 @@ void test_dns_cache_capacity_and_flush_generation():
 	asserts(c"in-flight lookup survived flush", dns_cache_answers == 0)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_dns_cache_monotonic_signed_wrap():
 	dns_cache_clear()
 	dns_cache_store(c"wrap.example", 42, dns_result_ok, 60, dns_cache_generation)
@@ -745,6 +747,8 @@ void test_dns_cache_hosts_reload_overrides_negative():
 	dns_cache_test_join(pid, server)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_dns_cache_long_idle_does_not_revive_expired_entries():
 	dns_cache_clear()
 	dns_cache_store(c"idle.example", 42, dns_result_ok, 60, dns_cache_generation)

@@ -54,6 +54,8 @@ int an(int a, int b):
 int orr(int a, int b):
 	return a | b
 
+# wraps: called with operands whose product leaves the word; the callers assert the wrapped value
+@wrapping
 int ml(int a, int b):
 	return a * b
 

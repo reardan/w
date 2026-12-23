@@ -94,7 +94,11 @@ int datetime_floor_div(int a, int b):
 
 
 int datetime_floor_mod(int a, int b):
-	return a - datetime_floor_div(a, b) * b
+	# not a - floor_div(a, b) * b: that product passes the word for a
+	# near the minimum, though the difference comes back
+	int r = a % b
+	if ((r != 0) && ((r < 0) != (b < 0))): r = r + b
+	return r
 
 
 # Could a day offset keep some date in range? Bounding it first keeps
@@ -231,6 +235,11 @@ int duration_total_seconds_checked(duration a, int* out):
 	if ((a.days == q) && (a.seconds > r)): return 0
 	if (a.days < 0 - q - 1): return 0
 	if ((a.days == 0 - q - 1) && (a.seconds < DATETIME_SECONDS_PER_DAY - r - 1)): return 0
+	# The lowest day's product alone is below the word and only its
+	# seconds bring the sum back: add them to the day above instead
+	if (a.days < 0):
+		*out = (a.days + 1) * DATETIME_SECONDS_PER_DAY + (a.seconds - DATETIME_SECONDS_PER_DAY)
+		return 1
 	*out = a.days * DATETIME_SECONDS_PER_DAY + a.seconds
 	return 1
 

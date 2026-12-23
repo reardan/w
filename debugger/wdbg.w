@@ -225,7 +225,7 @@ void dbg_announce_location(int addr):
 
 # 1 when v looks like a return address: the bytes before it decode as one
 # of the compiler's call forms (call *eax, or call rel32 in asm stubs).
-int dbg_looks_like_return(int v):
+int dbg_looks_like_return(int v): # overflow: wrap (v is any word found on the stack)
 	if (dbg_in_debuggee(v - 2)):
 		if ((bp_read_byte(v - 2) == 255) & (bp_read_byte(v - 1) == 208)): return 1
 	if (dbg_in_debuggee(v - 5)):
@@ -244,7 +244,7 @@ int dbg_looks_like_return(int v):
 
 # 1 when v looks like a return address into wdbg's own image: readable
 # memory just before it that decodes as the compiler's call *reg form.
-int dbg_looks_like_wdbg_return(int v):
+int dbg_looks_like_wdbg_return(int v): # overflow: wrap (v is any word found on the stack)
 	if (dbg_in_debuggee(v)): return 0
 	if (dbg_mem_readable(v - 2, 2) == 0): return 0
 	return (bp_read_byte(v - 2) == 255) & (bp_read_byte(v - 1) == 208)

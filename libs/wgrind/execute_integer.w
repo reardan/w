@@ -114,6 +114,8 @@ int wg_integer_shift(wg_machine* m, int op):
 
 # Abstract long multiplication retains determined low bits and annihilation
 # by known zero. Unknown arithmetic is propagated, never reported as a use.
+# wraps: emulates machine integer arithmetic: the operation wraps as the instruction does
+@wrapping
 int wg_integer_product(wg_context* c, int size, wg_value* a, wg_value* b, wg_value* out):
 	int mask = wg_mask(size)
 	int value = (a.value * b.value) & mask
@@ -173,6 +175,8 @@ int wg_integer_imul(wg_machine* m):
 	return wg_native_write(m, &insn.op1, &result)
 
 
+# wraps: emulates machine integer arithmetic: the operation wraps as the instruction does
+@wrapping
 int wg_integer_high_product(int a, int b, int size):
 	int mask = wg_mask(size)
 	a = a & mask

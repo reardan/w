@@ -27,7 +27,7 @@ void test_word_constants():
 	int max = checked_int_max()
 	assert1(min < 0)
 	assert1(max > 0)
-	assert_equal(min, max + 1)  # wraps
+	assert_equal(min, wrap_add(max, 1))
 	assert_equal(0 - 1, min + max)
 	if (is64() == 0):
 		assert_equal(cast(int, 0x80000000), min)
@@ -217,6 +217,8 @@ void test_checked_narrow():
 # The silent truncation checked_narrow_* exists to replace. The values
 # come through int variables: a literal out of a narrow type's range is
 # a compile-time warning since issue #532.
+# wraps: shows the silent truncation that checked_narrow_* replaces
+@wrapping
 void test_builtin_narrow_types_truncate():
 	int wide16 = 70000
 	uint16 u16 = wide16

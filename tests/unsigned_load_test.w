@@ -19,6 +19,8 @@ struct unsigned_fields:
 	uint32 u32
 
 
+# wraps: stores a value outside the unsigned type on purpose: the subject is how it reads back
+@wrapping
 void test_uint8_high_bit_reads_unsigned():
 	uint8 u = 0 - 1
 	assert_equal(255, u)
@@ -31,6 +33,8 @@ void test_uint8_high_bit_reads_unsigned():
 	assert_equal(50, h >> 2)
 
 
+# wraps: stores a value outside the unsigned type on purpose: the subject is how it reads back
+@wrapping
 void test_uint16_high_bit_reads_unsigned():
 	uint16 u = 0 - 1
 	assert_equal(65535, u)
@@ -47,7 +51,7 @@ void test_uint32_high_bit_reads_unsigned():
 	uint32 u = 0 - 1
 	# 4294967295, spelled at runtime: a decimal literal this large
 	# overflows the 32-bit literal parser on the x86 host.
-	int all_ones = 65536 * 65536 - 1
+	int all_ones = wrap_sub(wrap_mul(65536, 65536), 1)
 	assert_equal(all_ones, u)
 	asserts(c"uint32 max must not compare below 100", (u < 100) == 0)
 	uint32 d = 0 - 2
@@ -58,6 +62,8 @@ void test_uint32_high_bit_reads_unsigned():
 	assert_equal(all_ones, widened)
 
 
+# wraps: stores a value outside the unsigned type on purpose: the subject is how it reads back
+@wrapping
 void test_store_side_wrap_unchanged():
 	uint8 u8 = 255 + 1
 	assert_equal(0, u8)
@@ -81,6 +87,8 @@ void test_signed_subword_loads_still_sign_extend():
 	assert_equal(-1, c)
 
 
+# wraps: stores a value outside the unsigned type on purpose: the subject is how it reads back
+@wrapping
 void test_unsigned_struct_fields():
 	unsigned_fields* f = new unsigned_fields
 	f.u8 = 0 - 1
@@ -92,6 +100,8 @@ void test_unsigned_struct_fields():
 	asserts(c"uint16 field must compare above 100", f.u16 > 100)
 
 
+# wraps: stores a value outside the unsigned type on purpose: the subject is how it reads back
+@wrapping
 void test_unsigned_pointer_elements():
 	uint8[] bytes = new uint8[4]
 	bytes[0] = 0 - 1

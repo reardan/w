@@ -198,6 +198,8 @@ void test_address_of():
 	assert_equal('h', s[0])
 
 
+# wraps: pins the hardware masking of shift counts 33 and above
+@wrapping
 void test_shifts():
 	int x = -1000
 	int y = 1000

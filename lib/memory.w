@@ -170,7 +170,8 @@ char* malloc_backend_realloc(void* old, int oldlen, int newlen):
 # the word's maximum that rounding up and adding a block header would
 # wrap. malloc(0) stays a valid 1-byte request.
 int malloc_size_invalid(int size):
-	return (size < 0) || (size + 131072 < 0)
+	int word_max = ~(1 << (__word_size__ * 8 - 1))
+	return (size < 0) || (size > word_max - 131072)
 
 
 # Reported like heap exhaustion (lib/memory_freelist.w

@@ -29,7 +29,7 @@ other back ends' check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture --disasm case_div" expect_stdout="test eax,eax" expect_stdout="call" expect_stdout="cmp ebx,-1" expect_stdout="idiv ebx"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture --disasm case_udiv" expect_stdout="test eax,eax" expect_stdout="call" expect_stdout="div ebx" reject_stdout="cmp ebx,-1"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture --disasm constant_divisors" expect_stdout="idiv ebx" reject_stdout="call" reject_stdout="test eax,eax" reject_stdout="cmp ebx,-1"
-# wbuild: step="bin/wv2 x86 --div-check=off tests/div_trap_fixture.w -o bin/div_trap_fixture_off"
+# wbuild: step="bin/wv2 x86 --div-check=off --overflow=wrap tests/div_trap_fixture.w -o bin/div_trap_fixture_off"
 # wbuild: step="bin/div_trap_fixture_off div" expect_signal reject_stderr="division by zero"
 # wbuild: step="bin/div_trap_fixture_off umod" expect_signal reject_stderr="division by zero"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture_off --disasm case_div" expect_stdout="idiv ebx" reject_stdout="call" reject_stdout="test eax,eax" reject_stdout="cmp ebx,-1"
@@ -57,7 +57,7 @@ other back ends' check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture64 --disasm case_div" expect_stdout="test rax,rax" expect_stdout="call" expect_stdout="cmp rbx,-1" expect_stdout="idiv rbx"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture64 --disasm case_inlined" expect_stdout="idiv rbx" expect_stdout="test rax,rax"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture64 --disasm constant_divisors" expect_stdout="idiv rbx" reject_stdout="call" reject_stdout="test rax,rax" reject_stdout="cmp rbx,-1"
-# wbuild: step="bin/wv2 x64 --div-check=off tests/div_trap_fixture.w -o bin/div_trap_fixture64_off"
+# wbuild: step="bin/wv2 x64 --div-check=off --overflow=wrap tests/div_trap_fixture.w -o bin/div_trap_fixture64_off"
 # wbuild: step="bin/div_trap_fixture64_off div" expect_signal reject_stderr="division by zero"
 # wbuild: step="bin/wv2 inspect bin/div_trap_fixture64_off --disasm case_div" expect_stdout="idiv rbx" reject_stdout="call" reject_stdout="test rax,rax" reject_stdout="cmp rbx,-1"
 # wbuild: target=div_trap_arm64_test tag=tests_arm64 dep=wv2 dep=wrun
@@ -71,7 +71,7 @@ other back ends' check emitters are reached under the 'tests' umbrella.
 # wbuild: step="bin/wrun arm64 bin/div_trap_fixture_arm64 literal" expect_status=1 expect_stderr="division by zero\nstack trace" expect_stderr="at case_literal ("
 # wbuild: step="bin/wrun arm64 bin/div_trap_fixture_arm64 inlined" expect_status=1 expect_stderr="division by zero\nstack trace"
 # wbuild: step="bin/wrun arm64 bin/div_trap_fixture_arm64 loop" expect_status=1 expect_stderr="loop reached 3" expect_stderr="division by zero\nstack trace" expect_stderr="at case_loop ("
-# wbuild: step="bin/wv2 arm64 --div-check=off tests/div_trap_fixture.w -o bin/div_trap_fixture_arm64_off"
+# wbuild: step="bin/wv2 arm64 --div-check=off --overflow=wrap tests/div_trap_fixture.w -o bin/div_trap_fixture_arm64_off"
 # wbuild: step="bin/wrun arm64 bin/div_trap_fixture_arm64_off div" expect_stderr="no trap: 0" reject_stderr="division by zero"
 # wbuild: target=div_trap_wasm_test tag=tests_wasm dep=wv2 dep=wrun
 # wbuild: step="bin/wv2 wasm tests/div_trap_fixture.w -o bin/div_trap_fixture.wasm"
@@ -146,6 +146,10 @@ int case_loop(int n):
 
 # Every divisor is a non-zero constant other than -1: no check at all.
 # 1 << 40 is outside int32 on a 64-bit word and 256 on a 32-bit one.
+# wraps: the shift by 40 passes a 32-bit word on purpose, and the disassembly steps assert that the function holds no call.
+# (The --div-check=off builds above name --overflow=wrap for the same reason: --overflow=trap
+# keeps the check of the minimum divided by -1, and their steps assert that no check is left.)
+@wrapping
 int constant_divisors(int a):
 	return a / 10 + a % 10 + a / sizeof(int) + a % (2 * 3) + a / -7 + a / (1 << 40)
 

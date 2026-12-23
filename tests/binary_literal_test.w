@@ -24,7 +24,7 @@ void test_binary_literal_boundaries():
 	# 30 and 31 significant bits; bit 31 itself stays out of source
 	# literals (the hex-literal sign-extension rule applies to 0b too)
 	assert_equal(1 << 30, 0b1000000000000000000000000000000)
-	assert_equal((1 << 31) - 1, 0b1111111111111111111111111111111)
+	assert_equal(0x7fffffff, 0b1111111111111111111111111111111)
 	assert_equal(2147483647, 0b1111111111111111111111111111111)
 	# leading zeros are insignificant
 	assert_equal(6, 0b00000110)

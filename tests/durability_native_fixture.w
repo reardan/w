@@ -41,7 +41,7 @@ void durability_concurrent_positions():
 	assert_equal(1, seek(fd, 0, 2))
 	assert_equal(IO_IO_ERROR, fs_pwrite(fd, c"x", 1, -1, &r))
 	assert_equal(22, r.native_error)
-	assert_equal(IO_IO_ERROR, fs_pwrite(fd, c"x", 2, (1 << 63) - 1, &r))
+	assert_equal(IO_IO_ERROR, fs_pwrite(fd, c"x", 2, ~(1 << 63), &r))
 	close(fd)
 	unlink(c"positions")
 

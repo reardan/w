@@ -201,6 +201,8 @@ int tiny(int x):
 
 # One compare and one cold call when the checks are on, nothing when off
 # (the inspect --disasm steps above)
+# wraps: the steps count the calls in this function; a checked sum would add one under --overflow=trap
+@wrapping
 int guarded_add(int a, int b):
 	requires a != b
 	return a + b

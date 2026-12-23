@@ -420,7 +420,7 @@ int raft_transport_peer_allowed(raft* r, int id):
 
 # Snapshot tokens use signed 32-bit integers on every host architecture.
 int raft_config_token_id(int token):
-	if (token < 0): return 0 - token - 1
+	if (token < 0): return -1 - token
 	return token
 
 

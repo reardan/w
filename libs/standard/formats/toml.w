@@ -587,7 +587,7 @@ int toml_int_min():
 json_value* toml_make_float(char* text):
 	float m
 	int32* m_bits = cast(int32*, &m)
-	*m_bits = float_text_parse(text, 32, 0)
+	*m_bits = cast(int32, float_text_parse(text, 32, 0))
 	json_value* value = json_float(m)
 	if (__word_size__ == 8):
 		value.float64_bits = float_text_parse(text, 64, 0)

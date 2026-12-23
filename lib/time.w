@@ -71,7 +71,7 @@ int time_monotonic_ms():
 	int err = sys_clock_gettime(clock_monotonic, cast(int, &ts))
 	if (err < 0):
 		return err
-	return ts.seconds * 1000 + ts.nanoseconds / 1000000
+	return wrap_add(wrap_mul(ts.seconds, 1000), ts.nanoseconds / 1000000)
 
 
 # Sleeps for at least ms milliseconds.
@@ -266,4 +266,8 @@ int time_weekday_from_civil(int year, int month, int day):
 # result overflows past 2038-01-19 03:14:07, like time_now.
 int time_unix_from_utc(date_time* dt):
 	int days = time_days_from_civil(dt.year, dt.month, dt.day)
-	return days * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second
+	int seconds = dt.hour * 3600 + dt.minute * 60 + dt.second
+	# The lowest day of a 32-bit word is a partial one: days * 86400
+	# alone would pass the minimum although the sum does not.
+	if (days < 0): return (days + 1) * 86400 + (seconds - 86400)
+	return days * 86400 + seconds

@@ -74,7 +74,7 @@ void test_string_append_int_matches_itoa():
 	rf_check_append_int(-10)
 	rf_check_append_int(1234567)
 	rf_check_append_int(top)
-	rf_check_append_int(top - 1)
+	rf_check_append_int(~top)
 	rf_check_append_int(top + 1)
 	int v = 1
 	while (v < 1000000000):
@@ -100,7 +100,7 @@ void test_sort_words_signed_and_stable():
 	int state = 12345
 	int i = 0
 	while (i < 1000):
-		state = state * 1103515245 + 12345
+		state = wrap_add(wrap_mul(state, 1103515245), 12345)
 		l.push(((state >> 8) & 255) - 128)
 		i = i + 1
 	l.sort()
@@ -180,8 +180,8 @@ void test_word_hash_seeded():
 	__w_hash_table* table = __w_hash_table_new(1, 0, 16)
 	int stride = 0
 	while (stride < 3):
-		table.seed0 = stride * 0x1e3779b9 + 1
-		table.seed1 = stride * 0x7f4a7c15 + 2
+		table.seed0 = wrap_add(wrap_mul(stride, 0x1e3779b9), 1)
+		table.seed1 = wrap_add(wrap_mul(stride, 0x7f4a7c15), 2)
 		set[int] buckets = new set[int]
 		int k = 0
 		while (k < 4096):
@@ -216,7 +216,7 @@ void rf_check_placement(__w_hash_table* table):
 		if (e[0] >= 0):
 			assert_equal(i, __w_hash_table_find(table, e[1]))
 			assert_equal(e[0], __w_hash_key_hash(table, e[1]))
-			int q = (e[0] * 2) & mask
+			int q = wrap_mul(e[0], 2) & mask
 			while (index[q] != i + 1):
 				assert1(index[q] != 0)
 				q = (q + 2) & mask

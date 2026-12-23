@@ -24,6 +24,8 @@ int struct_test_hex(char* s, int n):
 	return v
 
 
+# wraps: parses -2147483648 through its wrapped magnitude on a 32-bit word
+@wrapping
 int struct_test_decimal(char* s, int n):
 	int neg = 0
 	int k = 0

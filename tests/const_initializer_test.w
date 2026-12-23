@@ -42,6 +42,8 @@ int with_default(int x = 2 * 21):
 	return x
 
 
+# wraps: MIN32 - 1 + 1 goes through the wrapped maximum on a 32-bit word
+@wrapping
 void test_arithmetic_folds():
 	assert_equal(4096, PAGE)
 	assert_equal(4096 / __word_size__, buffer_words)

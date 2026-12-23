@@ -42,7 +42,7 @@ void churn_worker(void* arg):
 	int round = 0
 	int ok = 1
 	while (round < 20000):
-		seed = (seed * 1103515245 + 12345) & 0x7fffffff
+		seed = wrap_add(wrap_mul(seed, 1103515245), 12345) & 0x7fffffff
 		int k = seed % slots
 		if (live[k] != 0):
 			if (stamped(live[k], sizes[k], id * 100000 + k) == 0): ok = 0

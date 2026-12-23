@@ -44,7 +44,7 @@ int dbg_mem_write_fn    /* int f(addr, value) -> 1 ok / 0 failed (word-sized) */
 # --- in-process (direct) implementation: today's exact behavior --------
 
 # 1 when n bytes starting at addr sit on mapped pages.
-int dbg_mem_readable_local(int addr, int n):
+int dbg_mem_readable_local(int addr, int n): # overflow: wrap (addr is any word found on the stack)
 	if (dbg_mincore_vec == 0): return 0
 	int page = addr - (addr & 4095)
 	int length = addr + n - page

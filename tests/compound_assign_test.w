@@ -135,6 +135,8 @@ void test_compound_struct_field():
 	assert_equal(2, p.x)
 
 
+# wraps: asserts that a compound assignment keeps only the low byte of a char
+@wrapping
 void test_compound_char_width():
 	char c = 10
 	c += 5

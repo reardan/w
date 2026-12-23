@@ -100,12 +100,16 @@ void test_phi_monotonic_in_silence():
 	fd_free(fd)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void fd_test_feed_three(failure_detector* fd, int base):
 	fd_heartbeat(fd, base)
 	fd_heartbeat(fd, base + 100)
 	fd_heartbeat(fd, base + 200)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_wrap_safety():
 	# Heartbeats straddling the 32-bit wrap point must behave exactly
 	# like the same schedule at a small base. Build 2^31 - 50 at runtime

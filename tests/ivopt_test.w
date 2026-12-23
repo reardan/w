@@ -1,4 +1,5 @@
 # wbuild: x64
+# wbuild: flags=--overflow=wrap
 # Induction-variable pointers (unit O7, compiler/ivopt.w): in an
 # innermost call-free loop, a subscript whose base and other names the
 # loop never writes and whose index is linear in the loop's induction
@@ -18,7 +19,10 @@
 # an address-taken index, a declaration in the body). The hidden-call
 # shape (a list subscript in the loop) recomputes the pointers after
 # the runtime call. regalloc_diff_test compares every test program
-# built with and without --no-ivopts.
+# built with and without --no-ivopts. Every loop folds its elements
+# into a multiply-and-add checksum ('s = s * 3 + a[...]') that passes
+# the word by design, and the subject is the pointer walk, so the file
+# is always built with --overflow=wrap (the flags= line above).
 import lib.lib
 import lib.assert
 

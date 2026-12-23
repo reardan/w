@@ -915,7 +915,7 @@ void wst_compressed_session(ws_deflate_config* cfg):
 	int i = 0
 	int x = 12345
 	while (i < 3000):
-		x = (x * 1103515245 + 12345) & 2147483647
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 2147483647
 		noise[i] = (x >> 16) & 255
 		i = i + 1
 	wst_expect_binary_echo(c, noise, 3000)

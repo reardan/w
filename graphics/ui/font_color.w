@@ -347,7 +347,10 @@ int ttf_color_sbix_record(ttf_color_font* cf, int strike, int gid, int* length):
 		if ((gid < 0) || (gid >= f.glyph_count)): return 0
 		int start = ttf_u32(f, strike + 4 + gid * 4)
 		int end = ttf_u32(f, strike + 8 + gid * 4)
-		if (end - start < 9): return 0
+		# Offsets from the file: on a 32-bit word one above 2^31 reads as
+		# negative, and neither the length nor the position may wrap
+		if ((start < 0) || (end < start) || (end - start < 9)): return 0
+		if (start > f.size - strike): return 0
 		int at = strike + start
 		if ((at <= 0) || (at > f.size - (end - start))): return 0
 		if ((ttf_u8(f, at + 4) == 'd') && (ttf_u8(f, at + 5) == 'u') && (ttf_u8(f, at + 6) == 'p') && (ttf_u8(f, at + 7) == 'e')):

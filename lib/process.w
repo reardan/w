@@ -636,7 +636,7 @@ int process_kill_group(process* p, int sig):
 
 
 # Milliseconds on the monotonic clock. Only differences are meaningful.
-int process_monotonic_ms():
+int process_monotonic_ms(): # overflow: wrap (monotonic milliseconds: only differences are meaningful)
 	int* ts = cast(int*, malloc(2 * __word_size__))
 	clock_gettime(1, ts)
 	int seconds = 0

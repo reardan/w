@@ -25,6 +25,12 @@ void assert_datetime(int year, int month, int day, int hour, int minute, int sec
 	assert_equal(nanosecond, got.t.nanosecond)
 
 
+# Whole days in seconds, multiplied at run time: the 64-bit-only branches
+# below name instants a constant product would overflow on a 32-bit word.
+int days_in_seconds(int days):
+	return days * 86400
+
+
 void test_date_validity_and_leap_years():
 	assert_equal(1, date_is_valid(1, 1, 1))
 	assert_equal(1, date_is_valid(9999, 12, 31))
@@ -211,7 +217,7 @@ void test_duration_totals():
 		assert_equal(0, ok)
 	else:
 		assert_equal(1, ok)
-		assert_equal(3652058 * 86400 + 86399, s)
+		assert_equal(days_in_seconds(3652058) + 86399, s)
 	assert_equal(1, duration_total_seconds_checked(duration_new(24855, 11647, 0), &s))
 	assert_equal(2147483647, s)
 
@@ -298,11 +304,11 @@ void test_unix_timestamps():
 		assert_equal(1, ok)
 		assert_equal(1, ok_early)
 		assert_equal(1, ok_far)
-		assert_equal(2932896 * 86400 + 86399, s)
+		assert_equal(days_in_seconds(2932896) + 86399, s)
 		assert_equal(1, datetime_to_unix_checked(datetime_new(1, 1, 1, 0, 0, 0, 0), &s))
-		assert_equal(0 - 719162 * 86400, s)
-		assert_datetime(1, 1, 1, 0, 0, 0, 0, datetime_from_unix(0 - 719162 * 86400))
-		assert_datetime(9999, 12, 31, 23, 59, 59, 0, datetime_from_unix(2932896 * 86400 + 86399))
+		assert_equal(0 - days_in_seconds(719162), s)
+		assert_datetime(1, 1, 1, 0, 0, 0, 0, datetime_from_unix(0 - days_in_seconds(719162)))
+		assert_datetime(9999, 12, 31, 23, 59, 59, 0, datetime_from_unix(days_in_seconds(2932896) + 86399))
 
 
 void test_now_utc():

@@ -52,13 +52,13 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/__arch__/x86/syscalls.w")): return c"2fd9083ac4915daaa40834a06d36e616e8dc9496ac4a7567b8951d5d73369ea8"
 	if (ends_with(path, c"/lib/context_x86_64.w")): return c"b55b46dadbea0b84030851baff0547a270d22ec48223f758726e4ab9296f50f7"
 	if (ends_with(path, c"/lib/hex.w")): return c"1139d5bf87e30a02ca930bb263328ae9a98de64ff4677f997beb933b091d4b8a"
-	if (ends_with(path, c"/lib/lib.w")): return c"daf4b14f5e2158d41c808a6b5da1729df00fffad23e2a4d544f305d7d5c23be3"
+	if (ends_with(path, c"/lib/lib.w")): return c"68aa1c28e9c165616b4d17be866eaff8f531fcb938f294f1dfc676b0ca58ac5d"
 	if (ends_with(path, c"/lib/linux.w")): return c"e0ba57f22d74e271a6a6db7c55cef38a2943b7fe75a446ba152f766ef36b4cf6"
 	# malloc_host_freelist_mode only fixes the backend choice before the
 	# first allocation; memory_debug retries a failed free-time mprotect
 	# after draining its quarantine. No allocation, bounds or output change.
-	if (ends_with(path, c"/lib/memory.w")): return c"6f777b0997260ae2c4ea8c527ad70b916a79d17e916148a70f901c9935699b7a"
-	if (ends_with(path, c"/lib/memory_debug.w")): return c"e2ee8be6fca7a3510eb1cba141b6fd1702dc001a68a163e10600b36f906c3926"
+	if (ends_with(path, c"/lib/memory.w")): return c"6e348bdae358178727d500ed29c42d8387b2aeae306f5262f940401017c16d9a"
+	if (ends_with(path, c"/lib/memory_debug.w")): return c"27acfcc086e547b1d89ba4f54b006b45bc3e82c65685ee333b6e9186420d2e3a"
 	if (ends_with(path, c"/lib/memory_freelist.w")): return c"3914deeecbd1076336d7d71c7ef948d437b5f2784de641b5e9b73134acdfd317"
 	if (ends_with(path, c"/lib/not_android.w")): return c"0b7879e15efa239e400be597aea6bf591c1348a81c35c76b2fe598a194903032"
 	if (ends_with(path, c"/lib/page_size.w")): return c"3bb1e2cc78bf4dea25ab2c2b59af56be951f5b8fbf8de281710c5ab866c7f572"
@@ -105,7 +105,7 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/thread_heap.w")): return c"d41ee413ab1b5f636599f62d7526c4d4b269010073e20d58810441fa3d68b01f"
 	# st_call_site accepts LLVM's indirect call forms; reads stay bounded
 	# by the same st_base check.
-	if (ends_with(path, c"/lib/stack_trace.w")): return c"40acb1c77dba5d72aa0b2de333c115bc7284626ab1d114599c79fa4bb17a7b52"
+	if (ends_with(path, c"/lib/stack_trace.w")): return c"e1f39a5ba685aa6b34e32d7a352670585913791f2f3557dcefb1edf9ccf5e9ed"
 	# exit() runs lib/exit_hook.w's hook (0 unless tracing is on) before
 	# its exit_group; no other wrapper changes.
 	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"76d40e312f4b51293539911a0537c80477df60411622cb3c68fc5ae6d535360c"

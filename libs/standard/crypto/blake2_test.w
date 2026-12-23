@@ -47,6 +47,8 @@ void test_empty_message():
 
 # RFC 7693 appendix E's deterministic input generator (a Fibonacci-style
 # 32-bit sequence seeded by 0xDEAD4BAD * seed).
+# wraps: RFC 7693 appendix E's 32-bit Fibonacci-style input generator
+@wrapping
 void b2t_selftest_seq(char* out, int len, int seed):
 	int mask = blake2_mask32()
 	int a = (blake2_hex32(c"dead4bad") * seed) & mask

@@ -284,6 +284,8 @@ void test_kernel_codegen_red_zone_control():
 # steps over that address (desynchronized by the data), objdump is
 # restarted there.
 
+# wraps: the hex digits of a 64-bit address accumulate in the word
+@wrapping
 int kc_hex(char* s, int* end):
 	int v = 0
 	int i = 0

@@ -4,12 +4,12 @@ import libs.wgrind.execute_images
 
 
 void image_u16(char* data, int at, int value):
-	data[at] = value
-	data[at + 1] = value >> 8
+	data[at] = cast(char, value)
+	data[at + 1] = cast(char, value >> 8)
 
 
 void image_u64(char* data, int at, int value):
-	for i in range(8): data[at + i] = value >> (i * 8)
+	for i in range(8): data[at + i] = cast(char, value >> (i * 8))
 
 
 void image_segment(char* data, int at, int flags, int file, int virtual, int filesz, int memsz):

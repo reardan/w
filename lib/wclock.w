@@ -178,7 +178,7 @@ int wclock_monotonic_ms(wclock* c, int* out):
 	if (status != IO_OK):
 		out[0] = 0
 		return status
-	out[0] = t.sec * 1000 + t.nsec / 1000000
+	out[0] = wrap_add(wrap_mul(t.sec, 1000), t.nsec / 1000000)
 	return IO_OK
 
 

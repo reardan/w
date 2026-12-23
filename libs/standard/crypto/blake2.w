@@ -105,6 +105,8 @@ int blake2_sigma(int r, int i):
 
 
 # v[i..i+1] += (hi, lo), word i given as its int index (2 * word).
+# wraps: 64-bit and 32-bit modular additions of the BLAKE2 round, emulated in word halves
+@wrapping
 void blake2b_add(int* v, int i, int hi, int lo):
 	int mask = blake2_mask32()
 	int a = v[i + 1]
@@ -150,6 +152,8 @@ void blake2b_g(int* v, int* m, int a, int b, int c, int d, int x, int y):
 /* BLAKE2s: plain 32-bit words */
 
 
+# wraps: 64-bit and 32-bit modular additions of the BLAKE2 round, emulated in word halves
+@wrapping
 void blake2s_g(int* v, int* m, int a, int b, int c, int d, int x, int y):
 	int mask = blake2_mask32()
 	v[a] = (v[a] + v[b] + m[x]) & mask

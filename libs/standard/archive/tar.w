@@ -165,7 +165,7 @@ void tar_entry_free(tar_entry* e):
 
 int tar_word_max():
 	int m = 1 << (__word_size__ * 8 - 1)
-	return m - 1
+	return ~m
 
 
 int tar_word_min():

@@ -307,7 +307,9 @@ void test_wllvm_cli_file_errors():
 void wllvm_test_differential(char* clang, char* fixture, int expected):
 	char* native = wllvm_test_path(c".native")
 	char* reference = wllvm_test_path(c".reference")
-	wllvm_test_success(wllvm_test_run(list[char*]{c"bin/wv2", c"x64", fixture, c"-o", reference}))
+	# bin/wllvm has no --overflow option and wraps: the reference is built
+	# in the same mode whatever W_FLAGS says (docs/projects/overflow_trap.md)
+	wllvm_test_success(wllvm_test_run(list[char*]{c"bin/wv2", c"x64", c"--overflow=wrap", fixture, c"-o", reference}))
 	process_result* baseline = wllvm_test_run(list[char*]{reference})
 	assert_equal(expected, baseline.status)
 	list[char*] options = list[char*]{c"-O0", c"-O2"}
@@ -539,7 +541,7 @@ void test_wllvm_arm64_target():
 	for fixture in fixtures:
 		char* native = wllvm_test_path(c".arm64")
 		char* reference = wllvm_test_path(c".arm64ref")
-		wllvm_test_success(wllvm_test_run(list[char*]{c"bin/wv2", c"arm64", fixture, c"-o", reference}))
+		wllvm_test_success(wllvm_test_run(list[char*]{c"bin/wv2", c"arm64", c"--overflow=wrap", fixture, c"-o", reference}))
 		wllvm_test_success(wllvm_test_run(list[char*]{c"bin/wllvm", c"arm64", c"--cc", clang, fixture, c"-o", native}))
 		process_result* baseline = wllvm_test_run(list[char*]{qemu, reference})
 		process_result* result = wllvm_test_run(list[char*]{qemu, native})

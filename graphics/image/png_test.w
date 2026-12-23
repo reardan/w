@@ -341,7 +341,7 @@ int* png_test_sample_buffer(int count, int depth, int seed):
 	int* samples = cast(int*, malloc(count * __word_size__))
 	int state = seed
 	for i in range(count):
-		state = (state * 1103515245 + 12345) & 2147483647
+		state = wrap_add(wrap_mul(state, 1103515245), 12345) & 2147483647
 		samples[i] = (state >> 8) & ((1 << depth) - 1)
 	return samples
 

@@ -27,10 +27,14 @@ int opaque(int v):
 	return v
 
 
+# wraps: the helper also divides the minimum by -1, which wraps by definition
+@wrapping
 int sdiv(int a, int b):
 	return a / b
 
 
+# wraps: the helper also takes the minimum modulo -1
+@wrapping
 int smod(int a, int b):
 	return a % b
 
@@ -44,14 +48,20 @@ uint umod(uint a, uint b):
 
 
 # Small enough to be inlined at a call site in a loop.
+# wraps: the minimum divided by -1 is asserted to wrap
+@wrapping
 int ratio(int a, int b):
 	return a / b
 
 
+# wraps: the minimum modulo -1 is asserted to give 0 without a trap
+@wrapping
 int bucket(int a, int b):
 	return a % b
 
 
+# wraps: asserts that the minimum divided by -1 wraps
+@wrapping
 void test_int_min_by_minus_one_wraps():
 	int m = word_min()
 	int minus = opaque(0 - 1)
@@ -66,6 +76,8 @@ void test_int_min_by_minus_one_wraps():
 	assert_equal(0, opaque(m) % -1)
 
 
+# wraps: asserts that the minimum divided by -1 wraps
+@wrapping
 void test_int_min_by_minus_one_compound():
 	int m = word_min()
 	int minus = opaque(0 - 1)
@@ -99,6 +111,8 @@ void test_minus_one_divisor_negates():
 # A sub-word operand is widened to the word, divided there and truncated
 # on store, so int32's extreme wraps on a 64-bit word exactly as the
 # word's own does on a 32-bit one.
+# wraps: asserts that the minimum divided by -1 wraps
+@wrapping
 void test_int32_min_by_minus_one():
 	int32 a = 0 - 2147483647 - 1
 	int32 b = opaque(0 - 1)

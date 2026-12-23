@@ -132,8 +132,9 @@ int fake_fs_async_submit(fake_fs_async* q, int kind, int fd, char* bytes, int le
 	r.data = cast(char*, malloc(buffer_size))
 	if ((kind == FAKE_FS_OP_WRITE || kind == FAKE_FS_OP_SYNC_DIR) && length > 0): mem_copy(r.data, bytes, length)
 	r.data[length] = 0
-	r.execute_at = now + execute_delay
-	r.complete_at = r.execute_at + completion_delay
+	# deadlines wrap with the millisecond clock; only differences are compared
+	r.execute_at = wrap_add(now, execute_delay)
+	r.complete_at = wrap_add(r.execute_at, completion_delay)
 	io_result_set(&r.outcome, 0, IO_WOULD_BLOCK, 0)
 	q.requests.push(r)
 	q.bytes = q.bytes + cost
@@ -151,7 +152,7 @@ int fake_fs_async_next(fake_fs_async* q, int now, int* delay):
 		if (r.state == FAKE_FS_ASYNC_DONE): continue
 		int at = r.execute_at
 		if (r.state == FAKE_FS_ASYNC_EXECUTED): at = r.complete_at
-		int d = at - now
+		int d = wrap_sub(at, now)
 		if (best == -1 || d < left):
 			best = i
 			left = d

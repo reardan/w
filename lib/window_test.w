@@ -108,7 +108,7 @@ void test_window_extremes_match_reference():
 	list[int] xs = new list[int]
 	int state = 12345
 	for i in range(40):
-		state = state * 1103515245 + 12345
+		state = wrap_add(wrap_mul(state, 1103515245), 12345)
 		# fold to a small signed range so duplicates are common
 		xs.push((state / 65536) % 50)
 	int k = 1

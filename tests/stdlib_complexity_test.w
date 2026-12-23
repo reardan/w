@@ -110,7 +110,7 @@ void test_sort_200k_ints():
 	list[int] l = new list[int]
 	int x = 12345
 	for i in range(n):
-		x = (x * 1103515245 + 12345) & 0x7fffffff
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 0x7fffffff
 		l.push((x >> 4) - 50000000)
 	l.sort()
 	assert_equal(n, l.length)

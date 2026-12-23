@@ -353,11 +353,11 @@ int metrics_now_us():
 	timespec ts
 	int err = sys_clock_gettime(clock_monotonic, cast(int, &ts))
 	if (err < 0): return 0
-	return ts.seconds * 1000000 + ts.nanoseconds / 1000
+	return wrap_add(wrap_mul(ts.seconds, 1000000), ts.nanoseconds / 1000)
 
 
 int metrics_elapsed_us(int start_us):
-	int d = metrics_now_us() - start_us
+	int d = wrap_sub(metrics_now_us(), start_us)
 	if (d < 0): return 0
 	return d
 
