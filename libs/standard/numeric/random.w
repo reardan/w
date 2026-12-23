@@ -96,6 +96,7 @@ void random_shuffle(rand_state* r, int* values, int n):
 
 # Python shuffle(x) over a list, in place (same Fisher-Yates walk and
 # therefore the same permutation as random_shuffle on an equal array).
+@pure
 void random_shuffle_list(rand_state* r, list[int] xs):
 	int i = xs.length - 1
 	while (i > 0):
@@ -107,14 +108,16 @@ void random_shuffle_list(rand_state* r, list[int] xs):
 
 
 # Python choice(seq) over a raw array; fatal assert when n <= 0.
+@pure
 int random_choice(rand_state* r, int* values, int n):
-	asserts(c"random_choice: empty sequence", n > 0)
+	requires n > 0
 	return values[rand_below(r, n)]
 
 
 # Python choice(seq) over a list; fatal assert when it is empty.
+@pure
 int random_choice_list(rand_state* r, list[int] xs):
-	asserts(c"random_choice: empty sequence", xs.length > 0)
+	requires xs.length > 0
 	return xs[rand_below(r, xs.length)]
 
 
@@ -123,7 +126,9 @@ int random_choice_list(rand_state* r, list[int] xs):
 # partial Fisher-Yates walk over a 0..n-1 pool: O(n) time and memory,
 # each k-permutation equally likely. Fatal assert unless 0 <= k <= n.
 list[int] random_sample_indices(rand_state* r, int n, int k):
-	asserts(c"random_sample: sample larger than population or negative", (k >= 0) && (k <= n))
+	requires k >= 0
+	requires k <= n
+	ensures result.length == k
 	list[int] pool = new list[int]
 	for i in range(n): pool.push(i)
 	list[int] out = new list[int]
@@ -141,6 +146,7 @@ list[int] random_sample_indices(rand_state* r, int n, int k):
 # (distinct positions; equal values may repeat if the population holds
 # duplicates, as in Python). Fatal assert unless 0 <= k <= len.
 list[int] random_sample(rand_state* r, list[int] population, int k):
+	ensures result.length == k
 	list[int] idx = random_sample_indices(r, population.length, k)
 	list[int] out = new list[int]
 	for i in range(idx.length): out.push(population[idx[i]])
@@ -151,7 +157,8 @@ list[int] random_sample(rand_state* r, list[int] population, int k):
 # Python choices(population, k=k): k elements with replacement, uniform.
 # Fatal assert when the population is empty (and k > 0) or k < 0.
 list[int] random_choices(rand_state* r, list[int] population, int k):
-	asserts(c"random_choices: k must be non-negative", k >= 0)
+	requires k >= 0
+	ensures result.length == k
 	list[int] out = new list[int]
 	if (k == 0): return out
 	asserts(c"random_choices: empty population", population.length > 0)
@@ -167,9 +174,10 @@ list[int] random_choices(rand_state* r, list[int] population, int k):
 # never chosen. Fatal assert when lengths differ, the population is
 # empty, cum decreases anywhere, or the total is not positive.
 list[int] random_choices_cum(rand_state* r, list[int] population, list[float] cum, int k):
-	asserts(c"random_choices: k must be non-negative", k >= 0)
+	requires k >= 0
+	requires cum.length == population.length
+	ensures result.length == k
 	int n = population.length
-	asserts(c"random_choices: number of weights does not match the population", cum.length == n)
 	list[int] out = new list[int]
 	if (k == 0): return out
 	asserts(c"random_choices: empty population", n > 0)
@@ -195,7 +203,8 @@ list[int] random_choices_cum(rand_state* r, list[int] population, list[float] cu
 # weights to cumulative ones and defers to random_choices_cum. Same
 # fatal asserts (a negative weight shows up as a decreasing cumulative).
 list[int] random_choices_weighted(rand_state* r, list[int] population, list[float] weights, int k):
-	asserts(c"random_choices: number of weights does not match the population", weights.length == population.length)
+	requires weights.length == population.length
+	ensures result.length == k
 	list[float] cum = new list[float]
 	float acc = 0.0
 	for i in range(weights.length):

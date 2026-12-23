@@ -12,7 +12,8 @@ and insort_left / insort_right insert x there, keeping the list sorted.
 insort is insort_right, as in Python.
 
 Families (all take Python's lo/hi bounds; hi = -1 stands for the list
-length, Python's hi=None; lo < 0 traps, like Python's ValueError):
+length, Python's hi=None; lo >= 0 and hi in [0, length] are
+'requires' clauses of bisect_check_bounds, like Python's ValueError):
 
 	bisect_left / bisect_right / insort_left / insort_right / insort
 		list[int], signed integer order
@@ -41,16 +42,20 @@ type bisect_key = fn(int) -> int
 
 
 # Resolves hi = -1 to length and checks the bounds; returns hi.
+@pure
 int bisect_check_bounds(int lo, int hi, int length):
-	asserts(c"bisect: lo must be non-negative", lo >= 0)
+	requires lo >= 0
+	requires (hi == -1) || ((hi >= 0) && (hi <= length))
+	ensures (result >= 0) && (result <= length)
 	if (hi == -1): return length
-	asserts(c"bisect: hi out of range", (hi >= 0) && (hi <= length))
 	return hi
 
 
 # --- list[int] ----------------------------------------------------------
 
+@pure
 int bisect_left(list[int] a, int x, int lo = 0, int hi = -1):
+	ensures (result >= 0) && (result <= a.length)
 	hi = bisect_check_bounds(lo, hi, a.length)
 	while (lo < hi):
 		int mid = lo + (hi - lo) / 2
@@ -59,7 +64,9 @@ int bisect_left(list[int] a, int x, int lo = 0, int hi = -1):
 	return lo
 
 
+@pure
 int bisect_right(list[int] a, int x, int lo = 0, int hi = -1):
+	ensures (result >= 0) && (result <= a.length)
 	hi = bisect_check_bounds(lo, hi, a.length)
 	while (lo < hi):
 		int mid = lo + (hi - lo) / 2
@@ -87,6 +94,7 @@ void insort(list[int] a, int x, int lo = 0, int hi = -1):
 
 # --- list[char*] in strcmp order ----------------------------------------
 
+@pure
 int bisect_left_str(list[char*] a, char* x, int lo = 0, int hi = -1):
 	hi = bisect_check_bounds(lo, hi, a.length)
 	while (lo < hi):
@@ -96,6 +104,7 @@ int bisect_left_str(list[char*] a, char* x, int lo = 0, int hi = -1):
 	return lo
 
 
+@pure
 int bisect_right_str(list[char*] a, char* x, int lo = 0, int hi = -1):
 	hi = bisect_check_bounds(lo, hi, a.length)
 	while (lo < hi):
@@ -175,7 +184,10 @@ int bisect_right_key(list[int] a, int x, bisect_key* key, int lo = 0, int hi = -
 
 # --- raw arrays (int* + length) -----------------------------------------
 
+@pure
 int bisect_left_int(int* values, int length, int x):
+	requires length >= 0
+	ensures (result >= 0) && (result <= length)
 	int lo = 0
 	int hi = length
 	while (lo < hi):
@@ -185,7 +197,10 @@ int bisect_left_int(int* values, int length, int x):
 	return lo
 
 
+@pure
 int bisect_right_int(int* values, int length, int x):
+	requires length >= 0
+	ensures (result >= 0) && (result <= length)
 	int lo = 0
 	int hi = length
 	while (lo < hi):

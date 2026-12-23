@@ -27,6 +27,7 @@ int load_be16(char* p):
 	return ((p[0] & 255) << 8) | (p[1] & 255)
 
 
+@pure
 int load_be24(char* p):
 	return ((p[0] & 255) << 16) | ((p[1] & 255) << 8) | (p[2] & 255)
 
@@ -198,7 +199,9 @@ void string_append_be64(string_builder* b, int v):
 # Unsigned lexicographic order of two byte strings: -1, 0 or 1. A proper
 # prefix sorts first. Bytes compare as 0..255 (never as signed chars), so
 # 0x80..0xff sort after 0x00..0x7f and an embedded NUL is an ordinary byte.
+@pure
 int bytes_compare(char* a, int a_length, char* b, int b_length):
+	ensures (result >= -1) && (result <= 1)
 	int n = a_length
 	if (b_length < n): n = b_length
 	for i in range(n):
@@ -212,6 +215,7 @@ int bytes_compare(char* a, int a_length, char* b, int b_length):
 	return 0
 
 
+@pure
 int bytes_equal(char* a, int a_length, char* b, int b_length):
 	if (a_length != b_length): return 0
 	for i in range(a_length):

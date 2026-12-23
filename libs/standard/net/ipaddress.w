@@ -397,6 +397,7 @@ char* ip_address_reverse_pointer(ip_address* a):
 
 # ---- comparison and arithmetic ---------------------------------------
 
+@pure
 int ip_address_compare(ip_address* a, ip_address* b):
 	if (a.version != b.version):
 		if (a.version < b.version): return -1
@@ -411,6 +412,7 @@ int ip_address_compare(ip_address* a, ip_address* b):
 	return 0
 
 
+@pure
 int ip_address_equal(ip_address* a, ip_address* b):
 	return ip_address_compare(a, b) == 0
 
@@ -632,6 +634,7 @@ char* ip_network_with_hostmask(ip_network* n):
 	return ip__network_text(n, 2)
 
 
+@pure
 int ip_network_contains(ip_network* n, ip_address* a):
 	if (n.address.version != a.version): return 0
 	for i in range(8):

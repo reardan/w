@@ -94,6 +94,7 @@ void wtime_set(wtime* t, int sec, int nsec):
 
 
 # Brings nsec into 0..999999999 after an add of at most a second either way.
+@pure
 void wtime_normalize(wtime* t):
 	while (t.nsec >= WCLOCK_NS_PER_SEC):
 		t.nsec = t.nsec - WCLOCK_NS_PER_SEC
@@ -104,6 +105,7 @@ void wtime_normalize(wtime* t):
 
 
 # t += ms (either sign).
+@pure
 void wtime_add_ms(wtime* t, int ms):
 	t.sec = t.sec + ms / 1000
 	t.nsec = t.nsec + (ms % 1000) * 1000000
@@ -111,6 +113,7 @@ void wtime_add_ms(wtime* t, int ms):
 
 
 # t += ns (either sign; |ns| is bounded by the target's int).
+@pure
 void wtime_add_ns(wtime* t, int ns):
 	t.sec = t.sec + ns / WCLOCK_NS_PER_SEC
 	t.nsec = t.nsec + ns % WCLOCK_NS_PER_SEC
@@ -118,6 +121,7 @@ void wtime_add_ns(wtime* t, int ns):
 
 
 # -1, 0 or 1 as a is before, equal to or after b.
+@pure
 int wtime_compare(wtime* a, wtime* b):
 	if (a.sec != b.sec):
 		if (a.sec < b.sec): return -1
@@ -129,6 +133,7 @@ int wtime_compare(wtime* a, wtime* b):
 
 # Whole milliseconds from b to a (a - b, truncated toward zero). The
 # caller keeps the distance within the target's int (~24.8 days on x86).
+@pure
 int wtime_diff_ms(wtime* a, wtime* b):
 	int sec = a.sec - b.sec
 	int ns = a.nsec - b.nsec
@@ -302,9 +307,10 @@ void wclock_virtual_load(wclock* c, wtime* mono, wtime* wall):
 
 
 # Moves both time lines forward by ns (>= 0): real time passing.
+@pure
 void wclock_virtual_advance_ns(wclock* c, int ns):
-	asserts(c"wclock_virtual_advance_ns: virtual clock required", c.is_virtual)
-	asserts(c"wclock_virtual_advance_ns: time never runs backwards", ns >= 0)
+	requires c.is_virtual
+	requires ns >= 0
 	wtime mono
 	wtime wall
 	wclock_virtual_load(c, &mono, &wall)
@@ -313,9 +319,10 @@ void wclock_virtual_advance_ns(wclock* c, int ns):
 	wclock_virtual_store(c, &mono, &wall)
 
 
+@pure
 void wclock_virtual_advance_ms(wclock* c, int ms):
-	asserts(c"wclock_virtual_advance_ms: virtual clock required", c.is_virtual)
-	asserts(c"wclock_virtual_advance_ms: time never runs backwards", ms >= 0)
+	requires c.is_virtual
+	requires ms >= 0
 	wtime mono
 	wtime wall
 	wclock_virtual_load(c, &mono, &wall)
@@ -326,8 +333,9 @@ void wclock_virtual_advance_ms(wclock* c, int ms):
 
 # Advances to monotonic time target (no-op when target is not later):
 # how a simulator jumps straight to the next deadline instead of sleeping.
+@pure
 void wclock_virtual_advance_to(wclock* c, wtime* target):
-	asserts(c"wclock_virtual_advance_to: virtual clock required", c.is_virtual)
+	requires c.is_virtual
 	wtime mono
 	wtime wall
 	wclock_virtual_load(c, &mono, &wall)
@@ -343,7 +351,7 @@ void wclock_virtual_advance_to(wclock* c, wtime* target):
 # Steps wall time by ms (either sign) without touching monotonic time:
 # an NTP step or an operator resetting the date.
 void wclock_virtual_jump_wall_ms(wclock* c, int ms):
-	asserts(c"wclock_virtual_jump_wall_ms: virtual clock required", c.is_virtual)
+	requires c.is_virtual
 	wtime wall
 	wtime_set(&wall, c.wall_sec, c.wall_nsec)
 	wtime_add_ms(&wall, ms)
@@ -352,7 +360,7 @@ void wclock_virtual_jump_wall_ms(wclock* c, int ms):
 
 
 void wclock_virtual_set_wall(wclock* c, int sec, int nsec):
-	asserts(c"wclock_virtual_set_wall: virtual clock required", c.is_virtual)
+	requires c.is_virtual
 	c.wall_sec = sec
 	c.wall_nsec = nsec
 
@@ -360,6 +368,6 @@ void wclock_virtual_set_wall(wclock* c, int sec, int nsec):
 # Forces every following reading of which (WCLOCK_MONOTONIC or
 # WCLOCK_WALL) to fail with status until called again with IO_OK.
 void wclock_virtual_fail(wclock* c, int which, int status):
-	asserts(c"wclock_virtual_fail: virtual clock required", c.is_virtual)
+	requires c.is_virtual
 	if (which == WCLOCK_WALL): c.wall_fail = status
 	else: c.mono_fail = status

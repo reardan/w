@@ -34,6 +34,7 @@ struct date_time:
 # Seconds since 1970-01-01 00:00:00 UTC, as reported by Linux time(2).
 # Wraps negative after 2038-01-19 03:14:07 UTC on x86 (see the top of
 # this file); time_now_parts does not.
+@no_alloc
 int time_now():
 	int* out = 0
 	return linux_time(out)
@@ -43,6 +44,7 @@ int time_now():
 # halves (lib/bytes.w convention), correct past 2038 on every target
 # (on wasm32 the WASI stub keeps only the low 32 bits: until 2106).
 # Returns 0, or -errno with hi and lo untouched.
+@no_alloc
 int time_now_parts(int* hi, int* lo):
 	int nanoseconds = 0
 	return time_arch_realtime(hi, lo, &nanoseconds)
@@ -66,6 +68,7 @@ const int clock_monotonic = 1
 # Milliseconds from the monotonic clock (time since boot). The product
 # wraps a 32-bit int after ~24.8 days on x86, so only use it for relative
 # measurements such as timeouts.
+@no_alloc
 int time_monotonic_ms():
 	timespec ts
 	int err = sys_clock_gettime(clock_monotonic, cast(int, &ts))
@@ -75,6 +78,7 @@ int time_monotonic_ms():
 
 
 # Sleeps for at least ms milliseconds.
+@no_alloc
 void sleep_ms(int ms):
 	timespec ts
 	ts.seconds = ms / 1000
@@ -82,6 +86,7 @@ void sleep_ms(int ms):
 	sys_nanosleep(cast(int, &ts), 0)
 
 
+@pure
 int time_is_leap_year(int year):
 	if ((year % 4) != 0): return 0
 	if ((year % 100) != 0): return 1
@@ -89,12 +94,15 @@ int time_is_leap_year(int year):
 	return 0
 
 
+@pure
 int time_days_in_year(int year):
 	if (time_is_leap_year(year)): return 366
 	return 365
 
 
+@pure
 int time_days_in_month(int year, int month):
+	ensures (result >= 28) && (result <= 31)
 	if (month == 2):
 		if (time_is_leap_year(year)): return 29
 		return 28
@@ -104,6 +112,7 @@ int time_days_in_month(int year, int month):
 
 # English month name for 1..12 ("January"); the first three letters are
 # the RFC 5322 / HTTP-date abbreviation.
+@pure
 char* time_month_name(int month):
 	switch (month):
 		case 1: return c"January"
@@ -122,6 +131,7 @@ char* time_month_name(int month):
 
 # English weekday name, 0 = Sunday through 6 = Saturday (date_time.weekday
 # numbering); the first three letters are the RFC 5322 abbreviation.
+@pure
 char* time_weekday_name(int weekday):
 	switch (weekday):
 		case 0: return c"Sunday"
@@ -135,7 +145,9 @@ char* time_weekday_name(int weekday):
 
 # Month 1..12 whose English name starts with the three letters at s
 # (any case), or -1.
+@pure
 int time_month_from_abbrev(char* s):
+	ensures (result == -1) || ((result >= 1) && (result <= 12))
 	for m in range(1, 12 + 1):
 		char* name = time_month_name(m)
 		int i = 0
@@ -145,10 +157,12 @@ int time_month_from_abbrev(char* s):
 	return 0 - 1
 
 
-# Converts non-negative Unix timestamps to UTC; negative inputs assert loudly.
+# Converts non-negative Unix timestamps to UTC (timestamp >= 0 is the
+# function's 'requires' clause).
 # weekday is 0=Sunday..6=Saturday; year_day is 1-based.
+@pure
 void time_utc_from_unix(int timestamp, date_time* out):
-	asserts(c"time_utc_from_unix requires a non-negative Unix timestamp", timestamp >= 0)
+	requires timestamp >= 0
 	int days = timestamp / 86400
 	int remaining = timestamp % 86400
 
@@ -236,6 +250,7 @@ char* time_format_unix_utc(int timestamp):
 
 
 # Days since 1970-01-01 (negative before it) of year-month-day.
+@pure
 int time_days_from_civil(int year, int month, int day):
 	int y = year
 	if (month <= 2): y = y - 1
@@ -252,11 +267,14 @@ int time_days_from_civil(int year, int month, int day):
 # Weekday of a day count from time_days_from_civil: 0 = Sunday through
 # 6 = Saturday, the same numbering as date_time.weekday. 1970-01-01 was
 # a Thursday; the remainder is floored so days before 1970 work too.
+@pure
 int time_weekday_from_days(int days):
+	ensures (result >= 0) && (result <= 6)
 	return ((days % 7) + 11) % 7
 
 
 # Weekday of year-month-day: 0 = Sunday through 6 = Saturday.
+@pure
 int time_weekday_from_civil(int year, int month, int day):
 	return time_weekday_from_days(time_days_from_civil(year, month, day))
 
@@ -264,6 +282,7 @@ int time_weekday_from_civil(int year, int month, int day):
 # Unix timestamp of a UTC date_time (reads year..second; weekday and
 # year_day are ignored). Negative before 1970. On the 32-bit target the
 # result overflows past 2038-01-19 03:14:07, like time_now.
+@pure
 int time_unix_from_utc(date_time* dt):
 	int days = time_days_from_civil(dt.year, dt.month, dt.day)
 	int seconds = dt.hour * 3600 + dt.minute * 60 + dt.second

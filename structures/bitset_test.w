@@ -178,3 +178,37 @@ void test_binary_literals_compose_with_bitset():
 	assert_equal(1, bitset_get(b, 5))
 	assert_equal(5, bitset_next_set_bit(b, 0))
 	bitset_free(b)
+
+
+# Preconditions are 'requires' clauses (structures/bitset.w).
+int bitset_bad_index
+
+
+void bitset_set_out_of_range():
+	bitset* b = bitset_new(40)
+	bitset_set(b, bitset_bad_index)
+
+
+void bitset_get_out_of_range():
+	bitset* b = bitset_new(40)
+	bitset_get(b, bitset_bad_index)
+
+
+void bitset_or_of_two_sizes():
+	bitset* a = bitset_new(40)
+	bitset* b = bitset_new(41)
+	bitset_or(a, b)
+
+
+void bitset_new_negative():
+	bitset_new(bitset_bad_index)
+
+
+void test_bitset_preconditions_are_contracts():
+	bitset_bad_index = 40
+	expect_trap(bitset_set_out_of_range, c"requires failed: index < b.size\n  in bitset_set (")
+	expect_trap(bitset_get_out_of_range, c"requires failed: index < b.size\n  in bitset_get (")
+	bitset_bad_index = 0 - 1
+	expect_trap(bitset_set_out_of_range, c"requires failed: index >= 0\n  in bitset_set (")
+	expect_trap(bitset_new_negative, c"requires failed: size >= 0\n  in bitset_new (")
+	expect_trap(bitset_or_of_two_sizes, c"requires failed: b.size == other.size\n  in bitset_or (")

@@ -23,6 +23,7 @@ const int adler32_mod = 65521
 # adler32() convention exactly, so adler32_update(adler32_update(1, a,
 # na), b, nb) equals the digest of a+b concatenated. A negative length is
 # treated as zero, matching libs/standard/crypto/base64.w's convention.
+@pure
 int adler32_update(int adler, char* data, int length):
 	if (length < 0): length = 0
 	int mod = adler32_mod
@@ -34,5 +35,6 @@ int adler32_update(int adler, char* data, int length):
 	return (s2 << 16) | s1
 
 
+@pure
 int adler32_of(char* data, int length):
 	return adler32_update(1, data, length)

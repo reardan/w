@@ -206,3 +206,63 @@ void test_ndf_interop():
 	matrix_free(&m)
 	matrix_free(&c)
 	assert_equal(0, m.rows)
+
+
+# Shape and range preconditions are 'requires' clauses (lib/matrix.w).
+int matrix_bad_extent
+
+
+void matrix_new_without_rows():
+	matrix m = matrix_new(matrix_bad_extent, 3)
+	matrix_free(&m)
+
+
+void matrix_mul_of_mismatched_shapes():
+	matrix a = matrix_new(2, 3)
+	matrix b = matrix_new(2, 3)
+	matrix c = matrix_mul(&a, &b)
+	matrix_free(&c)
+
+
+void matrix_add_into_wrong_output():
+	matrix a = matrix_new(2, 2)
+	matrix b = matrix_new(2, 2)
+	matrix out = matrix_new(2, 3)
+	matrix_add_into(&out, &a, &b)
+
+
+void matrix_trace_of_rectangle():
+	matrix a = matrix_new(2, 3)
+	matrix_trace(&a)
+
+
+void matrix_block_past_the_edge():
+	matrix a = matrix_new(2, 2)
+	matrix b = matrix_block(&a, 0, 3, 0, 1)
+	matrix_free(&b)
+
+
+void test_matrix_preconditions_are_contracts():
+	matrix_bad_extent = 0
+	expect_trap(matrix_new_without_rows, c"requires failed: rows > 0\n  in matrix_new (")
+	expect_trap(matrix_mul_of_mismatched_shapes, c"requires failed: a.cols == b.rows\n  in matrix_mul (")
+	expect_trap(matrix_add_into_wrong_output, c"requires failed: matrix_same_shape(out, a)\n  in matrix_add_into (")
+	expect_trap(matrix_trace_of_rectangle, c"requires failed: matrix_is_square(m)\n  in matrix_trace (")
+	expect_trap(matrix_block_past_the_edge, c"requires failed: r1 <= m.rows\n  in matrix_block (")
+
+
+void test_matrix_shape_promises_hold():
+	matrix a = matrix_new(2, 3)
+	matrix b = matrix_new(3, 4)
+	matrix c = matrix_mul(&a, &b)
+	assert_equal(2, c.rows)
+	assert_equal(4, c.cols)
+	matrix h = matrix_hcat(&a, &a)
+	assert_equal(6, h.cols)
+	matrix v = matrix_vcat(&a, &a)
+	assert_equal(4, v.rows)
+	matrix_free(&a)
+	matrix_free(&b)
+	matrix_free(&c)
+	matrix_free(&h)
+	matrix_free(&v)

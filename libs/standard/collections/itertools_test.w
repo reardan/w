@@ -314,3 +314,18 @@ void test_accumulate():
 	zs.free()
 	ys.free()
 	xs.free()
+
+
+# batched needs n >= 1: a 'requires' clause of batched_into
+# (libs/standard/collections/itertools.w).
+int itertools_bad_n
+
+
+void batched_by_zero():
+	list[int] xs = list[int]{1, 2, 3}
+	batched(xs, itertools_bad_n)
+
+
+void test_batched_needs_a_positive_size():
+	itertools_bad_n = 0
+	expect_trap(batched_by_zero, c"requires failed: n >= 1\n  in batched_into$int (")

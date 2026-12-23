@@ -100,3 +100,16 @@ void test_result_bool_payload():
 	assert_equal(1, result_value[bool](r))
 	assert_equal(0, result_take_or[bool](result_new_error[bool](-5), false))
 	result_free[bool](r)
+
+
+# result_expect states 'requires result_is_ok[T](r)' (lib/result.w): an
+# error where the caller said there could be none stops with the clause.
+void result_expect_of_an_error():
+	wresult[int]* r = result_new_error[int](0 - 2)
+	result_expect[int](r)
+
+
+void test_expect_of_an_error_fails_its_contract():
+	expect_trap(result_expect_of_an_error, c"requires failed: result_is_ok[T](r)\n  in result_expect$int (")
+	wresult[int]* ok = result_new_ok[int](41)
+	assert_equal(41, result_expect[int](ok))

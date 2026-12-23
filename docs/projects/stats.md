@@ -152,8 +152,10 @@ word size), no generics in the public API (inference does not bind through
 
 ## Error and NaN policy
 
-- Domain errors are fatal: `asserts(c"stats: mean of empty list", ...)`
-  style messages, exit(1). Precedent: `__w_list_min`. Silent sentinels are
+- Domain errors are fatal: each is a `requires` clause on the function
+  (`requires xs.length > 0` on `stats_mean`; [contracts.md](contracts.md)),
+  so the report is `requires failed: xs.length > 0`, the function and a
+  stack trace, exit(1). Precedent: `__w_list_min`. Silent sentinels are
   wrong for numerics (`mean(empty) == 0.0` is indistinguishable from a real
   zero mean), and `wresult[float]` variants can layer on later for callers
   that want recoverable errors.
@@ -228,9 +230,9 @@ exact cases. Wiring quartet in the same commit:
 Must-have tests: Neumaier vs naive sum on a cancellation series; the
 1e6-offset variance set (fails the naive formula, passes corrected
 two-pass); Welford vs batch variance agreement; merge-of-halves equals
-whole-stream accumulator; one-element edge cases. The fatal assert paths
-(empty mean, count <= ddof, q outside [0, 1]) exit(1) and so cannot run
-inside the test binary; they are exercised only by reading the guards.
+whole-stream accumulator; one-element edge cases. The fatal paths
+(empty mean, count <= ddof, q outside [0, 1]) are `requires` clauses and
+`lib/stats_test.w` runs a sample of them through `expect_trap`.
 
 **Phase 2 — order statistics + 64-bit twin (done).** Heapsort, sorted/quantile/
 median/mode. Add `stats_64_test` (`bin/wv2 x64 lib/stats_test.w ...`) to

@@ -338,9 +338,9 @@ void tensor_relu_grad_into(tensor* out, tensor* a, tensor* dout):
 # needs no per-row thread mapping (contrast the row/column reductions
 # below, which do).
 void tensor_add_row_into(tensor* out, tensor* a, tensor* r):
-	asserts(c"tensor_add_row_into: a must be rank 2", a.rank == 2)
-	asserts(c"tensor_add_row_into: r must be rank 1", r.rank == 1)
-	asserts(c"tensor_add_row_into: row width mismatch", a.n1 == r.n0)
+	requires a.rank == 2
+	requires r.rank == 1
+	requires a.n1 == r.n0
 	tensor_assert_same_shape(a, out, c"tensor_add_row_into: output shape mismatch")
 	int width = a.n1
 	float* po = out.data
@@ -411,9 +411,9 @@ float tensor_sum(tensor* t):
 # out[j] = sum_i a[i,j] for rank-2 a (m, n): the bias gradient. One
 # thread per column, looping down the rows.
 void tensor_col_sum_into(tensor* out, tensor* a):
-	asserts(c"tensor_col_sum_into: a must be rank 2", a.rank == 2)
-	asserts(c"tensor_col_sum_into: out must be rank 1", out.rank == 1)
-	asserts(c"tensor_col_sum_into: output width mismatch", out.n0 == a.n1)
+	requires a.rank == 2
+	requires out.rank == 1
+	requires out.n0 == a.n1
 	int m = a.n0
 	int n = a.n1
 	float* po = out.data
@@ -433,9 +433,9 @@ void tensor_col_sum_into(tensor* out, tensor* a):
 # out[i] = sum_j a[i,j] for rank-2 a (m, n). One thread per row, looping
 # across the columns.
 void tensor_row_sum_into(tensor* out, tensor* a):
-	asserts(c"tensor_row_sum_into: a must be rank 2", a.rank == 2)
-	asserts(c"tensor_row_sum_into: out must be rank 1", out.rank == 1)
-	asserts(c"tensor_row_sum_into: output height mismatch", out.n0 == a.n0)
+	requires a.rank == 2
+	requires out.rank == 1
+	requires out.n0 == a.n0
 	int m = a.n0
 	int n = a.n1
 	float* po = out.data
@@ -457,9 +457,9 @@ void tensor_row_sum_into(tensor* out, tensor* a):
 # per row; the running max seeds from column 0 (n > 0 is guaranteed by
 # tensor_init_shape's positive-extent assert), then scans columns 1..n-1.
 void tensor_row_max_into(tensor* out, tensor* a):
-	asserts(c"tensor_row_max_into: a must be rank 2", a.rank == 2)
-	asserts(c"tensor_row_max_into: out must be rank 1", out.rank == 1)
-	asserts(c"tensor_row_max_into: output height mismatch", out.n0 == a.n0)
+	requires a.rank == 2
+	requires out.rank == 1
+	requires out.n0 == a.n0
 	int m = a.n0
 	int n = a.n1
 	float* po = out.data
@@ -641,10 +641,14 @@ void tensor_matmul_launch(float* pa, float* pb, float* po, int m, int kd, int n,
 # tensor_matmul_launch (or the opt-in tensor_matmul_hook, e.g. cuBLAS);
 # CPU fallback: the naive triple loop.
 void tensor_matmul2(tensor* out, tensor* a, tensor* b):
-	asserts(c"tensor_matmul2: rank must be 2", a.rank == 2 && b.rank == 2 && out.rank == 2)
-	asserts(c"tensor_matmul2: inner dimensions must match", a.n1 == b.n0)
-	asserts(c"tensor_matmul2: output shape mismatch", out.n0 == a.n0 && out.n1 == b.n1)
-	asserts(c"tensor_matmul2: output must not alias an input", out != a && out != b)
+	requires a.rank == 2
+	requires b.rank == 2
+	requires out.rank == 2
+	requires a.n1 == b.n0
+	requires out.n0 == a.n0
+	requires out.n1 == b.n1
+	requires out != a
+	requires out != b
 	int m = a.n0
 	int kd = a.n1
 	int n = b.n1
@@ -668,10 +672,14 @@ void tensor_matmul2(tensor* out, tensor* a, tensor* b):
 # transpose would cost an extra full copy, so this walks a's columns
 # directly instead. GPU path: tensor_matmul_launch with a transposed.
 void tensor_matmul2_tn(tensor* out, tensor* a, tensor* b):
-	asserts(c"tensor_matmul2_tn: rank must be 2", a.rank == 2 && b.rank == 2 && out.rank == 2)
-	asserts(c"tensor_matmul2_tn: shared dimension must match", a.n0 == b.n0)
-	asserts(c"tensor_matmul2_tn: output shape mismatch", out.n0 == a.n1 && out.n1 == b.n1)
-	asserts(c"tensor_matmul2_tn: output must not alias an input", out != a && out != b)
+	requires a.rank == 2
+	requires b.rank == 2
+	requires out.rank == 2
+	requires a.n0 == b.n0
+	requires out.n0 == a.n1
+	requires out.n1 == b.n1
+	requires out != a
+	requires out != b
 	int kd = a.n0
 	int m = a.n1
 	int n = b.n1
@@ -695,10 +703,14 @@ void tensor_matmul2_tn(tensor* out, tensor* a, tensor* b):
 # torch's convention), and the backward pass needs it again for
 # dx = dout @ W. GPU path: tensor_matmul_launch with b transposed.
 void tensor_matmul2_nt(tensor* out, tensor* a, tensor* b):
-	asserts(c"tensor_matmul2_nt: rank must be 2", a.rank == 2 && b.rank == 2 && out.rank == 2)
-	asserts(c"tensor_matmul2_nt: shared dimension must match", a.n1 == b.n1)
-	asserts(c"tensor_matmul2_nt: output shape mismatch", out.n0 == a.n0 && out.n1 == b.n0)
-	asserts(c"tensor_matmul2_nt: output must not alias an input", out != a && out != b)
+	requires a.rank == 2
+	requires b.rank == 2
+	requires out.rank == 2
+	requires a.n1 == b.n1
+	requires out.n0 == a.n0
+	requires out.n1 == b.n0
+	requires out != a
+	requires out != b
 	int m = a.n0
 	int kd = a.n1
 	int n = b.n0

@@ -190,3 +190,31 @@ void test_sliding_window_maximum_window_one():
 	assert_equal(4, maxima[0])
 	assert_equal(2, maxima[1])
 	assert_equal(9, maxima[2])
+
+
+# The precondition of a pop or a peek is a 'requires' clause
+# (structures/deque.w), so the failure names the clause and the
+# instantiation.
+void deque_pop_front_empty():
+	deque[int]* d = deque_new[int]()
+	deque_push_back[int](d, 1)
+	deque_pop_front[int](d)
+	deque_pop_front[int](d)
+
+
+void deque_peek_back_empty():
+	deque[int]* d = deque_new[int]()
+	deque_peek_back[int](d)
+
+
+void deque_get_past_the_end():
+	deque[int]* d = deque_new[int]()
+	deque_push_back[int](d, 1)
+	deque_get[int](d, 1)
+
+
+void test_empty_deque_fails_its_contract():
+	expect_trap(deque_pop_front_empty, c"requires failed: d.length > 0\n  in deque_pop_front$int (")
+	expect_trap(deque_peek_back_empty, c"requires failed: d.length > 0\n  in deque_peek_back$int (")
+	# deque_get keeps the container trap: it echoes the index and length.
+	expect_trap(deque_get_past_the_end, c"deque index out of range: index 1, length 1")

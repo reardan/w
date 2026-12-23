@@ -85,6 +85,7 @@ int checked_ok(int* out, int v):
 
 # ---- signed -----------------------------------------------------------------
 
+@pure
 int checked_add(int a, int b, int* out):
 	int s = wrap_add(a, b)
 	# Overflow iff both operands share a sign the wrapped sum lacks.
@@ -92,6 +93,7 @@ int checked_add(int a, int b, int* out):
 	return checked_ok(out, s)
 
 
+@pure
 int checked_sub(int a, int b, int* out):
 	int d = wrap_sub(a, b)
 	# Overflow iff the operands differ in sign and d's sign differs from a's.
@@ -99,6 +101,7 @@ int checked_sub(int a, int b, int* out):
 	return checked_ok(out, d)
 
 
+@pure
 int checked_mul(int a, int b, int* out):
 	if ((a == 0) || (b == 0)): return checked_ok(out, 0)
 	int min = checked_int_min()

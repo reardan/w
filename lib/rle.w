@@ -49,7 +49,9 @@ char* rle_encode(char* pixels, int total, int* out_length):
 # Expands length stream bytes into out (total bytes); pixels past the
 # end of the stream, and any a truncated run would leave, are zero.
 # Runs that would overflow out are clipped. Returns out.
+@pure
 char* rle_decode(char* stream, int length, char* out, int total):
+	ensures result == out
 	int pos = 0
 	int n = 0
 	while ((pos + 1 < length) && (n < total)):

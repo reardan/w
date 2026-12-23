@@ -282,12 +282,52 @@ the old compiler on the same tree, 0.2% more.
 
 ## First adoption
 
-`lib/window.w` states its documented precondition as clauses:
-`window_extreme`, `window_sum` and `window_sum_float` have `requires k >=
-1` (it was an `asserts` call) and an `ensures` for the documented result
-length. The compiler's own sources and everything `bin/wv2 deps w.w`
-lists cannot use clauses until the pinned seed understands them.
+`lib/window.w` was the first file: `window_extreme`, `window_sum` and
+`window_sum_float` have `requires k >= 1` (it was an `asserts` call) and an
+`ensures` for the documented result length.
 
+The second pass put clauses on 111 functions in 20 library files, 168
+`requires` and 39 `ensures`. Nearly every `requires` replaced an `asserts`,
+`assert1` or `if (bad): trap` line at the head of the body, so what a caller
+may pass did not change. What changed is the report (`requires failed:
+<condition>`, the function and the caller's position) and that
+`--contracts=off` removes the check.
+
+| File | Functions | What the clauses say |
+|---|---|---|
+| `lib/matrix.w` | 31 | Shapes: `matrix_same_shape(a, b)`, `a.cols == b.rows`, `matrix_is_square(m)`, row and column indices in range; result shapes of `matrix_new`, `matrix_row`, `matrix_col`, `matrix_mul`, `matrix_block`, `matrix_hcat`, `matrix_vcat`, `matrix_linspace` |
+| `structures/bitset.w` | 11 | Index in range, equal sizes for the set operations, bounds on `bitset_count` and `bitset_next_set_bit` |
+| `lib/stats.w` | 9 | Non-empty input, more values than `ddof`, `q` between 0 and 1 |
+| `libs/standard/time/datetime.w` | 8 | Valid calendar fields |
+| `lib/tensor.w` | 7 | Rank, shape and no aliasing between output and inputs |
+| `libs/standard/numeric/random.w` | 7 | Non-empty population, `k` within it, result length |
+| `lib/wclock.w` | 6 | The clock is a virtual one; a step is not negative |
+| `libs/standard/collections/bisect.w` | 5 | `lo` and `hi` within the list; the result lies between them |
+| `structures/deque.w`, `structures/heap.w` | 4 each | Pop and peek need an element; `heap_from_list` keeps the length |
+| `libs/standard/collections/lru.w` | 4 | The cache was built for this kind of key |
+| `lib/time.w` | 4 | `time_utc_from_unix` takes a timestamp from 1970 on; result ranges |
+| `lib/rand.w` | 3 | `rand_below(n)` needs `n > 0` and returns `0 <= result < n` |
+| `lib/ndarray.w`, `lib/mnist.w`, `lib/result.w`, `libs/standard/collections/itertools.w` | 1 each | Positive extents, rank 3, `result_expect` on an ok value, `n >= 1` |
+| `lib/bytes.w`, `lib/edit_distance.w`, `lib/rle.w` | 4 | `ensures` only |
+
+Each of these files' tests has an `expect_trap` test for one of its clauses.
+
+What was left as a check in the body, and why:
+
+| Kept | Why |
+|---|---|
+| `matrix_at`, `matrix_set`, the `ndx_*` accessors | The innermost accessors. Their checks stay ordinary code, so `--contracts=off` does not turn an out-of-range index into a read of the wrong cell, and their callers' clauses are stated in terms of shapes instead |
+| `deque_get`, `deque_set` | The trap prints the index and the length. A clause can only print its own text |
+| Parsers and decoders (`inflate`, `json`, `protobuf`, the `formats` tree) | The input is not the caller's to promise. A malformed message is an error return or a trap that must not be switched off |
+| Everything in `bin/wv2 deps w.w` | The pinned seed does not parse the clauses |
+
+The rule the pass followed: a `requires` is for what the **caller** controls
+(an index, a shape, emptiness, a mode the structure was built with), an
+`ensures` for a result property short enough to read as documentation. A
+condition that depends on data from outside the program is not a contract.
+
+No existing caller broke a new clause: 707 programs that import the changed
+files compile, and the tests of those that run on the build host pass.
 ## Left out
 
 - **`old(e)`**: the value of an expression on entry, for `ensures`

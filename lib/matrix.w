@@ -22,8 +22,15 @@ elementwise, matrix * matrix is the matrix product, matrix * float and
 float * matrix scale, matrix / float divides. Every operator ALLOCATES
 its result (a fresh owning matrix) -- that is the point of the type,
 readable formula code. Hot loops that must control allocation keep
-using the *_into forms here or the lib.ndarray in-place ops. Shape
-mismatches are fatal asserts, like the ndarray accessors.
+using the *_into forms here or the lib.ndarray in-place ops.
+
+Contracts and effects: a shape or range precondition is a 'requires'
+clause on the function (docs/projects/contracts.md), so a mismatch
+stops with the clause's text and `w symbols --json lib/matrix.w` lists
+what each function needs. matrix_at/matrix_set keep their index assert:
+they are the per-element accessors, and the check is their whole body.
+The *_into forms, the predicates, the accessors and the reductions are
+@pure; the allocating arithmetic is @no_io.
 
 Freeing: matrix_free releases the backing buffer. There is no garbage
 collection, so a chained expression like `a * b + c` leaks its
@@ -87,8 +94,11 @@ float matrix_fabs(float f):
 
 
 # A rows x cols matrix of zeros (new T[n] zero-fills its payload).
+@no_io
 matrix matrix_new(int rows, int cols):
-	asserts(c"matrix_new: dimensions must be positive", rows > 0 && cols > 0)
+	requires rows > 0
+	requires cols > 0
+	ensures result.data.length == rows * cols
 	matrix m
 	m.rows = rows
 	m.cols = cols
@@ -96,6 +106,7 @@ matrix matrix_new(int rows, int cols):
 	return m
 
 
+@pure
 void matrix_fill(matrix* m, float v):
 	int i = 0
 	while (i < m.data.length):
@@ -114,6 +125,7 @@ matrix matrix_full(int rows, int cols, float v):
 
 
 # The n x n identity.
+@no_io
 matrix matrix_identity(int n):
 	matrix m = matrix_new(n, n)
 	for i in range(n): m.data[i * n + i] = 1.0
@@ -123,7 +135,7 @@ matrix matrix_identity(int n):
 # Copy row-major values out of a float slice; data.length must equal
 # rows * cols. The matrix owns a fresh buffer (the slice is not kept).
 matrix matrix_from(float[] data, int rows, int cols):
-	asserts(c"matrix_from: data length must equal rows * cols", data.length == ndarray_mul_checked(rows, cols))
+	requires data.length == ndarray_mul_checked(rows, cols)
 	matrix m = matrix_new(rows, cols)
 	int i = 0
 	while (i < data.length):
@@ -161,6 +173,7 @@ matrix matrix_column(float[] data):
 	return matrix_from(data, data.length, 1)
 
 
+@no_io
 matrix matrix_copy(matrix* m):
 	matrix r = matrix_new(m.rows, m.cols)
 	for i in range(m.data.length): r.data[i] = m.data[i]
@@ -170,6 +183,7 @@ matrix matrix_copy(matrix* m):
 # Release the backing buffer and zero the shape, so a later accessor
 # on the freed matrix trips its bounds assert instead of reading freed
 # memory through a stale shape.
+@no_io
 void matrix_free(matrix* m):
 	array_free[float](m.data)
 	m.rows = 0
@@ -188,7 +202,7 @@ ndf matrix_as_ndf(matrix* m):
 
 # Copy a rank-2 ndf into a new matrix (the ndf keeps its buffer).
 matrix matrix_from_ndf(ndf* a):
-	asserts(c"matrix_from_ndf: rank must be 2", a.rank == 2)
+	requires a.rank == 2
 	matrix m = matrix_new(a.n0, a.n1)
 	int i = 0
 	while (i < a.n0):
@@ -207,42 +221,52 @@ matrix matrix_from_ndf(ndf* a):
 # names the comma-index sugar lowers to: m[i, j] -> matrix_at2(m, i, j).
 
 
+@pure
 float matrix_at(matrix* m, int i, int j):
 	asserts(c"matrix_at: index out of range", i >= 0 && i < m.rows && j >= 0 && j < m.cols)
 	return m.data[i * m.cols + j]
 
 
+@pure
 void matrix_set(matrix* m, int i, int j, float v):
 	asserts(c"matrix_set: index out of range", i >= 0 && i < m.rows && j >= 0 && j < m.cols)
 	m.data[i * m.cols + j] = v
 
 
+@pure
 float matrix_at2(matrix* m, int i, int j):
 	return matrix_at(m, i, j)
 
 
+@pure
 void matrix_set2(matrix* m, int i, int j, float v):
 	matrix_set(m, i, j, v)
 
 
+@pure
 int matrix_is_square(matrix* m):
 	return m.rows == m.cols
 
 
+@pure
 int matrix_same_shape(matrix* a, matrix* b):
 	return a.rows == b.rows && a.cols == b.cols
 
 
 # Row i / column j as new owning 1 x cols / rows x 1 matrices.
 matrix matrix_row(matrix* m, int i):
-	asserts(c"matrix_row: index out of range", i >= 0 && i < m.rows)
+	requires i >= 0
+	requires i < m.rows
+	ensures result.rows == 1
 	matrix r = matrix_new(1, m.cols)
 	for j in range(m.cols): r.data[j] = m.data[i * m.cols + j]
 	return r
 
 
 matrix matrix_col(matrix* m, int j):
-	asserts(c"matrix_col: index out of range", j >= 0 && j < m.cols)
+	requires j >= 0
+	requires j < m.cols
+	ensures result.cols == 1
 	matrix r = matrix_new(m.rows, 1)
 	for i in range(m.rows): r.data[i] = m.data[i * m.cols + j]
 	return r
@@ -254,32 +278,42 @@ matrix matrix_col(matrix* m, int j):
 # depends only on the same-position inputs); matmul_into may not.
 
 
+@pure
 void matrix_add_into(matrix* out, matrix* a, matrix* b):
-	asserts(c"matrix_add: shape mismatch", matrix_same_shape(a, b) && matrix_same_shape(out, a))
+	requires matrix_same_shape(a, b)
+	requires matrix_same_shape(out, a)
 	for i in range(a.data.length): out.data[i] = a.data[i] + b.data[i]
 
 
+@pure
 void matrix_sub_into(matrix* out, matrix* a, matrix* b):
-	asserts(c"matrix_sub: shape mismatch", matrix_same_shape(a, b) && matrix_same_shape(out, a))
+	requires matrix_same_shape(a, b)
+	requires matrix_same_shape(out, a)
 	for i in range(a.data.length): out.data[i] = a.data[i] - b.data[i]
 
 
+@pure
 void matrix_scale_into(matrix* out, matrix* a, float s):
-	asserts(c"matrix_scale: shape mismatch", matrix_same_shape(out, a))
+	requires matrix_same_shape(out, a)
 	for i in range(a.data.length): out.data[i] = a.data[i] * s
 
 
 # Elementwise (Hadamard) product.
+@pure
 void matrix_hadamard_into(matrix* out, matrix* a, matrix* b):
-	asserts(c"matrix_hadamard: shape mismatch", matrix_same_shape(a, b) && matrix_same_shape(out, a))
+	requires matrix_same_shape(a, b)
+	requires matrix_same_shape(out, a)
 	for i in range(a.data.length): out.data[i] = a.data[i] * b.data[i]
 
 
 # out = a * b (matrix product), a is m x k, b is k x n, out is m x n.
+@pure
 void matrix_matmul_into(matrix* out, matrix* a, matrix* b):
-	asserts(c"matrix_mul: inner dimensions must match", a.cols == b.rows)
-	asserts(c"matrix_mul: output shape mismatch", out.rows == a.rows && out.cols == b.cols)
-	asserts(c"matrix_mul: output must not alias an input", out.data.data != a.data.data && out.data.data != b.data.data)
+	requires a.cols == b.rows
+	requires out.rows == a.rows
+	requires out.cols == b.cols
+	requires out.data.data != a.data.data
+	requires out.data.data != b.data.data
 	int i = 0
 	while (i < a.rows):
 		for j in range(b.cols):
@@ -292,18 +326,21 @@ void matrix_matmul_into(matrix* out, matrix* a, matrix* b):
 ##### allocating arithmetic #####
 
 
+@no_io
 matrix matrix_add(matrix* a, matrix* b):
 	matrix r = matrix_new(a.rows, a.cols)
 	matrix_add_into(&r, a, b)
 	return r
 
 
+@no_io
 matrix matrix_sub(matrix* a, matrix* b):
 	matrix r = matrix_new(a.rows, a.cols)
 	matrix_sub_into(&r, a, b)
 	return r
 
 
+@no_io
 matrix matrix_scale(matrix* a, float s):
 	matrix r = matrix_new(a.rows, a.cols)
 	matrix_scale_into(&r, a, s)
@@ -316,13 +353,17 @@ matrix matrix_hadamard(matrix* a, matrix* b):
 	return r
 
 
+@no_io
 matrix matrix_mul(matrix* a, matrix* b):
-	asserts(c"matrix_mul: inner dimensions must match", a.cols == b.rows)
+	requires a.cols == b.rows
+	ensures result.rows == a.rows
+	ensures result.cols == b.cols
 	matrix r = matrix_new(a.rows, b.cols)
 	matrix_matmul_into(&r, a, b)
 	return r
 
 
+@no_io
 matrix matrix_transpose(matrix* m):
 	matrix r = matrix_new(m.cols, m.rows)
 	int i = 0
@@ -335,8 +376,8 @@ matrix matrix_transpose(matrix* m):
 # Integer power of a square matrix by repeated squaring; p == 0 is the
 # identity.
 matrix matrix_pow(matrix* m, int p):
-	asserts(c"matrix_pow: matrix must be square", matrix_is_square(m))
-	asserts(c"matrix_pow: exponent must be non-negative", p >= 0)
+	requires matrix_is_square(m)
+	requires p >= 0
 	matrix result = matrix_identity(m.rows)
 	matrix base = matrix_copy(m)
 	while (p > 0):
@@ -383,19 +424,22 @@ matrix operator/(matrix a, float s):
 ##### reductions #####
 
 
+@pure
 float matrix_trace(matrix* m):
-	asserts(c"matrix_trace: matrix must be square", matrix_is_square(m))
+	requires matrix_is_square(m)
 	float sum = 0.0
 	for i in range(m.rows): sum = sum + m.data[i * m.cols + i]
 	return sum
 
 
+@pure
 float matrix_sum(matrix* m):
 	float sum = 0.0
 	for i in range(m.data.length): sum = sum + m.data[i]
 	return sum
 
 
+@pure
 float matrix_max_abs(matrix* m):
 	float best = 0.0
 	int i = 0
@@ -408,6 +452,7 @@ float matrix_max_abs(matrix* m):
 
 # 1 when every element of a and b differs by at most tol (and the
 # shapes match), else 0.
+@pure
 int matrix_near(matrix* a, matrix* b, float tol):
 	if (matrix_same_shape(a, b) == 0): return 0
 	int i = 0
@@ -418,6 +463,7 @@ int matrix_near(matrix* a, matrix* b, float tol):
 
 
 # 1 when the shapes match and every element is exactly equal.
+@pure
 int matrix_equal(matrix* a, matrix* b):
 	if (matrix_same_shape(a, b) == 0): return 0
 	int i = 0
@@ -457,8 +503,9 @@ int matrix_pivot_row(matrix* m, int col, int from):
 
 # Determinant by Gaussian elimination with partial pivoting on a copy.
 # A pivot below the singularity threshold gives exactly 0.0.
+@no_io
 float matrix_det(matrix* m):
-	asserts(c"matrix_det: matrix must be square", matrix_is_square(m))
+	requires matrix_is_square(m)
 	int n = m.rows
 	matrix a = matrix_copy(m)
 	float eps = matrix_singular_eps() * matrix_max_abs(m)
@@ -489,9 +536,10 @@ float matrix_det(matrix* m):
 # side columns). Returns 1 on success, 0 when a is singular (out is
 # then left unspecified). a and b are not modified.
 int matrix_solve_into(matrix* out, matrix* a, matrix* b):
-	asserts(c"matrix_solve: matrix must be square", matrix_is_square(a))
-	asserts(c"matrix_solve: right-hand side row count must match", b.rows == a.rows)
-	asserts(c"matrix_solve: output shape mismatch", out.rows == b.rows && out.cols == b.cols)
+	requires matrix_is_square(a)
+	requires b.rows == a.rows
+	requires out.rows == b.rows
+	requires out.cols == b.cols
 	int n = a.rows
 	int k = b.cols
 	matrix l = matrix_copy(a)
@@ -551,8 +599,9 @@ int matrix_inverse_into(matrix* out, matrix* a):
 
 
 # Allocating inverse: fatal assert when m is singular.
+@no_io
 matrix matrix_inverse(matrix* m):
-	asserts(c"matrix_inverse: matrix must be square", matrix_is_square(m))
+	requires matrix_is_square(m)
 	matrix r = matrix_new(m.rows, m.cols)
 	asserts(c"matrix_inverse: matrix is singular", matrix_inverse_into(&r, m))
 	return r
@@ -584,7 +633,8 @@ matrix matrix_randn(int rows, int cols, rand_state* r):
 
 # 1 x n row vector of n evenly spaced points from a to b inclusive.
 matrix matrix_linspace(float a, float b, int n):
-	asserts(c"matrix_linspace: need at least 2 points", n >= 2)
+	requires n >= 2
+	ensures result.cols == n
 	matrix m = matrix_new(1, n)
 	float step = (b - a) / (n - 1)
 	for i in range(n): m.data[i] = a + step * i
@@ -594,7 +644,7 @@ matrix matrix_linspace(float a, float b, int n):
 
 # Square matrix with the vector v (either orientation) on its diagonal.
 matrix matrix_diag(matrix* v):
-	asserts(c"matrix_diag: argument must be a vector", v.rows == 1 || v.cols == 1)
+	requires v.rows == 1 || v.cols == 1
 	int n = v.data.length
 	matrix m = matrix_new(n, n)
 	for i in range(n): m.data[i * n + i] = v.data[i]
@@ -613,7 +663,7 @@ matrix matrix_diag_of(matrix* m):
 # Same elements, new shape, in ROW-MAJOR order (MATLAB's reshape walks
 # column-major; reshape(A', c, r)' is the MATLAB-order equivalent).
 matrix matrix_reshape(matrix* m, int rows, int cols):
-	asserts(c"matrix_reshape: element count must not change", ndarray_mul_checked(rows, cols) == m.data.length)
+	requires ndarray_mul_checked(rows, cols) == m.data.length
 	matrix r = matrix_copy(m)
 	r.rows = rows
 	r.cols = cols
@@ -622,7 +672,10 @@ matrix matrix_reshape(matrix* m, int rows, int cols):
 
 # Copy src into m with its top-left corner at (r0, c0).
 void matrix_set_block(matrix* m, int r0, int c0, matrix* src):
-	asserts(c"matrix_set_block: block out of range", r0 >= 0 && c0 >= 0 && r0 + src.rows <= m.rows && c0 + src.cols <= m.cols)
+	requires r0 >= 0
+	requires c0 >= 0
+	requires r0 + src.rows <= m.rows
+	requires c0 + src.cols <= m.cols
 	int i = 0
 	while (i < src.rows):
 		for j in range(src.cols): m.data[(r0 + i) * m.cols + c0 + j] = src.data[i * src.cols + j]
@@ -632,7 +685,14 @@ void matrix_set_block(matrix* m, int r0, int c0, matrix* src):
 # Rows [r0, r1) and columns [c0, c1) as a new matrix: MATLAB's
 # A(r0+1:r1, c0+1:c1) with 0-based half-open ranges.
 matrix matrix_block(matrix* m, int r0, int r1, int c0, int c1):
-	asserts(c"matrix_block: range out of bounds", r0 >= 0 && r0 < r1 && r1 <= m.rows && c0 >= 0 && c0 < c1 && c1 <= m.cols)
+	requires r0 >= 0
+	requires r0 < r1
+	requires r1 <= m.rows
+	requires c0 >= 0
+	requires c0 < c1
+	requires c1 <= m.cols
+	ensures result.rows == r1 - r0
+	ensures result.cols == c1 - c0
 	matrix r = matrix_new(r1 - r0, c1 - c0)
 	int i = 0
 	while (i < r.rows):
@@ -646,7 +706,8 @@ matrix matrix_block(matrix* m, int r0, int r1, int c0, int c1):
 
 # [a b]: side by side (row counts must match).
 matrix matrix_hcat(matrix* a, matrix* b):
-	asserts(c"matrix_hcat: row counts must match", a.rows == b.rows)
+	requires a.rows == b.rows
+	ensures result.cols == a.cols + b.cols
 	matrix r = matrix_new(a.rows, a.cols + b.cols)
 	matrix_set_block(&r, 0, 0, a)
 	matrix_set_block(&r, 0, a.cols, b)
@@ -655,7 +716,8 @@ matrix matrix_hcat(matrix* a, matrix* b):
 
 # [a; b]: stacked (column counts must match).
 matrix matrix_vcat(matrix* a, matrix* b):
-	asserts(c"matrix_vcat: column counts must match", a.cols == b.cols)
+	requires a.cols == b.cols
+	ensures result.rows == a.rows + b.rows
 	matrix r = matrix_new(a.rows + b.rows, a.cols)
 	matrix_set_block(&r, 0, 0, a)
 	matrix_set_block(&r, a.rows, 0, b)
@@ -664,7 +726,8 @@ matrix matrix_vcat(matrix* a, matrix* b):
 
 # m tiled rn times down and cn times across.
 matrix matrix_repmat(matrix* m, int rn, int cn):
-	asserts(c"matrix_repmat: counts must be positive", rn > 0 && cn > 0)
+	requires rn > 0
+	requires cn > 0
 	matrix r = matrix_new(m.rows * rn, m.cols * cn)
 	for i in range(rn):
 		for j in range(cn): matrix_set_block(&r, i * m.rows, j * m.cols, m)
@@ -725,7 +788,7 @@ matrix matrix_map(matrix* m, matrix_map_fn* fn):
 
 # a ./ b
 matrix matrix_ediv(matrix* a, matrix* b):
-	asserts(c"matrix_ediv: shape mismatch", matrix_same_shape(a, b))
+	requires matrix_same_shape(a, b)
 	matrix r = matrix_new(a.rows, a.cols)
 	for i in range(a.data.length): r.data[i] = a.data[i] / b.data[i]
 	return r
@@ -796,7 +859,7 @@ matrix operator-(float s, matrix a):
 # MATLAB's sum(A, dim): dim 1 sums down each column (1 x cols), dim 2
 # sums across each row (rows x 1).
 matrix matrix_sum_dim(matrix* m, int dim):
-	asserts(c"matrix_sum_dim: dim must be 1 or 2", dim == 1 || dim == 2)
+	requires dim == 1 || dim == 2
 	matrix r
 	if (dim == 1): r = matrix_new(1, m.cols)
 	else: r = matrix_new(m.rows, 1)
@@ -819,6 +882,7 @@ matrix matrix_mean_dim(matrix* m, int dim):
 
 
 # Mean of every element.
+@pure
 float matrix_mean(matrix* m):
 	return matrix_sum(m) / m.data.length
 
@@ -837,26 +901,32 @@ int matrix_arg_extreme(matrix* m, int want_max):
 
 # Flat row-major index of the smallest / largest element: row is
 # index / cols, column is index % cols.
+@pure
 int matrix_argmin(matrix* m):
 	return matrix_arg_extreme(m, 0)
 
 
+@pure
 int matrix_argmax(matrix* m):
 	return matrix_arg_extreme(m, 1)
 
 
+@pure
 float matrix_min(matrix* m):
 	return m.data[matrix_argmin(m)]
 
 
+@pure
 float matrix_max(matrix* m):
 	return m.data[matrix_argmax(m)]
 
 
 # Dot product of two vectors of equal length, either orientation.
+@pure
 float matrix_dot(matrix* a, matrix* b):
-	asserts(c"matrix_dot: arguments must be vectors", (a.rows == 1 || a.cols == 1) && (b.rows == 1 || b.cols == 1))
-	asserts(c"matrix_dot: lengths must match", a.data.length == b.data.length)
+	requires a.rows == 1 || a.cols == 1
+	requires b.rows == 1 || b.cols == 1
+	requires a.data.length == b.data.length
 	float sum = 0.0
 	for i in range(a.data.length): sum = sum + a.data[i] * b.data[i]
 	return sum
@@ -864,7 +934,9 @@ float matrix_dot(matrix* a, matrix* b):
 
 # Cross product of two 3-vectors; the result has a's orientation.
 matrix matrix_cross(matrix* a, matrix* b):
-	asserts(c"matrix_cross: arguments must be 3-vectors", a.data.length == 3 && b.data.length == 3 && (a.rows == 1 || a.cols == 1))
+	requires a.data.length == 3
+	requires b.data.length == 3
+	requires a.rows == 1 || a.cols == 1
 	matrix r = matrix_new(a.rows, a.cols)
 	r.data[0] = a.data[1] * b.data[2] - a.data[2] * b.data[1]
 	r.data[1] = a.data[2] * b.data[0] - a.data[0] * b.data[2]
@@ -874,6 +946,7 @@ matrix matrix_cross(matrix* a, matrix* b):
 
 # Frobenius norm: sqrt of the sum of squares (norm(A, 'fro'); the
 # 2-norm of a vector).
+@pure
 float matrix_norm_fro(matrix* m):
 	float sum = 0.0
 	for i in range(m.data.length): sum = sum + m.data[i] * m.data[i]
@@ -881,6 +954,7 @@ float matrix_norm_fro(matrix* m):
 
 
 # norm(A, 1): largest absolute column sum.
+@pure
 float matrix_norm1(matrix* m):
 	float best = 0.0
 	int j = 0
@@ -896,6 +970,7 @@ float matrix_norm1(matrix* m):
 
 
 # norm(A, Inf): largest absolute row sum.
+@pure
 float matrix_norm_inf(matrix* m):
 	float best = 0.0
 	int i = 0
@@ -927,7 +1002,7 @@ float matrix_sign1(float x):
 # triangular, P a permutation matrix. Returns 1, or 0 when A is
 # singular (the factors are still produced; U has a zero pivot).
 int matrix_lu(matrix* a, matrix* l, matrix* u, matrix* p):
-	asserts(c"matrix_lu: matrix must be square", matrix_is_square(a))
+	requires matrix_is_square(a)
 	int n = a.rows
 	matrix w = matrix_copy(a)
 	matrix lm = matrix_identity(n)
@@ -966,7 +1041,7 @@ int matrix_lu(matrix* a, matrix* l, matrix* u, matrix* p):
 # A's upper triangle. Returns 1, or 0 when A is not positive definite
 # (r is then left untouched).
 int matrix_chol(matrix* a, matrix* r):
-	asserts(c"matrix_chol: matrix must be square", matrix_is_square(a))
+	requires matrix_is_square(a)
 	int n = a.rows
 	matrix rm = matrix_new(n, n)
 	int j = 0
@@ -1098,7 +1173,7 @@ float matrix_jacobi_t(float zeta):
 # unit eigenvector for values[i]. Only the symmetric case is supported
 # (asserted within a relative tolerance).
 void matrix_eig_sym(matrix* a, matrix* values, matrix* vectors):
-	asserts(c"matrix_eig_sym: matrix must be square", matrix_is_square(a))
+	requires matrix_is_square(a)
 	int n = a.rows
 	matrix t = matrix_transpose(a)
 	asserts(c"matrix_eig_sym: matrix must be symmetric", matrix_near(a, &t, 0.00001 * (1.0 + matrix_max_abs(a))))

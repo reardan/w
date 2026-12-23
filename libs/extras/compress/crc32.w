@@ -83,6 +83,7 @@ int* crc32_table():
 # and crc32_update(crc32_update(0, a, na), b, nb) equals the digest of
 # a+b concatenated). A negative length is treated as zero, matching
 # libs/standard/crypto/base64.w's base64_encode convention.
+@no_io
 int crc32_update(int crc, char* data, int length):
 	if (length < 0): length = 0
 	int* table = crc32_table()
@@ -94,5 +95,6 @@ int crc32_update(int crc, char* data, int length):
 	return c ^ mask
 
 
+@no_io
 int crc32_of(char* data, int length):
 	return crc32_update(0, data, length)

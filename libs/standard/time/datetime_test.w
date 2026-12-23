@@ -321,3 +321,30 @@ void test_now_utc():
 	date today = date_today_utc()
 	assert1(date_diff_days(today, now.d) >= 0)
 	assert1(date_diff_days(today, now.d) <= 1)
+
+
+# Range and kind preconditions are 'requires' clauses
+# (libs/standard/time/datetime.w).
+int datetime_bad_field
+
+
+void date_new_out_of_range():
+	date_new(2024, 2, datetime_bad_field)
+
+
+void time_of_day_from_too_many_seconds():
+	time_of_day_from_seconds(datetime_bad_field, 0)
+
+
+void datetime_compare_naive_with_aware():
+	datetime naive = datetime_new(2024, 1, 1, 0, 0, 0, 0)
+	datetime aware = datetime_with_offset(naive, 3600)
+	datetime_compare(naive, aware)
+
+
+void test_datetime_preconditions_are_contracts():
+	datetime_bad_field = 30
+	expect_trap(date_new_out_of_range, c"requires failed: date_is_valid(year, month, day)\n  in date_new (")
+	datetime_bad_field = 86400
+	expect_trap(time_of_day_from_too_many_seconds, c"requires failed: seconds < DATETIME_SECONDS_PER_DAY\n  in time_of_day_from_seconds (")
+	expect_trap(datetime_compare_naive_with_aware, c"requires failed: a.has_offset == b.has_offset\n  in datetime_compare (")

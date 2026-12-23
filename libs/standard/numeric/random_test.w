@@ -259,3 +259,21 @@ void test_float_distributions():
 	float gvar = gsq / 10000.0
 	assert1((gvar > 3.6) && (gvar < 4.4))
 	random_free(r)
+
+
+# Preconditions are 'requires' clauses (libs/standard/numeric/random.w).
+void random_choice_from_nothing():
+	rand_state* r = random_new(1)
+	list[int] xs = new list[int]
+	random_choice_list(r, xs)
+
+
+void random_sample_too_large():
+	rand_state* r = random_new(1)
+	list[int] idx = random_sample_indices(r, 3, 4)
+	list_free[int](idx)
+
+
+void test_random_preconditions_are_contracts():
+	expect_trap(random_choice_from_nothing, c"requires failed: xs.length > 0\n  in random_choice_list (")
+	expect_trap(random_sample_too_large, c"requires failed: k <= n\n  in random_sample_indices (")

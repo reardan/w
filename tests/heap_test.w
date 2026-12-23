@@ -219,3 +219,29 @@ void test_merge_k_sorted_lists():
 	assert_equal(5, merged[6])
 	assert_equal(6, merged[7])
 	heap_free[hk_cursor*](h)
+
+
+# heap_pop and heap_peek state 'requires h.length > 0' (structures/heap.w).
+void heap_pop_empty():
+	heap[int]* h = heap_new[int]()
+	heap_push[int](h, 3)
+	heap_pop[int](h)
+	heap_pop[int](h)
+
+
+void heap_peek_empty():
+	heap[int]* h = heap_new[int]()
+	heap_peek[int](h)
+
+
+void test_empty_heap_fails_its_contract():
+	expect_trap(heap_pop_empty, c"requires failed: h.length > 0\n  in heap_pop$int (")
+	expect_trap(heap_peek_empty, c"requires failed: h.length > 0\n  in heap_peek$int (")
+
+
+void test_heap_from_list_keeps_its_length_promise():
+	list[int] values = list[int]{5, 1, 4}
+	heap[int]* h = heap_from_list[int](values)
+	assert_equal(3, h.length)
+	assert_equal(1, heap_pop[int](h))
+	heap_free[int](h)

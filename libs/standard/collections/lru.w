@@ -10,7 +10,9 @@ Two key kinds share one struct and one node layout:
 	lru_cache* d = lru_int_new(128)    # int keys:   lru_get_int / lru_put_int / ...
 
 Calling a string-key function on an int-key cache (or the reverse)
-traps. String keys are copied on insert; the cache owns the copies.
+fails the lookup's precondition ('requires c.int_keys == 0' on
+lru_find, 'requires c.int_keys != 0' on lru_find_int, which every
+keyed operation goes through). String keys are copied on insert; the cache owns the copies.
 
 Values are words (int; store pointers with cast(int, p)). Every
 operation is O(1): a built-in map indexes the nodes of a doubly linked
@@ -67,12 +69,6 @@ struct lru_cache:
 	void* context
 
 
-void lru_trap(char* message):
-	println2(message)
-	print_stack_trace()
-	exit(1)
-
-
 lru_cache* lru_alloc(int capacity, int int_keys):
 	lru_cache* c = new lru_cache()
 	c.capacity = capacity
@@ -103,12 +99,6 @@ lru_cache* lru_int_new(int capacity):
 void lru_set_on_drop(lru_cache* c, lru_drop_fn* callback, void* context):
 	c.on_drop = callback
 	c.context = context
-
-
-void lru_require_kind(lru_cache* c, int int_keys):
-	if (c.int_keys != int_keys):
-		if (int_keys): lru_trap(c"lru: int-key operation on a string-key cache")
-		lru_trap(c"lru: string-key operation on an int-key cache")
 
 
 void lru_drop(lru_cache* c, char* key, int int_key, int value):
@@ -209,12 +199,12 @@ bool lru_take(lru_cache* c, lru_node* n, int* out, bool drop):
 
 
 lru_node* lru_find(lru_cache* c, char* key):
-	lru_require_kind(c, 0)
+	requires c.int_keys == 0
 	return c.index.get(key, 0)
 
 
 lru_node* lru_find_int(lru_cache* c, int key):
-	lru_require_kind(c, 1)
+	requires c.int_keys != 0
 	return c.int_index.get(key, 0)
 
 
@@ -234,12 +224,14 @@ int lru_get(lru_cache* c, char* key, int missing):
 
 
 # The value for key without touching recency or statistics, or missing.
+@pure
 int lru_peek(lru_cache* c, char* key, int missing):
 	lru_node* n = lru_find(c, key)
 	if (n == 0): return missing
 	return n.value
 
 
+@pure
 bool lru_contains(lru_cache* c, char* key):
 	return lru_find(c, key) != 0
 
@@ -265,7 +257,8 @@ bool lru_pop(lru_cache* c, char* key, int* out):
 # Keys from least to most recently used (the eviction order). Borrowed:
 # valid until the entry leaves the cache; free only the list.
 list[char*] lru_keys(lru_cache* c):
-	lru_require_kind(c, 0)
+	requires c.int_keys == 0
+	ensures result.length == c.length
 	list[char*] out = new list[char*]
 	lru_node* n = c.tail
 	while (n != 0):
@@ -286,12 +279,14 @@ int lru_get_int(lru_cache* c, int key, int missing):
 	return value
 
 
+@pure
 int lru_peek_int(lru_cache* c, int key, int missing):
 	lru_node* n = lru_find_int(c, key)
 	if (n == 0): return missing
 	return n.value
 
 
+@pure
 bool lru_contains_int(lru_cache* c, int key):
 	return lru_find_int(c, key) != 0
 
@@ -311,7 +306,8 @@ bool lru_pop_int(lru_cache* c, int key, int* out):
 
 
 list[int] lru_int_keys(lru_cache* c):
-	lru_require_kind(c, 1)
+	requires c.int_keys != 0
+	ensures result.length == c.length
 	list[int] out = new list[int]
 	lru_node* n = c.tail
 	while (n != 0):

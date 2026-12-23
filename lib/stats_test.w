@@ -274,3 +274,38 @@ void test_mode():
 
 	list[float] one = list[float]{4.5}
 	assert_near(4.5, stats_mode(one))
+
+
+# Domain errors are 'requires' clauses (lib/stats.w).
+float stats_bad_q
+
+
+void stats_mean_of_nothing():
+	list[float] xs = new list[float]
+	stats_mean(xs)
+
+
+void stats_variance_of_one_sample():
+	list[float] xs = list[float]{1.0}
+	stats_variance(xs, 1)
+
+
+void stats_quantile_out_of_range():
+	list[float] xs = list[float]{1.0, 2.0}
+	stats_quantile_sorted(xs, stats_bad_q)
+
+
+void stats_acc_variance_of_nothing():
+	stats_acc a
+	a.init()
+	stats_acc_variance(&a)
+
+
+void test_domain_errors_are_contracts():
+	expect_trap(stats_mean_of_nothing, c"requires failed: xs.length > 0\n  in stats_mean (")
+	expect_trap(stats_variance_of_one_sample, c"requires failed: xs.length > ddof\n  in stats_variance (")
+	stats_bad_q = 1.5
+	expect_trap(stats_quantile_out_of_range, c"requires failed: q <= 1.0\n  in stats_quantile_sorted (")
+	stats_bad_q = 0.0 - 0.5
+	expect_trap(stats_quantile_out_of_range, c"requires failed: q >= 0.0\n  in stats_quantile_sorted (")
+	expect_trap(stats_acc_variance_of_nothing, c"requires failed: a.count > ddof\n  in stats_acc_variance (")

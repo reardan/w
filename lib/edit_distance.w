@@ -18,7 +18,9 @@ import lib.assert
 # program — O(m * n) time, O(min(m, n)) memory: the column string is
 # always the shorter one, so the two scratch rows have min(m, n) + 1
 # entries each. Symmetric in its arguments; either string may be empty.
+@no_io
 int levenshtein(char* a, char* b):
+	ensures result >= 0
 	int m = strlen(a)
 	int n = strlen(b)
 	# Keep b (the DP row) as the shorter string. The metric is
@@ -67,6 +69,7 @@ int levenshtein(char* a, char* b):
 # distance is never negative. Single pass, no allocation.
 @pure
 int hamming(char* a, char* b):
+	ensures result >= -1
 	int distance = 0
 	int i = 0
 	while ((a[i] != 0) && (b[i] != 0)):

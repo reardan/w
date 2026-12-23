@@ -311,3 +311,33 @@ void test_shuffle_uniform_over_permutations():
 	for i in range(6): assert1((counts[i] > 800) && (counts[i] < 1200))
 	free(v)
 	free(counts)
+
+
+# Preconditions are 'requires' clauses (lib/rand.w).
+int rand_bad_n
+
+
+void rand_below_of_nothing():
+	rand_state r
+	rand_init(&r, 1)
+	rand_below(&r, rand_bad_n)
+
+
+void rand_range_without_step():
+	rand_state r
+	rand_init(&r, 1)
+	rand_range(&r, 0, 10, rand_bad_n)
+
+
+void test_rand_preconditions_are_contracts():
+	rand_bad_n = 0
+	expect_trap(rand_below_of_nothing, c"requires failed: n > 0\n  in rand_below (")
+	expect_trap(rand_range_without_step, c"requires failed: step != 0\n  in rand_range (")
+
+
+void test_rand_below_keeps_its_range_promise():
+	rand_state r
+	rand_init(&r, 7)
+	for i in range(1000):
+		int v = rand_below(&r, 3)
+		assert1((v >= 0) && (v < 3))
