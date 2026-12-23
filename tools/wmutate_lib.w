@@ -268,8 +268,17 @@ struct wm_outcome:
 	char* stderr_text
 
 
+# The environment of one command. Under 'wcoverage suite' every compiler,
+# REPL, shell and debugger process re-executes as the instrumented build
+# of the unedited tree (compiler/coverage_exec.w), which would run every
+# mutant as the original and report it SURVIVED: an empty value turns
+# that redirect off for the commands wmutate starts.
 char** wm_env_vector(list[char*] entries, list[char*] more):
 	char** env = env_current()
+	for char* redirect in split(c"W_COVERAGE_COMPILER W_COVERAGE_REPL W_COVERAGE_WSH W_COVERAGE_WDBG", ' '):
+		if (env_get(redirect) != 0): env = env_copy_with(env, redirect, c"")
+		char* wide = strjoin(redirect, c"_64")
+		if (env_get(wide) != 0): env = env_copy_with(env, wide, c"")
 	list[char*] all = new list[char*]
 	for char* e in entries: all.push(e)
 	if (more != 0):
