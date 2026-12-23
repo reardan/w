@@ -201,7 +201,7 @@ looks like Python.
 | 4 | `+` `-` | `+` on two `string`s concatenates. |
 | 5 | `<<` `>>` | |
 | 6 | `<` `<=` `>` `>=` `in` | **No chaining**: `3 > 2 > 1` parses as `(3 > 2) > 1`, which is `1 > 1`, so 0. Write `a > b && b > c`. |
-| 7 | `==` `!=` | Contents comparison for two `string`s; identity for `char*`, pointers and **structs** (which compare addresses, with a warning). **(#532)** |
+| 7 | `==` `!=` | Contents comparison for two `string`s; identity for `char*` and pointers. On **struct** values they call the user's `operator==`, and are an error without one (see the struct comparison row under [Type checking](#type-checking)). **(#532)** |
 | 8 | `&` | Bitwise; binds looser than `==`, so `x & 1 == 0` means `x & (1 == 0)`. |
 | 9 | `^` | |
 | 10 | `\|` | |

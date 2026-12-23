@@ -212,6 +212,10 @@ in two files compiles once.
 - Generic type aliases, variadic generic functions and
   default parameter values on generic functions are not supported
   (the latter two are rejected with clear errors).
+- Type parameters are unconstrained. [bounded_generics.md](bounded_generics.md)
+  is the design for naming what a generic requires of its type argument
+  (`interface ordered[T]:` and `T largest[T: ordered](...)`), checked at
+  the definition and at each use; nothing of it is implemented yet.
 - Type checking happens per instantiation (like C++ templates): a type
   argument that makes the body ill-typed produces the ordinary compiler
   error, with the diagnostic pointing at the definition's file and line.

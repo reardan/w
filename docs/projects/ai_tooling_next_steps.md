@@ -2002,3 +2002,18 @@ every private name now carries `"private_to"`, but a caller that wants
 and drop the duplicate records. Direction: a `--exported` flag (names
 an importer can use, one record each) so an agent can read a module's
 interface without reading its source.
+
+## A by-value method receiver reports the wrong argument type (2026-12-23, #936)
+
+`int point_sum(point p)` called as `p.sum()` fails, correctly (method
+sugar passes the receiver's address), but the message is `function
+'point_sum' argument 1 type mismatch: expected 'point', got 'point'`,
+and in a program that also declares a sum type it read `got
+'shape$square'`. The offered type is a pointer to `point`; the
+diagnostic prints the wrong type name, so `w check --json` consumers
+cannot tell what to change. Same output on `8a2564e`. Direction: print
+the argument's full type (`point*`) and add `help: a method takes its
+receiver by pointer ('point* p')`. Found while probing for
+[bounded_generics.md](bounded_generics.md) (P7), which also records
+that `string + string`, `char* + char*` and `list < list` compile
+without a diagnostic and that printing the `string` sum crashes (P20).
