@@ -1216,3 +1216,10 @@ void diag_code_table():
 	diag_code_row(c"W0454", c"interface '@' already requires '@'")
 	diag_code_row(c"W0455", c"interface @")
 	diag_code_row(c"W0456", c"an operator requirement takes two parameters of type '@': '@'")
+	# bounds in generic headers (grammar/generic.w, generic_parse_bounds;
+	# grammar/interface.w, interface_resolve_bounds). W0460 to W0539
+	# belong to other work: the bounds' rows continue at W0540.
+	diag_code_row(c"W0458", c"unknown interface '@'")
+	diag_code_row(c"W0459", c"'@' is not an interface")
+	diag_code_row(c"W0540", c"exported generic '@' is bounded by '@', which is private to module '@'")
+	diag_code_row(c"W0541", c"the bound of '@' @")

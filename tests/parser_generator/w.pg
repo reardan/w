@@ -220,7 +220,7 @@ rule using_decl = KW_USING dotted_name
 # parse-only: 'pass' is a statement, and a line of any tokens keeps the
 # rejected body lines of the interface_*_error_fixture.w files parsing
 # under the repo-wide sweep (wfmt leaves such a line as written).
-rule interface_decl = KW_INTERFACE name_token generic_opt COLON interface_body
+rule interface_decl = KW_INTERFACE name_token generic_params_opt COLON interface_body
 rule interface_body = interface_line interface_body |
 rule interface_line = NEWLINE tab_prefix interface_item | NEWLINE tab_prefix | NEWLINE
 rule interface_item = type_ref KW_OPERATOR operator_token LPAREN param_list RPAREN interface_item_end | type_ref name_token LPAREN param_list RPAREN interface_item_end | statement | interface_tokens
@@ -240,11 +240,11 @@ rule asm_body_lines = asm_body_line asm_body_lines |
 rule asm_body_line = NEWLINE tab_prefix asm_tokens | NEWLINE
 rule asm_tokens = asm_token asm_tokens |
 rule asm_token = name_token | NUMBER | STRING | CHAR_LITERAL | ELLIPSIS | SHL_ASSIGN | SHR_ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN | STAR_ASSIGN | SLASH_ASSIGN | PERCENT_ASSIGN | AMP_ASSIGN | PIPE_ASSIGN | CARET_ASSIGN | AND_AND | OR_OR | EQ_EQ | BANG_EQ | LT_EQ | GT_EQ | SHIFT_LEFT | SHIFT_RIGHT | ARROW | PLUS | MINUS | STAR | SLASH | PERCENT | LT | GT | AMP | PIPE | BANG | ASSIGN | DOT | COMMA | COLON | SEMI | LPAREN | RPAREN | LBRACK | RBRACK | LBRACE | RBRACE
-rule struct_decl = KW_STRUCT IDENT generic_opt block
+rule struct_decl = KW_STRUCT IDENT generic_params_opt block
 rule union_decl = KW_UNION IDENT block
 # A plain enum's lines are statements ('red', 'green = 4'); a sum type's
 # variant lines are 'name(type field, ...)' (grammar/sum_type.w).
-rule enum_decl = KW_ENUM IDENT generic_opt enum_block
+rule enum_decl = KW_ENUM IDENT generic_params_opt enum_block
 rule enum_block = COLON enum_body
 rule enum_body = enum_line enum_body |
 rule enum_line = NEWLINE tab_prefix enum_item | NEWLINE tab_prefix | NEWLINE
@@ -284,7 +284,7 @@ rule static_target = function_decl | global_decl
 # here so their fixtures (tests/thread_local_*_error_fixture.w) parse.
 rule thread_local_decl = KW_THREAD_LOCAL thread_local_body
 rule thread_local_body = function_decl | global_decl
-rule function_decl = type_ref name_token generic_opt LPAREN param_list RPAREN outlives_opt function_body
+rule function_decl = type_ref name_token generic_params_opt LPAREN param_list RPAREN outlives_opt function_body
 # Contextual `where`; IDENT deliberately leaves ordinary names unchanged.
 rule outlives_opt = IDENT name_token GT name_token outlives_tail* |
 rule outlives_tail = COMMA name_token GT name_token
@@ -333,6 +333,16 @@ rule lifetime_opt = LBRACK name_token fn_binder_tail* RBRACK |
 # instantiation sites). Permissive: type_ref covers both bare parameter
 # names and concrete argument types; PG is syntax-only.
 rule generic_opt = generic_args |
+# A definition's parameter list may bound its parameters
+# ('[T: ordered, K: hashable + equatable]', docs/projects/
+# bounded_generics.md); an instantiation's arguments take no bound.
+# Permissive: the compiler rejects a bound on an interface's own
+# parameter (W0455).
+rule generic_params_opt = LBRACK generic_param generic_param_tail* RBRACK |
+rule generic_param = type_ref bound_opt
+rule generic_param_tail = COMMA generic_param
+rule bound_opt = COLON dotted_name bound_tail* |
+rule bound_tail = PLUS dotted_name
 rule generic_args = LBRACK type_ref generic_arg_tail* RBRACK
 rule generic_arg_tail = COMMA type_ref
 rule fn_type = KW_FN fn_quantifiers_opt LPAREN param_type_list RPAREN ARROW type_ref outlives_opt

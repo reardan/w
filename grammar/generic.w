@@ -90,6 +90,25 @@ struct generic_field_ast:
 	generic_field_ast* next
 
 
+# A bound of a type parameter (docs/projects/bounded_generics.md): the
+# header 'V lookup[K: hashable + equatable, V]' holds two records, both
+# for parameter 0. The name is kept as written; grammar/interface.w
+# resolves it at the drain, because an interface may be declared after
+# the generic it bounds, and from the scope recorded here: the namespace
+# of a 'module private' file and the 'using' namespaces in effect (the
+# only scopes a generic's header can be in, ns_generic_check).
+struct generic_bound_record:
+	int param         # index of the bounded type parameter
+	char* name        # as written: 'ordered', 'geo.shape'
+	char* scope       # ns_current at the header, 0 outside a module file
+	int using_names   # char** vector of the 'using' namespaces in effect
+	int using_count
+	int line          # 1-based, of the name
+	int column
+	int interface     # index of the interface (grammar/interface.w), -1 until resolved
+	generic_bound_record* next
+
+
 # Definition registry: one record per generic definition. For functions
 # the span starts at the return type; for structs it starts at the
 # struct's name (after the 'struct' keyword). Lazily created, so the
@@ -118,6 +137,10 @@ struct generic_def_record:
 	# 1 for a generic enum with payload variants (grammar/sum_type.w):
 	# instances parse its variant lines instead of struct fields
 	int sum_type
+	# The bounds of its type parameters in header order, 0 when it has
+	# none, and 1 once grammar/interface.w resolved their names.
+	generic_bound_record* bounds
+	int bounds_resolved
 
 
 list[generic_def_record] generic_defs
@@ -177,6 +200,29 @@ int generic_def_lookup(char* name, int kind):
 	return -1
 
 
+# The bounds generic_parse_param_names read from the header being
+# registered: generic_def_add moves them into the definition's record.
+generic_bound_record* generic_parsed_bounds
+
+
+void generic_bounds_free(generic_bound_record* bound):
+	while (bound != 0):
+		generic_bound_record* next = bound.next
+		free(bound.name)
+		free(cast(char*, bound.using_names))
+		free(cast(char*, bound))
+		bound = next
+
+
+generic_bound_record* generic_def_bounds(int def):
+	return generic_defs[def].bounds
+
+
+# 1 when some type parameter of the definition has a bound.
+int generic_def_bounded(int def):
+	return generic_defs[def].bounds != 0
+
+
 int generic_def_add(char* name, int kind, char* file_path, int offset, int line, int column, int param_count, int param_names):
 	int previous = generic_def_lookup(name, kind)
 	if (previous >= 0):
@@ -206,6 +252,9 @@ int generic_def_add(char* name, int kind, char* file_path, int offset, int line,
 	rec.fields_captured = 0
 	rec.header_captured = 0
 	rec.sum_type = 0
+	rec.bounds = generic_parsed_bounds
+	rec.bounds_resolved = 0
+	generic_parsed_bounds = 0
 	generic_defs.push(rec)
 	return generic_defs.length - 1
 
@@ -503,10 +552,65 @@ char* generic_mangle(char* base, int args, int arg_count):
 	return name
 
 
+# The bound of type parameter number param, ':' consumed: 'name' or
+# 'name + name ...', each an interface's name as a declaration would
+# spell it from here (qualified, or through 'using'). The records join
+# generic_parsed_bounds in header order.
+void generic_parse_bounds(int param, char* param_name):
+	generic_bound_record* last = generic_parsed_bounds
+	while ((last != 0) && (last.next != 0)): last = last.next
+	int more = 1
+	while (more):
+		int c0 = token[0]
+		if (is_ident_start_byte(c0) == 0):
+			diag_part(c"the bound of '")
+			diag_part(param_name)
+			error3(c"' needs an interface name, found '", token, c"'")
+		generic_bound_record* bound = new generic_bound_record
+		bound.param = param
+		bound.name = strclone(token)
+		bound.scope = ns_current
+		bound.using_count = ns_using_count() - ns_using_base
+		bound.using_names = cast(int, malloc((bound.using_count + 1) * __word_size__))
+		for u in range(bound.using_count): save_ptr(bound.using_names + u * __word_size__, cast(int, ns_using[ns_using_base + u]))
+		bound.line = diag_token_line
+		bound.column = diag_token_column
+		bound.interface = 0 - 1
+		bound.next = 0
+		get_token()
+		# a namespace declared after this header: its members are not
+		# one token yet (ns_token_absorb)
+		while (accept(c".")):
+			if (is_ident_start_byte(token[0]) == 0):
+				diag_part(c"the bound of '")
+				diag_part(param_name)
+				error3(c"' needs a name after '", bound.name, c".'")
+			char* dotted = strjoin(bound.name, c".")
+			free(bound.name)
+			bound.name = strjoin(dotted, token)
+			free(dotted)
+			get_token()
+		generic_bound_record* earlier = generic_parsed_bounds
+		while (earlier != 0):
+			if ((earlier.param == param) && (strcmp(earlier.name, bound.name) == 0)):
+				diag_part(c"the bound of '")
+				diag_part(param_name)
+				error3(c"' repeats '", bound.name, c"'")
+			earlier = earlier.next
+		if (last == 0): generic_parsed_bounds = bound
+		else: last.next = bound
+		last = bound
+		more = accept(c"+")
+
+
 # Parse the '[T, U]' type-parameter list of a definition into an array
 # of name clones (capacity generic_max_params). Returns the count;
-# the closing ']' is consumed.
+# the closing ']' is consumed. A parameter may carry a bound,
+# '[T: ordered, U]' (generic_parse_bounds).
 int generic_parse_param_names(int params_out):
+	# a header an error abandoned (a REPL entry) left its bounds behind
+	generic_bounds_free(generic_parsed_bounds)
+	generic_parsed_bounds = 0
 	expect(c"[")
 	int n = 0
 	int more = 1
@@ -515,9 +619,11 @@ int generic_parse_param_names(int params_out):
 		int is_ident = is_ident_start_byte(c0)
 		if (is_ident == 0): error3(c"type parameter name expected, found '", token, c"'")
 		if (n >= generic_max_params): error(c"too many type parameters")
-		save_ptr(params_out + n * __word_size__, cast(int, strclone(token)))
+		char* param_name = strclone(token)
+		save_ptr(params_out + n * __word_size__, cast(int, param_name))
 		n = n + 1
 		get_token()
+		if (accept(c":")): generic_parse_bounds(n - 1, param_name)
 		more = accept(c",")
 	expect(c"]")
 	return n
@@ -1957,6 +2063,7 @@ void import_scope_restore();
 
 
 void interface_registry_truncate(int defs);   /* grammar/interface.w */
+void interface_resolve_bounds(int def);
 
 
 # Drain cursors: global so repeated drains (the REPL drains once per
@@ -1964,6 +2071,8 @@ void interface_registry_truncate(int defs);   /* grammar/interface.w */
 # the previous drain stopped instead of re-resolving patched records.
 int generic_forwards_resolved
 int generic_insts_compiled
+# Definitions whose bounds have been resolved (grammar/interface.w).
+int generic_bounds_resolved
 
 
 # Drain at a top-level boundary (end of compilation for the batch
@@ -1972,6 +2081,10 @@ int generic_insts_compiled
 # bodies compile; bodies may request further instantiations, which land
 # at the end of the queue and are picked up by the outer loop.
 void generic_finish_instantiations():
+	# every interface a header names is declared by now
+	while (generic_bounds_resolved < generic_def_count()):
+		if (generic_defs[generic_bounds_resolved].bounds != 0): interface_resolve_bounds(generic_bounds_resolved)
+		generic_bounds_resolved = generic_bounds_resolved + 1
 	int progress = 1
 	while (progress):
 		progress = 0
@@ -1995,7 +2108,10 @@ void generic_finish_instantiations():
 # later call a released body or signature type, or patch a released chain.
 void generic_registry_truncate(int defs, int insts, int forwards):
 	interface_registry_truncate(defs)
-	while (generic_def_count() > defs): generic_defs.pop()
+	while (generic_def_count() > defs):
+		generic_bounds_free(generic_defs[generic_defs.length - 1].bounds)
+		generic_defs.pop()
+	if (generic_bounds_resolved > defs): generic_bounds_resolved = defs
 	while (generic_inst_count() > insts):
 		int last = generic_insts.length - 1
 		free(generic_insts[last].mangled)

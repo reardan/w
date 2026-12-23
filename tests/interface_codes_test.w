@@ -97,6 +97,48 @@ void test_interface_header_codes():
 	interface_codes_expect(c"interface shape[T]:\n\tint area(T* self)\ninterface shape[T]:\n\tint area(T* self)\n", c"W0455", c"interface 'shape' redefined")
 
 
+void test_bound_header_codes():
+	interface_codes_expect(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT largest[T: orderd](T a, T b):\n\treturn a\n", c"W0458", c"unknown interface 'orderd'")
+	interface_codes_expect(c"struct point:\n\tint x\n\n\nstruct holder[T: point]:\n\tT value\n", c"W0459", c"'point' is not an interface")
+	interface_codes_expect(c"T largest[T: ](T a, T b):\n\treturn a\n", c"W0541", c"the bound of 'T' needs an interface name, found ']'")
+	interface_codes_expect(c"T largest[U, T: 3](T a, U b):\n\treturn a\n", c"W0541", c"the bound of 'T' needs an interface name, found '3'")
+	interface_codes_expect(c"T largest[T: geo.](T a, T b):\n\treturn a\n", c"W0541", c"the bound of 'T' needs a name after 'geo.'")
+	interface_codes_expect(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nenum option[T: ordered + ordered]:\n\tnone\n\tsome(T value)\n", c"W0541", c"the bound of 'T' repeats 'ordered'")
+	interface_codes_expect(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\ninterface sortable[T: ordered]:\n\tbool operator==(T a, T b)\n", c"W0455", c"interface 'sortable' takes an unbounded type parameter: 'interface NAME[T]:'")
+	interface_codes_expect(c"import tests.bounded_generic_module\n", c"W0540", c"exported generic 'bm_once' is bounded by 'bm_detail', which is private to module 'tests.bounded_generic_module'")
+
+
+# A bound's error is reported where the bound is written: the header of
+# the generic, in the file that defines it, with the did-you-mean help.
+void test_bound_error_location():
+	char* path = interface_codes_write(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT largest[T: ordered, U: orderd](T a, U b):\n\treturn a\n")
+	for m in range(2):
+		char* flag = 0
+		if (m == 0): flag = c"--streaming"
+		char* out = interface_codes_check(path, flag)
+		json_value* row = interface_codes_first(out)
+		assert1(ends_with(jfield_string(row, c"file"), path))
+		assert_equal(5, jfield_int(row, c"line", -1))
+		assert_equal(26, jfield_int(row, c"column", -1))
+		assert_equal(32, jfield_int(row, c"end_column", -1))
+		assert_strings_equal(c"orderd", jfield_string(row, c"token"))
+		assert_strings_equal(c"did you mean 'ordered'?", jfield_string(row, c"help"))
+		json_free(row)
+		free(out)
+	unlink(path)
+	free(path)
+	char* importer = interface_codes_write(c"import tests.bounded_generic_module\n")
+	char* out = interface_codes_check(importer, 0)
+	json_value* row = interface_codes_first(out)
+	assert1(ends_with(jfield_string(row, c"file"), c"tests/bounded_generic_module.w"))
+	assert_equal(16, jfield_int(row, c"line", -1))
+	assert_strings_equal(c"bm_detail", jfield_string(row, c"token"))
+	json_free(row)
+	free(out)
+	unlink(importer)
+	free(importer)
+
+
 # A redefinition's record names the first declaration.
 void test_interface_redefined_note():
 	char* path = interface_codes_write(c"interface shape[T]:\n\tint area(T* self)\n\n\ninterface shape[U]:\n\tint area(U* self)\n")

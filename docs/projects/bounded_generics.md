@@ -637,7 +637,7 @@ checkpoint outside the REPL).
 | Unit | State |
 |---|---|
 | 1. Interface declarations | Implemented (`grammar/interface.w`) |
-| 2. Bounds in headers | Not implemented |
+| 2. Bounds in headers | Implemented (`generic_parse_bounds` in `grammar/generic.w`, `interface_resolve_bounds` in `grammar/interface.w`) |
 | 3. The instantiation check | Not implemented |
 | 4. Methods on built-in receivers | Not implemented |
 | 5. The definition check | Not implemented |
@@ -700,6 +700,69 @@ Tests: `interface_test` (x86, x64, `--streaming`, `--ast-required`,
 `symbols`, `check`), `interface_error_test` (the fixtures),
 `interface_codes_test` (the codes, both front ends),
 `repl_interface_test`.
+
+### Unit 2: bounds in headers
+
+`generic_parse_param_names` (shared by function, struct and sum type
+headers) accepts `: name (+ name)*` after a parameter name and records
+one `generic_bound_record` per name on the definition: the parameter's
+index, the name as written, its position, and the scope the header was
+in (the namespace of a `module private` file and the `using` namespaces
+in effect, the only scopes a generic's header can have while generics
+cannot be namespace members). Every re-parse of a header skips its
+parameter list token by token, so the instantiation paths needed no
+change.
+
+Names are resolved by `interface_resolve_bounds`, at the start of each
+drain (`generic_finish_instantiations`), for every definition whether or
+not anything instantiates it: an interface may be declared after the
+generic, or in a file imported later. The REPL drains per entry, so
+there a bound's interface is declared by the end of the entry that names
+it. Lookup order is the declaration order of
+`compiler/namespace.w`: the header's own namespace, each `using`
+namespace (two that declare the name are `ambiguous name`), then the
+name as written, which covers a qualified spelling of a namespace
+declared before or after the header.
+
+An error is reported at the bound, in the file that holds the header,
+with the source excerpt (`interface_site_enter` opens the file for it).
+
+Decided differently from the design, or left open by it:
+
+- **Resolution happens at the drain only**, not "at the first
+  instantiation": the instantiation check of unit 3 runs at the drain
+  too (see there), so nothing needs a bound earlier.
+- **A bound on an interface's own parameter is rejected** (W0455):
+  `interface sortable[T: ordered]:` would be the "interface that
+  includes another" of unit 9.
+- **A private interface cannot bound a generic.** A generic's name is
+  global, so the rule "a generic may not be more visible than its
+  bounds" also covers a `private` member of a namespace block, with the
+  privacy message every other use of the name gets (W0444). The
+  `module private` case has the design's own message (W0540).
+- **The same interface twice in one bound is an error** (W0541), as a
+  duplicate requirement is.
+
+| Diagnostic | Code | Fixture |
+|---|---|---|
+| `unknown interface 'orderd'` (help: `did you mean 'ordered'?`) | W0458 | `bounded_generic_unknown_error_fixture.w`, `bounded_generic_unknown_struct_error_fixture.w`, `bounded_generic_unknown_enum_error_fixture.w` |
+| `'point' is not an interface` | W0459 | `bounded_generic_not_interface_error_fixture.w`, `bounded_generic_not_interface_generic_error_fixture.w` |
+| `exported generic 'bm_once' is bounded by 'bm_detail', which is private to module 'tests.bounded_generic_module'` | W0540 | `bounded_generic_module_error_fixture.w` |
+| `the bound of 'T' repeats 'ordered'` | W0541 | `bounded_generic_repeat_error_fixture.w` |
+| `the bound of 'T' needs an interface name, found ']'`, `the bound of 'T' needs a name after 'geo.'` | W0541 | `interface_codes_test` (the parser-generator grammar, which parses every tracked file, has no rule for a bound without a name) |
+| `interface 'sortable' takes an unbounded type parameter: 'interface NAME[T]:'` | W0455 | `bounded_generic_interface_parameter_error_fixture.w` |
+| `'hidden' is private to namespace 'geo'` (the existing message) | W0444 | `bounded_generic_private_error_fixture.w`, `bounded_generic_private_using_error_fixture.w`, `bounded_generic_private_later_error_fixture.w` |
+| `ambiguous name 'shape': declared in namespaces 'a' and 'b' (qualify it)` (the existing message) | none | `bounded_generic_ambiguous_error_fixture.w` |
+
+`tests/parser_generator/w.pg` has `generic_params_opt` for definition
+headers (`generic_opt` stays the instantiation form); `wfmt` spaces a
+bound as `[K: hashable + equatable, V]` with no change of its own.
+`w symbols` does not list generic definitions, so it has nothing to
+show for a bound.
+
+Tests: `bounded_generic_test` (x86, x64, `--streaming`,
+`--ast-required`, `check`), the `bounded_generic_*` fixtures of
+`interface_error_test`, `interface_codes_test`, `repl_interface_test`.
 
 ## Dynamic dispatch (unit 8)
 

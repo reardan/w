@@ -294,6 +294,7 @@ int interface_declaration():
 	int params = cast(int, malloc(generic_max_params * __word_size__))
 	int n = generic_parse_param_names(params)
 	if (n != 1): error3(c"interface '", name, c"' takes exactly one type parameter: 'interface NAME[T]:'")
+	if (generic_parsed_bounds != 0): error3(c"interface '", name, c"' takes an unbounded type parameter: 'interface NAME[T]:'")
 	if (peek(c":") == 0): expect(c":")
 	int def = generic_def_add(name, 2, strclone(filename), offset, line - 1, column - 1, n, params)
 	interface_record* rec = new interface_record
@@ -322,3 +323,168 @@ int interface_declaration():
 	free(args)
 	defhash_note(name, c"interface", rec.file_index, line, column, start, token_start_offset)
 	return 1
+
+
+############################ bounds ############################
+
+# The tokenizer's position, swapped for a diagnostic at a recorded place
+# of a file that may not be the current one: the use site of an
+# instantiation, a bound in a header. The place's file is opened for the
+# source excerpt.
+struct interface_site:
+	char* filename
+	int file
+	int byte_offset
+	int line_number
+	int diag_line
+	int diag_column
+	char* token
+	int opened
+
+
+# line and column are 1-based; text is what the excerpt underlines.
+void interface_site_enter(interface_site* site, char* path, int line, int column, char* text):
+	site.filename = filename
+	site.file = file
+	site.byte_offset = byte_offset
+	site.line_number = line_number
+	site.diag_line = diag_token_line
+	site.diag_column = diag_token_column
+	site.token = token
+	site.opened = 0 - 1
+	line_number = line - 1
+	diag_token_line = line
+	diag_token_column = column
+	if (repl_recovery):
+		# error() jumps back and the entry's tokenizer lexes on: the
+		# token buffer stays, and no descriptor is opened that nothing
+		# would close. The next entry sets filename and file again.
+		if (strcmp(path, filename) != 0):
+			filename = path
+			file = 0 - 1
+		return
+	filename = path
+	file = open(path, 0, 511)
+	if (file >= 0): getchar_reset(file)
+	site.opened = file
+	byte_offset = 0
+	token = text
+
+
+void interface_site_leave(interface_site* site):
+	if (site.opened >= 0): close(site.opened)
+	filename = site.filename
+	file = site.file
+	byte_offset = site.byte_offset
+	line_number = site.line_number
+	diag_token_line = site.diag_line
+	diag_token_column = site.diag_column
+	token = site.token
+
+
+# The k-th qualified name a bound's spelling can mean from its header:
+# the member of the header's own namespace (a 'module private' file's),
+# then of each 'using' namespace, then the name as written. 0 past the
+# last. The caller frees it.
+char* interface_bound_candidate(generic_bound_record* bound, int k):
+	if (bound.scope != 0):
+		if (k == 0): return strclone(ns_join_n(bound.scope, strlen(bound.scope), bound.name))
+		k = k - 1
+	if (k < bound.using_count):
+		char* space = cast(char*, load_ptr(bound.using_names + k * __word_size__))
+		return strclone(ns_join_n(space, strlen(space), bound.name))
+	if (k == bound.using_count): return strclone(bound.name)
+	return 0
+
+
+# The interface a bound names, or -1. Two 'using' namespaces that both
+# declare the name are ambiguous, as for every other name
+# (compiler/namespace.w, ns_resolve).
+int interface_bound_lookup(generic_bound_record* bound):
+	int first_using = 0
+	if (bound.scope != 0): first_using = 1
+	int found = 0 - 1
+	int found_at = 0
+	int k = 0
+	char* candidate = interface_bound_candidate(bound, k)
+	while (candidate != 0):
+		int index = interface_lookup(candidate)
+		free(candidate)
+		if (index >= 0):
+			int from_using = (k >= first_using) && (k < first_using + bound.using_count)
+			if (found < 0):
+				found = index
+				found_at = k
+				if (from_using == 0): return found
+			else if (from_using && (index != found)):
+				ns_ambiguous_error(bound.name, cast(char*, load_ptr(bound.using_names + (found_at - first_using) * __word_size__)), cast(char*, load_ptr(bound.using_names + (k - first_using) * __word_size__)))
+			else: return found
+		k = k + 1
+		candidate = interface_bound_candidate(bound, k)
+	return found
+
+
+# 1 when the bound's name is some other declaration: a type, a symbol or
+# a generic.
+int interface_bound_declared(generic_bound_record* bound):
+	int declared = 0
+	int k = 0
+	char* candidate = interface_bound_candidate(bound, k)
+	while (candidate != 0):
+		if ((type_lookup_exact(candidate) >= 0) || (sym_lookup_quiet(candidate) >= 0)): declared = 1
+		if ((generic_def_lookup(candidate, 0) >= 0) || (generic_def_lookup(candidate, 1) >= 0)): declared = 1
+		free(candidate)
+		k = k + 1
+		candidate = interface_bound_candidate(bound, k)
+	return declared
+
+
+# "generic 'largest'" or "generic struct 'heap'" (a generic enum is a
+# struct here too). The caller frees it.
+char* interface_generic_label(int def):
+	char* lead = c"generic '"
+	if (generic_def_kind(def) == 1): lead = c"generic struct '"
+	char* open = strjoin(lead, generic_def_name(def))
+	char* label = strjoin(open, c"'")
+	free(open)
+	return label
+
+
+# Resolve the names in the bounds of definition def, at the drain: every
+# interface is declared by then. An error is reported at the bound.
+void interface_resolve_bounds(int def):
+	if (generic_defs[def].bounds_resolved): return
+	generic_defs[def].bounds_resolved = 1
+	generic_bound_record* bound = generic_def_bounds(def)
+	while (bound != 0):
+		interface_site site
+		interface_site_enter(&site, generic_def_file(def), bound.line, bound.column, bound.name)
+		int index = interface_bound_lookup(bound)
+		if (index < 0):
+			if (interface_bound_declared(bound)): error3(c"'", bound.name, c"' is not an interface")
+			diag_suggest_begin(bound.name)
+			for i in range(interface_count()): diag_suggest_consider(interface_name(i))
+			diag_suggest_finish()
+			error3(c"unknown interface '", bound.name, c"'")
+		# A generic's name is global, so its bounds must be visible from
+		# the global scope: a generic may not be more visible than the
+		# interfaces it is bounded by.
+		char* qualified = interface_name(index)
+		int[3] ns_saved
+		ns_scope_hide(&ns_saved)
+		char* owner = ns_private_owner(qualified)
+		ns_scope_restore(&ns_saved)
+		if (owner != 0):
+			char* member = qualified + strlen(owner) + 1
+			if (ns_is_module(owner)):
+				diag_part(c"exported generic '")
+				diag_part(generic_def_name(def))
+				diag_part(c"' is bounded by '")
+				diag_part(member)
+				error3(c"', which is private to module '", owner, c"'")
+			diag_part(c"'")
+			diag_part(member)
+			error3(c"' is private to namespace '", owner, c"'")
+		bound.interface = index
+		interface_site_leave(&site)
+		bound = bound.next
