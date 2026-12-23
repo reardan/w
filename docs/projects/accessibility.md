@@ -48,14 +48,16 @@ bridge have no new native library dependency.
    independently. Close restores the content view's previous accessibility
    children and element flag.
 
-All bridge operations run on the AppKit main thread. One publication replaces
-the complete native tree; publish only on semantic changes, not every frame.
+All bridge operations run on the AppKit main thread. One publication describes
+the complete tree; publish only on semantic changes, not every frame. A node
+keeps its native object while its ID keeps its role, so VoiceOver's cursor stays
+where it is, and only what changed is announced: layout, value, title, caret and
+selection, focus, live regions and `ui_access_announce` text.
 Native actions are bounded to 64 queued requests and the configured value byte
 limit. Old queued requests are discarded on publication. Objects retained by
-assistive clients from an old tree lose their bridge reference, so their actions
-cannot accidentally target a reused ID. A failed staged publication leaves the
-previous native tree installed. IDs should remain stable in the application,
-but native object identity is replaced in this initial adapter.
+assistive clients lose their bridge reference when their node goes away or its
+ID changes role, so their actions cannot target a reused ID. A failed staged
+publication leaves the previous native tree installed.
 
 Roles, labels, help, values (including embedded NUL), heading levels, selected,
 expanded, checked, enabled and focused state reach AppKit. Disabled and hidden
@@ -64,9 +66,13 @@ coordinates relative to the content view, converted to screen coordinates at
 query time; moving the window does not require republishing bounds. Press,
 toggle, focus and value requests enter the queue and are revalidated by
 `ui_access_dispatch`. Layout and focus changes emit native notifications.
-Text range navigation, the snapshot's caret and selection (published by the
-other bridges), table cell relations, incremental updates, and native object
-identity preservation remain follow-ups. Document and list
+Textboxes answer AppKit's text attributes: selected text and range, insertion
+point line, line and character ranges, visible range, and, when the snapshot has
+glyph boxes, the frame of a range and the character at a point. Setting the
+selected range queues `UI_ACCESS_SET_SELECTION`. `UI_ACCESS_MULTILINE` makes a
+textbox a text area. Lines are the value's newline-separated lines, not wrapped
+rows. Table cell relations, text attributes and IME composition remain
+follow-ups. Document and list
 item roles currently map to AppKit groups. Readonly text remains queryable while
 value writes are rejected.
 

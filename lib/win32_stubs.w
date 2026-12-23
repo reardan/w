@@ -18,7 +18,7 @@ int win_crash_filter_install(int handler):
 
 
 # Win32 API surface used by the os_windows()-guarded paths in shared
-# modules (lib/process.w's CreateProcessA spawning, tools/wexec.w's
+# modules (lib/process.w's spawning, tools/wexec.w's
 # FindFirstFileA directory walk). Those paths never run on this target;
 # the stubs only keep the modules linkable -- the mirror image of the
 # Unix-primitive stubs at the bottom of lib/__arch__/win64/syscalls.w.
@@ -45,6 +45,34 @@ int SetHandleInformation(int handle, int mask, int flags):
 
 
 int CreateProcessA(char* app, char* cmdline, int proc_attr, int thread_attr, int inherit_handles, int flags, int env, char* dir, char* startup_info, char* proc_info):
+	return 0
+
+
+int win_has_console():
+	return 0
+
+
+int win_attach_parent_console():
+	return 0
+
+
+int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flags, char* startup_info, char* process_info, int* job):
+	return 0
+
+
+int win_rename_new(char* oldpath, char* newpath):
+	return -38
+
+
+int win_job_kill(int job):
+	return -1
+
+
+int LoadLibraryA(char* name):
+	return 0
+
+
+int GetProcAddress(int module, char* name):
 	return 0
 
 

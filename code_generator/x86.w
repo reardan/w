@@ -3394,12 +3394,23 @@ void jmp_int32(int v):
 # instruction stream behind an unconditional jump — byte-identical to the
 # classic jmp_int32 + be_branch_patch pair. On wasm code is not readable
 # memory, so the region instead redirects the emission cursor into the RW
-# data buffer (code_generator/wasm.w) and no jump exists at all. PIE
-# uses the same cursor swap so descriptor pointers can be relocated;
-# code_offset + codepos yields linear-memory addresses either way.
+# data buffer (code_generator/wasm.w) and no jump exists at all. Images
+# the loader slides (ELF PIE, every Mach-O file) use the same cursor swap
+# so descriptor pointers can be relocated; code_offset + codepos yields
+# data addresses either way. In-process code runs at its final address,
+# so its blobs stay in the instruction stream.
+
+# 1 when the output is loaded at an address unknown at compile time.
+int be_image_slides():
+	return elf_pie || macho_image
+
+
+int be_blob_in_data():
+	return (target_isa == 2) || be_image_slides()
+
 
 int be_blob_begin():
-	if ((target_isa == 2) || elf_pie):
+	if (be_blob_in_data()):
 		be_notes_reset()
 		wasm_blob_begin()
 		return 0
@@ -3407,15 +3418,15 @@ int be_blob_begin():
 	return codepos
 
 
-# A pointer word inside a descriptor blob. PIE blobs live in data;
+# A pointer word inside a descriptor blob. Slid images' blobs live in data;
 # ordinary integers (lengths, kinds, offsets) must never be rebased.
 void be_blob_pointer(int v):
-	if (elf_pie && (v != 0)): rebase_note(code_offset + codepos)
+	if (be_image_slides() && (v != 0)): rebase_note(code_offset + codepos)
 	emit_target_word(v)
 
 
 void be_blob_end(int p):
-	if ((target_isa == 2) || elf_pie):
+	if (be_blob_in_data()):
 		wasm_blob_end()
 		be_notes_reset()
 	else:

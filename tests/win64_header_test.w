@@ -137,6 +137,18 @@ void test_pe_signature():
 	asserts(c"machine is x86-64", wxs_u16(pe + 4) == 34404)
 
 
+# The optional header's subsystem: console (3) by default, GUI (2) with
+# --subsystem=windows, read from a second image of the same program.
+void test_subsystem():
+	asserts(c"console subsystem by default", wxs_u16(wxs_opt_off() + 68) == 3)
+	int fd = open(c"bin/win64_header_gui.exe", 0, 0)
+	asserts(c"GUI PE opened", fd >= 0)
+	char[1024] head
+	assert_equal(1024, read(fd, &head[0], 1024))
+	close(fd)
+	assert_equal(2, head[load_int32(&head[60]) + 24 + 68])
+
+
 void test_two_sections():
 	assert_equal(2, wxs_section_count())
 

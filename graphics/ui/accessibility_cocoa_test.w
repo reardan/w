@@ -22,6 +22,11 @@ int main():
 	button.states = UI_ACCESS_FOCUSABLE
 	button.actions = UI_ACCESS_ACTIVATE | UI_ACCESS_FOCUS
 	ui_access_set_text(tree, 2, UI_ACCESS_NAME, c"Open", 4)
+	ui_access_node* area = ui_access_add(tree, 3, 1, UI_ACCESS_TEXTBOX, ui_rect_new(10.0, 50.0, 200.0, 100.0))
+	area.states = UI_ACCESS_FOCUSABLE | UI_ACCESS_MULTILINE
+	area.actions = UI_ACCESS_FOCUS | UI_ACCESS_SET_SELECTION
+	ui_access_set_text(tree, 3, UI_ACCESS_VALUE, c"one\ntwo", 7)
+	ui_access_set_selection(tree, 3, 5, 5)
 	tree.focused_id = 2
 	assert_equal(1, ui_access_cocoa_publish(bridge, tree))
 	int roots = objc_msg0(view, sel_registerName(c"accessibilityChildren"))
@@ -30,6 +35,9 @@ int main():
 	int children = objc_msg0(root, sel_registerName(c"accessibilityChildren"))
 	int native_button = objc_msg1(children, sel_registerName(c"objectAtIndex:"), 0)
 	assert_equal(1, objc_msg0(native_button, sel_registerName(c"accessibilityPerformPress")) & 255)
+	int native_area = objc_msg1(children, sel_registerName(c"objectAtIndex:"), 1)
+	assert_equal(7, objc_msg0(native_area, sel_registerName(c"accessibilityNumberOfCharacters")))
+	assert_equal(1, objc_msg0(native_area, sel_registerName(c"accessibilityInsertionPointLineNumber")))
 	int[3] event
 	assert_equal(1, w_access_next(bridge, &event[0], 0, 0))
 	assert_equal(2, event[0])

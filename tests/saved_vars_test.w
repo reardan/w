@@ -1,4 +1,4 @@
-# wbuild: x64
+# wbuild: x64 arch=arm64_darwin
 # lib/saved_vars.w (docs/projects/scripting.md S2): the host-side store,
 # the layout-tolerant restore and file persistence.
 import lib.testing
@@ -97,3 +97,6 @@ void test_file_round_trip():
 	assert_strings_equal(c"[1,2,3]", saved_vars_get(c"sv_file_b"))
 	unlink(path)
 	assert_equal(0, saved_vars_read_file(path))
+
+# wbuild: target=saved_vars_darwin_test tag=tests_darwin dep=saved_vars_test_darwin
+# wbuild: step="bin/saved_vars_test_darwin" expect_stdout="All tests passed"

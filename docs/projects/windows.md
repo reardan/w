@@ -157,10 +157,38 @@ mapping exists:
   register argument into both its GP and xmm register, so float32
   arguments pass correctly. Both live in executable pages that are only
   writable while a thunk is being written.
-- Primitives with no win64 implementation yet (fork/execve/wait4,
-  poll, ioctl, signals, getdents, ...) return -1 so modules that merely
-  mention them still compile. Sockets are deliberately absent: `lib/net.w`
-  does not compile on win64.
+- Failing file calls return the negated Linux errno for the Win32 error
+  (`win_errno`), so `-ENOENT` checks work unchanged. Files are opened
+  with delete sharing, `rename` replaces its target, `O_EXCL` and
+  `O_APPEND` are honored, and `read` returns 0 once a pipe's writers are
+  gone.
+- `statx` fills the fields `lib/stat.w` reads from
+  `GetFileInformationByHandle`. Mode bits are synthesized: the read-only
+  attribute clears the write bits (`chmod` sets it from the owner-write
+  bit), and `.exe`/`.com`/`.bat`/`.cmd` files and directories are
+  executable.
+- `sys_flock` locks one byte far past the data with `LockFileEx`, the
+  same byte `lib/fs.w` uses. `sys_poll` scans sockets and pipes with a
+  millisecond sleep between passes.
+- `lib/net.w` runs over Winsock (`lib/__arch__/win64/sockets.w`, which
+  also installs the hooks that let `close`, `read`, `write`, `sys_poll`
+  and `sys_fcntl` take sockets). `AF_UNIX` streams need Windows 10 1803;
+  there are no peer credentials, and `socket_pair` is a loopback TCP
+  pair.
+- `lib/process.w` spawns through `CreateProcessW` with the caller's
+  environment, quotes arguments by the `CommandLineToArgvW` rules (which
+  `_win_start` also parses), gives a `new_group` child a job object so
+  `process_kill_group` reaches its descendants, and opens no console
+  window for the children of a program without a console.
+- `lib/pty.w` sessions are pseudoconsoles (Windows 10 1809).
+- Primitives with no win64 implementation (fork/execve/wait4, ioctl,
+  signals, getdents, ...) return -1 so modules that merely mention them
+  still compile.
+
+`--subsystem=windows` marks the executable as a GUI program, which
+Windows starts without a console window. Such a program can call
+`win_attach_parent_console()` before printing to the terminal it was
+started from.
 
 The asm stubs with no syscall instructions (`get_context`,
 `store_context`, `repl_setjmp`, `repl_longjmp`, `gen_switch`) are shared
@@ -228,8 +256,7 @@ not emitted on win64.
   Stage A.)
 - **CodeView/PDB debug info** for native debuggers (the runtime's own
   traces already symbolize through the embedded ELF tables).
-- **Threads, sockets, process spawning** over WinAPI
-  (`CreateThread`, Winsock, `CreateProcessA`).
+- **Threads** over WinAPI (`CreateThread`).
 - **UTF-8 paths and long paths**: the win64 runtime's file, directory,
   working-directory, argv and environment calls go through the wide
   (UTF-16) Win32 API, converting with `MultiByteToWideChar` /
@@ -267,7 +294,5 @@ not emitted on win64.
   Windows hosts that bind strictly (it runs under Wine); a cold
   bootstrap on such a host needs a seed released after the fix.
   Known limits: `process_run` on Windows writes stdin up front (a child
-  that fills its output pipes before reading a >4KB stdin can deadlock)
-  and `spawn_options.env` is ignored by `CreateProcessA` (child inherits
-  the parent environment).
-  Outstanding: `lib/testing.w` ELF introspection, sockets, signals.
+  that fills its output pipes before reading a >4KB stdin can deadlock).
+  Outstanding: `lib/testing.w` ELF introspection, signals.

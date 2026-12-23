@@ -74,14 +74,25 @@ type gl_fn_ifff = fn(int, float32, float32, float32) -> int
 type gl_fn_iffff = fn(int, float32, float32, float32, float32) -> int
 
 
+# wglGetProcAddress reports failure as 0 and, on some drivers, as 1, 2, 3
+# or -1.
+int gl_win_missing(int sym):
+	return (sym >= -1) && (sym <= 3)
+
+
+# Whether the current context has shaders and vertex arrays.
+int gl_win_modern():
+	if (gl_win_missing(wglGetProcAddress(c"glCreateShader"))): return 0
+	return gl_win_missing(wglGetProcAddress(c"glBindVertexArray")) == 0
+
+
 # The W-callable trampoline for a GL 2+ entry point, created on first use
-# and cached in *slot. wglGetProcAddress reports failure as 0 and, on
-# some drivers, as 1, 2, 3 or -1.
+# and cached in *slot.
 int gl_win_proc(int* slot, char* name, int nargs):
 	if (*slot != 0):
 		return *slot
 	int sym = wglGetProcAddress(name)
-	if ((sym >= -1) && (sym <= 3)):
+	if (gl_win_missing(sym)):
 		print_error(c"graphics.gl: OpenGL entry point unavailable (no current context, or too old a driver): ")
 		print_error(name)
 		print_error(c"\n")

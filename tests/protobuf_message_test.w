@@ -1,4 +1,4 @@
-# wbuild: x64 arch=wasm expect_stdout="protobuf message tests OK"
+# wbuild: x64 arch=wasm arch=arm64_darwin expect_stdout="protobuf message tests OK"
 /*
 The 'message' declaration and the to_proto/from_proto/proto_descriptor
 builtins (grammar/protobuf_builtin.w; issue #16 stage 3,
@@ -377,3 +377,6 @@ int main():
 	test_empty_message()
 	println(c"protobuf message tests OK")
 	return 0
+
+# wbuild: target=protobuf_message_darwin_test tag=tests_darwin dep=protobuf_message_test_darwin
+# wbuild: step="bin/protobuf_message_test_darwin" expect_stdout="protobuf message tests OK"

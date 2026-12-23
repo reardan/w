@@ -20,16 +20,8 @@
 #   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, followed by a
 #   flush of the replaced file (FS_NATIVE_PUBLISH_SYNCS_DIR is 0).
 
-# CreateFileW, DeleteFileW and MultiByteToWideChar come from the win64
-# runtime (lib/__arch__/win64/syscalls.w), which every program imports.
-c_lib "kernel32.dll"
-extern int MoveFileExW(char* oldpath, char* newpath, int flags)
-extern int GetFileAttributesW(char* path)
-extern int GetFileInformationByHandle(int handle, char* info)
-extern int GetFileType(int handle)
-extern int LockFileEx(int handle, int flags, int reserved, int length_low, int length_high, char* overlapped)
-extern int UnlockFileEx(int handle, int reserved, int length_low, int length_high, char* overlapped)
-
+# The kernel32 calls come from the win64 runtime
+# (lib/__arch__/win64/syscalls.w), which every program imports.
 c_lib "ntdll.dll"
 extern int NtCreateFile(int* handle, int access, char* attributes, char* status_block, int allocation_size, int file_attributes, int share, int disposition, int options, int ea_buffer, int ea_length)
 extern int NtSetInformationFile(int handle, char* status_block, char* information, int length, int information_class)
