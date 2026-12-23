@@ -286,13 +286,13 @@ void emit_utf8_string_descriptor(int i):
 			emit_int32(i + 1)
 			data_address = code_offset + codepos
 			emit(i + 1, token)
-		int desc = emit_data_zeros(2 * word_size)
+		# Only the slot below reaches this descriptor: it goes with the
+		# function, and its pointer into the function's own text does not
+		# keep the function (code_generator/reloc.w)
+		int desc = reloc_data_reserve(2 * word_size, reloc_data_unnamed)
 		save_i(data + desc - data_offset, data_address, word_size)
 		save_i(data + desc - data_offset + word_size, i, word_size)
 		rebase_note(desc)
-		# Only the slot below reaches this descriptor, so its pointer
-		# into the function's own text does not keep the function
-		if (reloc_mode): reloc_note_private_cell(desc)
 		be_addr_slot_emit()
 		be_addr_slot_write(codepos - 4, desc)
 		return

@@ -24,11 +24,14 @@ While reloc_mode is set, the emitter records exactly that:
                     itself (an x86 string descriptor's data pointer, a
                     descriptor blob's pointer words)
   cells     pointer cells in the data segment are already recorded in the
-            rebase table (rebase_note, code_generator/code_emitter.w);
-            the ones that belong to one function (a string literal's
-            descriptor, which only the slot emitted right after it
-            reaches) are listed here with their extent, so they do not
-            keep that function alive.
+            rebase table (rebase_note, code_generator/code_emitter.w).
+  data      the byte range of each object in the data segment that
+            nothing reaches but through its own address: a global
+            variable's storage, a string literal's descriptor
+            (reloc_data_reserve). The rest of the data segment --
+            descriptor blobs, imported objects, a static library's
+            data -- is a "gap" like the code's: never dropped, and
+            what its cells point at stays.
 
 A site records only its position: its target is read back from the
 finished bytes, after every backpatch chain has been resolved, so the
@@ -95,11 +98,26 @@ int reloc_extent_capacity
 int reloc_extent_open
 int reloc_extent_nested
 
-# Data cells private to one extent, 2 words each: the cell's vaddr and
-# the extent's index. Ascending by vaddr (the data cursor only grows).
-char* reloc_private_cells
-int reloc_private_count
-int reloc_private_capacity
+# Data extents (unit C3b), 3 words each: start, end (data buffer offsets)
+# and the symbol table offset of the global whose storage it is. Ascending:
+# the data cursor only grows.
+const int reloc_data_unnamed = -1   # a string literal's descriptor
+const int reloc_data_pad = -2       # selfcheck padding: always dropped
+char* reloc_data_extents
+int reloc_data_count
+int reloc_data_capacity
+# Set when data was placed whose references are not all recorded (a
+# static library's image, code_generator/static_link.w): the data
+# segment then stays as it was emitted.
+int reloc_data_fixed
+
+# Pointer cells that hold a global's address plus a constant
+# ('&table + 16', '&record - 8' in a global initialiser), 2 words each:
+# the cell's vaddr and the constant. Such a cell refers to the global,
+# wherever the sum itself points.
+char* reloc_cell_addends
+int reloc_cell_addend_count
+int reloc_cell_addend_capacity
 
 # Symbols that must stay whatever reaches them ('export', '@used'): symbol
 # table offsets.
@@ -124,6 +142,9 @@ int reloc_suspended
 int reloc_functions_kept
 int reloc_functions_dropped
 int reloc_bytes_dropped
+int reloc_data_kept
+int reloc_data_dropped
+int reloc_data_bytes_dropped
 
 
 void reloc_reset():
@@ -131,6 +152,9 @@ void reloc_reset():
 	reloc_functions_kept = 0
 	reloc_functions_dropped = 0
 	reloc_bytes_dropped = 0
+	reloc_data_kept = 0
+	reloc_data_dropped = 0
+	reloc_data_bytes_dropped = 0
 	reloc_selfcheck = 0
 	reloc_dce = 0
 	reloc_dce_disabled = 0
@@ -140,7 +164,9 @@ void reloc_reset():
 	reloc_extent_count = 0
 	reloc_extent_open = -1
 	reloc_extent_nested = 0
-	reloc_private_count = 0
+	reloc_data_count = 0
+	reloc_data_fixed = 0
+	reloc_cell_addend_count = 0
 	reloc_root_count = 0
 	reloc_suspended = 0
 	reloc_pad_bytes = 0
@@ -268,22 +294,58 @@ void reloc_keep_alignment():
 	reloc_extent_set(reloc_extent_open, 2, reloc_extent_field(reloc_extent_open, 2) | reloc_extent_aligned)
 
 
-# The pointer cell at vaddr in the data segment belongs to the function
-# being emitted: nothing but that function's own code reads it.
-void reloc_note_private_cell(int vaddr):
-	if (reloc_extent_open < 0): return
-	if (reloc_private_count * 2 + 2 > reloc_private_capacity):
-		int grown = reloc_private_capacity * 2
+int reloc_data_field(int index, int field):
+	return load_int32(reloc_data_extents + (index * 3 + field) * 4)
+
+
+void reloc_data_add(int start, int end, int symbol):
+	if (reloc_data_count * 3 + 3 > reloc_data_capacity):
+		int grown = reloc_data_capacity * 2
 		if (grown < 1024): grown = 1024
-		reloc_private_cells = realloc(reloc_private_cells, reloc_private_capacity * 4, grown * 4)
-		reloc_private_capacity = grown
-	save_int32(reloc_private_cells + reloc_private_count * 8, vaddr)
-	save_int32(reloc_private_cells + reloc_private_count * 8 + 4, reloc_extent_open)
-	reloc_private_count = reloc_private_count + 1
+		reloc_data_extents = realloc(reloc_data_extents, reloc_data_capacity * 4, grown * 4)
+		reloc_data_capacity = grown
+	save_int32(reloc_data_extents + reloc_data_count * 12, start)
+	save_int32(reloc_data_extents + reloc_data_count * 12 + 4, end)
+	save_int32(reloc_data_extents + reloc_data_count * 12 + 8, symbol)
+	reloc_data_count = reloc_data_count + 1
 
 
-# The function (or the code a data symbol's storage sits in) at symbol
-# table offset symbol must stay in the image: 'export', '@used'.
+# Reserve bytes zeroed bytes in the data segment for one object that the
+# program reaches only through this address: the storage of the global at
+# symbol table offset symbol, or (reloc_data_unnamed) a string literal's
+# descriptor. Returns its vaddr, as emit_data_zeros does. The layout pass
+# drops the object when nothing kept refers to it.
+#
+# --reloc-selfcheck puts padding in front of each one, a multiple of 16
+# bytes that differs from one object to the next, which the pass takes
+# out again: an address into the data segment that no record covers
+# keeps its padded value and shows up as a difference.
+int reloc_data_reserve(int bytes, int symbol):
+	if ((reloc_mode == 0) || reloc_data_fixed): return emit_data_zeros(bytes)
+	if (reloc_selfcheck):
+		int pad = datapos
+		emit_data_zeros(16 + ((reloc_data_count & 3) << 4))
+		reloc_data_add(pad, datapos, reloc_data_pad)
+	int vaddr = emit_data_zeros(bytes)
+	reloc_data_add(vaddr - data_offset, datapos, symbol)
+	return vaddr
+
+
+# The pointer cell at vaddr in the data segment holds the address of a
+# global plus addend.
+void reloc_note_cell_addend(int vaddr, int addend):
+	if (reloc_cell_addend_count * 2 + 2 > reloc_cell_addend_capacity):
+		int grown = reloc_cell_addend_capacity * 2
+		if (grown < 64): grown = 64
+		reloc_cell_addends = realloc(reloc_cell_addends, reloc_cell_addend_capacity * 4, grown * 4)
+		reloc_cell_addend_capacity = grown
+	save_int32(reloc_cell_addends + reloc_cell_addend_count * 8, vaddr)
+	save_int32(reloc_cell_addends + reloc_cell_addend_count * 8 + 4, addend)
+	reloc_cell_addend_count = reloc_cell_addend_count + 1
+
+
+# The function or the global at symbol table offset symbol must stay in
+# the image: 'export', '@used'.
 void reloc_note_root(int symbol):
 	if (reloc_root_count >= reloc_root_capacity):
 		int grown = reloc_root_capacity * 2

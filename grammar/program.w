@@ -671,7 +671,8 @@ void incomplete_global_note(int t, int type):
 void incomplete_global_move(int t, int type, int old):
 	int bytes = global_storage_size(type)
 	if (bytes <= word_size): return;
-	int moved = emit_data_zeros(bytes)
+	# The word reserved first is left with nothing referring to it
+	int moved = reloc_data_reserve(bytes, t)
 	emit_data_global_storage(type, moved)
 	sym_set_value_at(t, moved)
 	for i in range(incomplete_global_slots.length):
@@ -719,7 +720,7 @@ void define_global_variable(int current_symbol, int decl_type):
 	# Reserve the whole record up front so the symbol's address is the data
 	# segment vaddr of its first byte, then fill in the fields.
 	int bytes = global_storage_size(decl_type)
-	int base_vaddr = emit_data_zeros(bytes)
+	int base_vaddr = reloc_data_reserve(bytes, current_symbol)
 	sym_define_global_at(current_symbol, base_vaddr)
 	emit_data_global_storage(decl_type, base_vaddr)
 
@@ -841,6 +842,7 @@ void global_address_finish():
 					error3(c"'&' in a global initializer needs a global variable, got '", name, c"'")
 				global_address_note_extern(global_address_cells[i], t)
 				global_address_store(global_address_cells[i], global_address_of(t) + global_address_offsets[i] - 1)
+				if (reloc_mode && (global_address_offsets[i] != 1)): reloc_note_cell_addend(global_address_cells[i], global_address_offsets[i] - 1)
 				continue
 			if ((t < 0) || (load_int(table + t + 10) != 2)):
 				error3(c"function '", name, c"' used in a global initializer is never defined")
@@ -917,6 +919,8 @@ void global_address_form(char* name, int cell):
 		free(target)
 		global_address_note_extern(cell, t)
 		value = value + offset
+		# The cell refers to the global, wherever the sum points (reloc.w)
+		if (reloc_mode && (offset != 0)): reloc_note_cell_addend(cell, offset)
 	else if ((token[0] == 'c') && (token[1] == '"')):
 		int length = process_prefixed_string_literal()
 		retained_initializer_note(name, retained_initializer_string, 0, -1, token, length)

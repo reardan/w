@@ -1,8 +1,9 @@
 # Relocation records and dead-function elimination
 
 Status: units C2 and C3 of [rust_gap_plan.md](rust_gap_plan.md)
-(Workstream C, issue #939), both implemented. x86 and x64 Linux
-executables only; the other targets are listed under
+(Workstream C, issue #939), both implemented, and the follow-up unit
+C3b ([dead-data elimination](#dead-data-elimination-c3b)). x86 and x64
+Linux executables only; the other targets are listed under
 [Follow-ups](#follow-ups).
 
 W's emitter writes each function into one code buffer as it is parsed and
@@ -99,13 +100,16 @@ backpatch chain (the address of the previous such cell) instead of a
 displacement. The pass recognises it because the decoded target falls
 outside the text, and maps the link as an address.
 
-**Private data cells.** Pointer cells in the data segment are already in
-the rebase table (`rebase_note`), which is filled on x86 as well. A cell
-that belongs to one function (the descriptor of a string literal on x64,
-which only the slot emitted right after it reaches) is also listed with
-its extent, so that it does not count as a reference that keeps the
-function alive. Every other data cell that points into the text is a
-root.
+**Data cells and data extents.** Pointer cells in the data segment are
+already in the rebase table (`rebase_note`), which is filled on x86 as
+well. The byte range of each object in the data segment that the
+program reaches only through its own address is recorded too
+(`reloc_data_reserve`): a global variable's storage and, on x64, the
+descriptor of a string literal, which only the slot emitted right after
+it reaches. A pointer cell counts as a reference only while the object
+it sits in is kept, so a literal's descriptor, which points into its
+function's own text, does not keep that function alive. See
+[Dead-data elimination](#dead-data-elimination-c3b).
 
 ### The layout pass
 
@@ -182,7 +186,7 @@ The pass starts from the roots and follows the recorded sites:
 | The entry stub, the asm runtime stubs, import shims, constants, top-level literal bytes | They live in gaps. A gap is never dropped and everything it refers to is kept. |
 | `main`, `_main`, `__w_crash_install`, `__w_tls_set` | By name: the ELF finish pass looks them up after the layout (`entry_symbol`, the crash and TLS entry thunks). |
 | `export` functions and `@used` functions | `reloc_note_root`, from `grammar/program.w` and `grammar/object_attributes.w`. |
-| A function whose address is held in the data segment | Every pointer cell in data is in the rebase table. One that points into the text keeps its target, unless it is private to one function (a string literal's descriptor). Global initialisers and tables of function pointers are such cells. |
+| A function whose address is held in the data segment | Every pointer cell in data is in the rebase table. One that points into the text keeps its target while the object it sits in is itself kept (C3b): a global initialiser or a table of function pointers that something reads. Cells outside every recorded object (descriptor blobs, imported objects) always count. |
 
 From there, a kept function keeps whatever its sites refer to: the
 functions it calls, the functions whose address it takes (callbacks,
@@ -204,8 +208,9 @@ Consequences worth knowing:
   table; a function that nothing else refers to is not in it any more.
   The repository's only such lookup is the Darwin `signal_trampoline`
   stub, which this does not affect.
-- Global data and string literals of dropped functions stay in the
-  image, see [Follow-ups](#follow-ups).
+- A global only dropped functions use goes with them, and so does a
+  function whose address only a dropped global holds
+  ([Dead-data elimination](#dead-data-elimination-c3b)).
 
 ### What describes the image
 
@@ -268,15 +273,143 @@ symbol and string tables, which also list every global) and 11 K of
 data, of which 10.3 K are five zero-filled 2,064-byte `getchar` tables
 that only dropped functions use.
 
+## Dead-data elimination (C3b)
+
+The data segment is laid out again by the same pass, with the same
+shape: records written while the program compiles, a reachability walk,
+compaction, and every address that moved rewritten. It is on wherever
+dead-function elimination is on and off wherever that is off.
+
+### The records
+
+`reloc_data_reserve` (`code_generator/reloc.w`) replaces
+`emit_data_zeros` at the places that reserve an object the program
+reaches only through that object's own address:
+
+| Object | Reserved by |
+|---|---|
+| A global variable's storage, with the `{data, length}` headers of the arrays in it | `define_global_variable`, `incomplete_global_move` (`grammar/program.w`), `emit_global_declaration_ast` (`code_generator/global_ast.w`) |
+| The descriptor of a `"..."` literal on x64 (its bytes are in the text, inside the function) | `emit_utf8_string_descriptor` (`grammar/string_literal.w`) |
+
+Everything else in the data segment is a *gap*, as in the code:
+descriptor blobs (`be_blob_begin` under PIE), imported data objects and
+their placeholder space, a static library's data, the thread-local
+block and the rebase table (both appended after the pass). A gap is
+never dropped and what its pointer cells refer to is kept.
+
+The references into the data segment were already recorded for C2: the
+sites (an x86 `mov eax,imm32` holds the absolute address, an x64 slot
+the RIP-relative one, an `abs` site a word in the text) and the pointer
+cells of the rebase table. One more record was needed. A global
+initialiser may hold a global's address plus a constant (`&table + 16`,
+`&record - 8`), and the sum can point outside the global it names: one
+past its end, or into its neighbour. `reloc_note_cell_addend` records
+the constant with the cell, so the cell is read as a reference to the
+global, wherever the sum points, and is rewritten as the global's new
+address plus the same constant.
+
+### The pass
+
+1. The data segment is cut into the recorded objects and the gaps
+   between them (`rld_build_segments`), and the entries of the rebase
+   table are sorted by the segment their cell is in.
+2. Reachability is one walk over both segments' graphs. A kept code
+   segment's sites and a kept data segment's pointer cells are followed
+   alike; a target in the text keeps a function, a target in the data
+   keeps an object. The roots are the code's roots, every gap of the
+   data, and `@used` globals.
+3. Survivors keep their order. A recorded object keeps its position
+   modulo the word size, which is all the emitters ever gave it; a gap
+   keeps its position modulo 16.
+4. Sites are rewritten as before, now with data targets mapped too.
+   Pointer cells of kept data follow what they point at, the rebase
+   table follows its cells and loses the cells of dropped objects,
+   symbol values follow their globals, and the import registry follows
+   the objects the loader fills in (COPY relocations).
+5. A dropped global's symbol becomes `'X'`, as a dropped function's
+   does: it is left out of `.symtab`, and `wdbg --attach` answers
+   `unknown variable` for it.
+
+### The self-check
+
+`--reloc-selfcheck` pads the data segment as it pads the code: 16 to 64
+bytes in front of every recorded object, a different amount from one to
+the next, taken out again by the pass. Every address into the data
+segment therefore differs from the plain compile's while the program is
+emitted, and the image must still be byte-identical. That is how the
+`&record - 8` case above was found (`tests/static_data_test.w`): the
+sum pointed into the padding.
+
+What the self-check cannot see is a reference that is formed without
+any record and happens to equal the first byte after an object, since
+padding does not change which object that byte belongs to once it is
+removed. The emitters produce no such address; a global initialiser
+that does is covered by the addend record.
+
+A program that loads a W static library (`.wa`) keeps its data segment
+as emitted (`reloc_data_fixed`): the library's text refers to the
+library's data through fixups that are applied when it is loaded and
+recorded nowhere.
+
+### What changes for a program
+
+- A global nothing kept refers to is not in the image: no storage, no
+  symbol. `@used` keeps one, as it keeps a function.
+- Globals are no longer adjacent in declaration order when one between
+  them is dropped. Nothing in the tree relied on that.
+- `--dce-report` adds one line a global after the functions:
+  `dce: kept data <bytes> <name> <- <what refers to it>` or
+  `dce: dropped data <bytes> <name>`. `--stats` adds
+  `Data objects laid out: kept N, dropped M (B bytes)`, which counts
+  string-literal descriptors as well.
+
+`./wbuild dead_data_test` checks all of this against the running
+image's own symbol table, on x86, x64 and x64 `--no-pie`, with
+`--no-dce`, `-O0` and `--coverage` as the builds that must keep
+everything, and compares the image with the self-check's.
+
+### Measurements
+
+Linux, this tree, December 2026. "C3" is the tree before this unit.
+
+| Program | x86 C3 | x86 C3b | x64 C3 | x64 C3b | Data objects kept (x64) |
+|---|---|---|---|---|---|
+| hello world (`println`) | 46,512 | 41,072 | 60,304 | 45,288 | 28 of 103 |
+| hello world, `--no-crash-handler` | 21,928 | 12,304 | 27,520 | 12,328 | |
+| `tests/bench/map_ops.w` | | | 121,744 | 111,176 | 72 of 103 |
+| the REPL (`repl.w`) | 2,943,576 | 2,915,656 | 3,479,080 | 3,443,720 | 1,705 of 2,560 |
+| the compiler (`w.w`) | 3,353,036 | 3,342,256 | 3,949,840 | 3,928,280 | 1,858 of 2,525 |
+
+In hello world the five 2,064-byte `getchar` tables go (10.3 K), and
+with them and 70 other globals their symbols and names (4.9 K of
+`.symtab` and its string table). In the large programs the saving is
+mostly symbols: their data segments are small (27 K in the compiler).
+
+Self-compile cost (`./wbuild wbench_budget_test`, `bin/wv2` compiling
+`w.w` for x86): 7,742 lines per 10^9 instructions before, 7,715 after;
+allocator high-water mark 43,937 kB before, 44,006 kB after; peak
+resident set 42.1 MB before, 42.5 MB after. All inside
+`tools/wbench_budgets.txt`, which this work did not touch.
+
+The whole-tree comparison described under [The
+self-check](#the-self-check) was repeated with the data padding: every
+program under `tests/*.w`, `examples/` and `tools/` plus `repl.w` and
+`wsh.w` that compiles on its own, plainly and with `--reloc-selfcheck`,
+with and without `--no-dce`: 1,153 programs on x64 and 1,090 on x86.
+One differed on each target, `tests/static_data_test.w`, which is the
+addend case above; with the addend record it is identical too.
+
 ## Follow-ups
 
 In the order they would shrink a small program:
 
-- **Zero-filled and unreferenced data.** W has no `.bss`: zeroed globals
-  are bytes in the file. Dropping the data only dropped functions use
-  needs the same records for the data segment (extents per global,
-  the sites and cells that point into data are already known). In hello
-  world that is 10.3 K of 11 K.
+- **Zero-filled live data.** W has no `.bss`: the zeroed storage of a
+  global that is kept is bytes in the file. An array's header is not
+  zero and sits in front of its elements, so trimming trailing zeros
+  gains little; the elements would have to be laid out apart from the
+  header, at the end of the segment.
+- **Descriptor blobs and imported objects** are gaps of the data
+  segment and always kept.
 - **Symbols of unreferenced globals.** `.symtab` lists every global; in
   hello world 188 object symbols against 78 functions.
 - **The Mach-O reader in a Linux image.** `st_init_macho` and

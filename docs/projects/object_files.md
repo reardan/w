@@ -333,7 +333,7 @@ int driver_init_alias();           # a second global name, also usable from W
 | `@align(n)` | Align the function or global to `n` (a power of two up to 1 MiB); the section's alignment rises to match. |
 | `@weak` | `STB_WEAK` binding: on a definition (a function or global symbol that would otherwise be local becomes weak too; for a function that is not exported, that symbol is its W-convention entry) or on an `extern` (an undefined weak reference). |
 | `@alias("target")` | On a function prototype or a global without initializer: a second name for `target`'s definition. W code may use either name; the object gets a global symbol at the target's (an exported target's adapter). The target may be defined before or after the alias. |
-| `@used` | Keeps a function that nothing refers to. An x86 or x64 Linux executable drops unreached functions ([dead_functions.md](dead_functions.md)); `@used` makes the function a root, as `export` does. Needed for a function found only by name at run time. Objects, shared libraries and the other targets drop nothing, and a global is never dropped, so there it changes nothing. |
+| `@used` | Keeps a function or a global that nothing refers to. An x86 or x64 Linux executable drops unreached functions and the globals only they use ([dead_functions.md](dead_functions.md)); `@used` makes the function or the global a root, as `export` makes a function one. Needed for what is found only by name at run time. Objects, shared libraries and the other targets drop nothing, so there it changes nothing. |
 
 Section flags follow gcc's rules for what a section holds: functions
 give `AX`; data gives `WA`, `A` when the name contains `.rodata`, and

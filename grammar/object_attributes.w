@@ -146,6 +146,8 @@ int object_attributes_global_alias(int t, char* name, int has_initializer):
 # A global variable after its storage is reserved.
 void object_attributes_global(int t, char* name):
 	if (attribute_count == 0): return
+	# '@used': the global stays even when nothing refers to it
+	if (attribute_used && reloc_mode): reloc_note_root(t)
 	if (elf_object):
 		if (attribute_weak): object_note_weak(name)
 		if ((attribute_section != 0) || (attribute_align != 0)): object_place_global(t, attribute_section, attribute_align)

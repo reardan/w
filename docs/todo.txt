@@ -323,7 +323,18 @@ current state:
 				dead_function_test, dead_function_align_test); hello world
 				x64 220 KB -> 60 KB
 				(27 KB with --no-crash-handler); not yet: other targets,
-				objects and shared libraries, unreferenced data
+				objects and shared libraries
+			dead-data elimination (docs/projects/dead_functions.md,
+				rust_gap_plan C3b): the same pass lays the data segment
+				out again without the globals and string-literal
+				descriptors that no kept function and no kept pointer cell
+				refers to (per-object extents from reloc_data_reserve;
+				'&g + n' cells keep g); '@used' keeps a global;
+				--dce-report lists 'kept data' / 'dropped data',
+				--reloc-selfcheck pads between the objects too
+				(dead_data_test); hello world x64 60 KB -> 45 KB (12 KB
+				with --no-crash-handler); not yet: descriptor blobs,
+				imported objects, a .bss for zero-filled live data
 			core-dump processing (tools/wcore.w, ./wbuild wcore, issue
 				#378's tooling half): bin/wcore [--json] <core> [<binary>]
 				reads a Linux ET_CORE dump of a W x86/x86-64 binary (word

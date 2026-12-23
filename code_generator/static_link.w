@@ -2,6 +2,7 @@
 # relocation records, and makes only the exported ABI adapters visible.
 import code_generator.code_emitter
 import code_generator.dynamic_registry
+import code_generator.reloc
 import lib.lib
 import structures.string
 
@@ -116,6 +117,9 @@ int static_link_load(char* path):
 	static_link_word(bytes, size, &cursor, path)
 	if ((text_size > size - cursor) || (text_size < 4)): static_link_bad(path)
 	if (data_size_in > size - cursor - text_size): static_link_bad(path)
+	# The library's text refers to its data through fixups no relocation
+	# record covers: the data segment keeps its layout (reloc.w)
+	reloc_data_fixed = 1
 	while ((codepos % 16) != 0): emit_int8(0)
 	while ((datapos % 16) != 0): emit_data_zeros(1)
 	if (text_size >= data_offset - code_offset - codepos):

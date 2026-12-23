@@ -34,7 +34,7 @@ void emit_data_storage_tree_ast(global_storage_ast* node, int address):
 
 void emit_global_declaration_ast(global_declaration_ast* node):
 	if (node.split):
-		node.address = emit_data_zeros(node.size)
+		node.address = reloc_data_reserve(node.size, node.binding)
 		sym_define_global_at(node.binding, node.address)
 		emit_data_storage_tree_ast(node.storage, node.address)
 	else:
