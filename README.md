@@ -38,15 +38,17 @@ project quickly and make correct changes.
   natively on macOS (`./wbuild build_darwin` / `verify_darwin` /
   `update_darwin`).
 - **Output**: static ELF executables by default (x86 via
-  `code_generator/elf_32.w`, x86-64 via `elf_64.w`), with DWARF line-number
-  info for gdb. Programs declaring `c_lib`/`extern` get PT_INTERP/PT_DYNAMIC
+  `code_generator/elf_32.w`, x86-64 via `elf_64.w`, the latter as a
+  static PIE unless `--no-pie`), with DWARF line-number info for gdb. Programs declaring `c_lib`/`extern` get PT_INTERP/PT_DYNAMIC
   headers and eager GOT relocations for real dynamic linking against shared
   libraries such as libc (`code_generator/elf_dynamic.w`, `ffi.w`).
 - **No package manager, no services**: everything is driven by `./wbuild`,
   a W-native manifest-driven build executor.
 
-For x64 Linux PIE/ASLR output, use `./bin/wv2 x64 --pie file.w -o out`.
-Dynamic ELF output also protects its GOT with GNU RELRO. See
+x64 Linux executables are position-independent (PIE, loaded at a
+randomized address) by default; `./bin/wv2 x64 --no-pie file.w -o out`
+gives the fixed-address `ET_EXEC` image instead. Dynamic ELF output also
+protects its GOT with GNU RELRO. See
 [PIE and RELRO](docs/projects/pie_aslr.md) for scope and debugger usage.
 
 ## Build, verify, test

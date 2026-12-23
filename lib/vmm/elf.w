@@ -1,5 +1,8 @@
-# Checked loader for static little-endian x86-64 ET_EXEC files.
-# No dynamic loader, relocations, interpreter, or host environment.
+# Checked loader for static little-endian x86-64 ET_EXEC files and static
+# position-independent (ET_DYN) ones, which the compiler emits by default.
+# No dynamic loader, relocations, interpreter, or host environment: a
+# static PIE is mapped at its link addresses (a zero load bias), where
+# its own entry stub's rebase pass adds zero to every pointer cell.
 import lib.vmm.memory
 
 
@@ -44,8 +47,9 @@ int cell_elf_load(vm_cell* cell, char* image, int length):
 	if (length < 64): return cell_fail(cell, c"truncated ELF header")
 	if (load_int32(image) != 0x464c457f): return cell_fail(cell, c"not an ELF file")
 	if (image[4] != 2 || image[5] != 1 || image[6] != 1): return cell_fail(cell, c"requires little-endian ELF64")
-	if (load_int16(image + 16) != 2 || load_int16(image + 18) != 62 || load_int32(image + 20) != 1):
-		return cell_fail(cell, c"requires a static x64 ET_EXEC image")
+	int elf_type = load_int16(image + 16)
+	if ((elf_type != 2 && elf_type != 3) || load_int16(image + 18) != 62 || load_int32(image + 20) != 1):
+		return cell_fail(cell, c"requires a static x64 ET_EXEC or static PIE image")
 	if (load_int16(image + 52) != 64 || load_int16(image + 54) != 56): return cell_fail(cell, c"invalid ELF header sizes")
 	int abi = load_int32(image + 48)
 	if (abi != 0 && abi != 0x57564d02): return cell_fail(cell, c"unsupported ELF syscall ABI")

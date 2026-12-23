@@ -803,6 +803,12 @@ int main(int argc, char** argv):
 	run_case_on(c"x64: continue to natural exit", WDBG64, FINITE_BIN64, FINITE_SRC, c"c\ndetach\n", c"process exited with code")
 
 	add_case(0, c"--no-crash-handler target: symbols and breakpoint", WDBG, c"bin/attach_target_nohandler", FIXTURE_SRC, c"b bump\nc\nbt\nkill\n", c"main (")
+	# bin/attach_target64 above is position-independent (the x64 default) and
+	# wdbg64 is given no flag for it: it reads the kind of image from the
+	# target's ELF header. The --no-pie twin proves the other direction, and
+	# the explicit --pie cases keep the flag working.
+	add_case(0, c"x64 --no-pie target: symbols and breakpoint", WDBG64, c"bin/attach_target_fixed64", FIXTURE_SRC, c"b bump\nc\nbt\nkill\n", c"main (")
+	add_case(0, c"x64 --no-pie target: global pointer evaluation", WDBG64, c"bin/attach_target_fixed64", FIXTURE_SRC, c"p attach_pair_ref.second\ndetach\n", c"attach_pair_ref.second = 5678")
 	add_case(0, c"PIE: symbols and breakpoint", WDBG64, c"bin/attach_target_pie", FIXTURE_SRC, c"b bump\nc\nbt\nkill\n", c"main (")
 	add_case(0, c"PIE: global pointer evaluation", WDBG64, c"bin/attach_target_pie", FIXTURE_SRC, c"p attach_pair_ref.second\ndetach\n", c"attach_pair_ref.second = 5678")
 	add_case(0, c"PIE: next over call", WDBG64, c"bin/attach_target_pie", FIXTURE_SRC, c"b slow_step\nc\nn\nkill\n", c"return step")

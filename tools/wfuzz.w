@@ -1,6 +1,6 @@
 # wbuild: binary=wfuzz
 # wbuild: target=wfuzz_test tag=tests dep=wfuzz data=tests/wcoverage/fuzz_target_fixture.w data=tests/wcoverage/fuzz_seeds/seed.w data=tests/wcoverage/fuzz_seeds_diff/ data=tests/wcoverage/fuzz_crash_input.w data=tests/wcoverage/fuzz_fixture.dict
-# wbuild: step="bin/wv2 --coverage tests/wcoverage/fuzz_target_fixture.w -o bin/wfuzz_fixture"
+# wbuild: step="bin/wv2 --coverage --no-pie tests/wcoverage/fuzz_target_fixture.w -o bin/wfuzz_fixture"
 # wbuild: step="rm -rf bin/wfuzz_test bin/wfuzz_test_again bin/wfuzz_test_min"
 # wbuild: step="bin/wfuzz --binary bin/wfuzz_fixture --corpus tests/wcoverage/fuzz_seeds --out bin/wfuzz_test --seed 3 --cases 400" expect_stdout="cases: 400 (" expect_stdout="coverage grew: yes" expect_stdout="crashes: 1" expect_stdout="crash status 139 SIGSEGV: 1 inputs" expect_stdout="hangs: 0" timeout=120000
 # wbuild: step="bin/wfuzz --binary bin/wfuzz_fixture --corpus tests/wcoverage/fuzz_seeds --out bin/wfuzz_test_again --seed 3 --cases 400 --fail-on-findings" expect_fail expect_stdout="crashes: 1" timeout=120000
@@ -44,7 +44,13 @@ Outcomes: exit status 0 or 1 is normal (for a compiler: compiled or
 diagnosed). Any other status, including a signal (128 + signum), is a
 crash saved to <out>/crashes/<sha256>.w with a .log next to it holding
 the status and the captured stderr; a timeout goes to <out>/hangs/.
-Crashed runs flush no counters, so they never grow the corpus.
+Crashed runs flush no counters, so they never grow the corpus. The
+captured stderr includes the target's default crash report
+(lib/crash_default.w), whose stack trace is the same on every run; its
+pc line is a run-time address, which differs from run to run for a
+position-independent target (the x64 default). wfuzz_test replays a
+seed and compares the crash logs byte for byte, so it builds its target
+with --no-pie.
 
 --diff <exe> adds a differential oracle: every case <exe> under test
 exits 0 on is also run as <diff exe> <diff args> (default: the same

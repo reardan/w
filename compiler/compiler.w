@@ -1053,6 +1053,7 @@ int link_option(char* arg, int apply):
 	# Whole-program like --safe: the pre-scan sets script_profile_mode
 	if (strcmp(arg, c"--profile=script") == 0): return 1
 	if (strcmp(arg, c"--pie") == 0): return 1
+	if (strcmp(arg, c"--no-pie") == 0): return 1
 	if (strcmp(arg, c"--shared") == 0): return 1
 	if (strcmp(arg, c"--static") == 0): return 1
 	if (strcmp(arg, c"--emit=obj") == 0): return 1
@@ -1361,7 +1362,8 @@ void help_shared_options():
 	println(c"  --c-abi               with --emit=obj --freestanding: System V entries for every function and function pointer")
 	println(c"  --shared              emit an x64/arm64 ELF shared library (export functions)")
 	println(c"  --link=<path>         link a shared library, repeatable")
-	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable")
+	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable (the x64 Linux default)")
+	println(c"  --no-pie              x64 Linux: emit a fixed-address ET_EXEC executable instead")
 	println(c"  --no-crash-handler    x86/x64 Linux: leave out the start-up handler that reports a fatal")
 	println(c"                        signal (null dereference, divide by zero, stack overflow) with a stack trace")
 	println(c"  --syscall-abi=vmcall   emit an x64 static KVM cell executable")
@@ -1845,6 +1847,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	int streaming_flag = 0
 	int unsafe_bounds_flag = 0
 	int static_flag = 0
+	int pie_flag = 0
+	int no_pie_flag = 0
 	char* ast_only_flag = 0
 	while (flag_scan < argc):
 		char** flag_arg = argv + flag_scan * __word_size__
@@ -1860,7 +1864,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		else if (arg_is_help(*flag_arg)):
 			help_link()
 			exit(0)
-		else if (strcmp(*flag_arg, c"--pie") == 0): elf_pie = 1
+		else if (strcmp(*flag_arg, c"--pie") == 0):
+			elf_pie = 1
+			pie_flag = 1
+		else if (strcmp(*flag_arg, c"--no-pie") == 0): no_pie_flag = 1
 		else if (strcmp(*flag_arg, c"--static") == 0):
 			elf_static = 1
 			elf_pie = 1
@@ -1942,6 +1949,17 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			# P2: so does the profile the optimizer reads (profile_use.w).
 			if (starts_with(*flag_arg, c"--profile-use=")): link_option(*flag_arg, 1)
 		flag_scan = flag_scan + 1
+	# An x64 Linux executable is position-independent (ET_DYN, loaded at
+	# a randomized address) unless --no-pie asks for the fixed-address
+	# ET_EXEC image. The modes that need a fixed-address image of their
+	# own (a KVM cell, a --wgrind native-checker build) keep it without
+	# the flag; every other target keeps its own default, and --no-pie
+	# is accepted there as a no-op (docs/projects/pie_aslr.md).
+	if (no_pie_flag):
+		if (pie_flag): target_option_error(c"--pie and --no-pie are mutually exclusive")
+		if (elf_shared || elf_static): target_option_error(c"--no-pie cannot be combined with --shared, --static or --emit=obj")
+		if (target_os == 4): target_option_error(c"--no-pie: Android requires a position-independent executable")
+	else if ((word_size == 8) && (target_isa == 0) && (target_os == 0) && (x64_syscall_abi == 0) && (wgrind_generate_mode == 0)): elf_pie = 1
 	if (wgrind_generate_mode):
 		if ((word_size != 8) || (target_isa != 0) || (target_os != 0)):
 			target_option_error(c"--wgrind requires the x64 Linux target")

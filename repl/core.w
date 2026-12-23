@@ -1466,13 +1466,14 @@ void repl_fault_thunk_init():
 
 # Emit an x64 thunk calling handler(sig, &uc_mcontext) with the W stack
 # convention (first argument at the highest address). The handler
-# address fits an imm32: the repl image loads in the low 2GB.
+# address is a full-width immediate: a position-independent repl image
+# (the x64 default) loads above 4GB, as lib/signal.w's thunk allows for.
 int repl_fault_emit_handler_thunk(int handler):
 	int addr = repl_fault_thunk_page + repl_fault_thunk_pos
-	/* push rdi ; lea rax,[rdx+40] ; push rax ; mov eax,imm32 */
-	repl_fault_thunk_emit(7, c"\x57\x48\x8d\x42\x28\x50\xb8")
-	save_int32(cast(char*, repl_fault_thunk_page + repl_fault_thunk_pos), handler)
-	repl_fault_thunk_pos = repl_fault_thunk_pos + 4
+	/* push rdi ; lea rax,[rdx+40] ; push rax ; movabs rax,imm64 */
+	repl_fault_thunk_emit(8, c"\x57\x48\x8d\x42\x28\x50\x48\xb8")
+	save_i(cast(char*, repl_fault_thunk_page + repl_fault_thunk_pos), handler, 8)
+	repl_fault_thunk_pos = repl_fault_thunk_pos + 8
 	/* call rax ; add rsp,16 ; ret  (returns into the restorer) */
 	repl_fault_thunk_emit(7, c"\xff\xd0\x48\x83\xc4\x10\xc3")
 	return addr

@@ -285,6 +285,27 @@ void dbg_eval_present(int i, int probed):
 	safe_session_hide(name, c"safe: this checked local is not definitely initialized and live at this debugger stop")
 
 
+# The scratch the bound locals are copied to must be addressable by a
+# 32-bit immediate. malloc is no longer low on x64 Linux: a
+# position-independent debugger (the default) has its heap wherever the
+# kernel put the image, so the scratch is its own MAP_32BIT mapping
+# there. The other targets keep malloc, as before.
+int dbg_eval_scratch_mapped():
+	return (__word_size__ == 8) && (__target_isa__ == 0) && (os_windows() == 0)
+
+
+char* dbg_eval_scratch_alloc():
+	if (dbg_eval_scratch_mapped() == 0): return cast(char*, malloc(dbg_eval_scratch_size))
+	int low = mmap(0, dbg_eval_scratch_size, 3, 34 + 64) /* RW, PRIVATE|ANONYMOUS|MAP_32BIT */
+	asserts(c"mmap of the eval scratch failed", (low > 0) || (low < -4095))
+	return cast(char*, low)
+
+
+void dbg_eval_scratch_free(char* scratch):
+	if (dbg_eval_scratch_mapped()): munmap(cast(int, scratch), dbg_eval_scratch_size)
+	else: free(scratch)
+
+
 # Bind every local and argument visible at the stop as a defined global
 # object pointing at a scratch copy of its value. Later declarations win
 # in sym_lookup, so inner shadowing declarations take precedence over
@@ -296,7 +317,7 @@ void dbg_eval_bind_locals(int stop_addr, int esp):
 	dbg_frame_compute(stop_addr)
 	if (dbg_frame_ok == 0): return;
 	if (dbg_eval_scratch == 0):
-		dbg_eval_scratch = cast(char*, malloc(dbg_eval_scratch_size))
+		dbg_eval_scratch = dbg_eval_scratch_alloc()
 		dbg_eval_bound_from = cast(char*, malloc(dbg_eval_bound_max * __word_size__))
 		dbg_eval_bound_to = cast(char*, malloc(dbg_eval_bound_max * __word_size__))
 		dbg_eval_bound_size = cast(char*, malloc(dbg_eval_bound_max * 4))
@@ -403,7 +424,7 @@ int dbg_eval_entry(char* entry_text, int stop_addr, int esp):
 
 	repl_bind_hook = outer_hook
 	if (dbg_eval_scratch != 0):
-		free(dbg_eval_scratch)
+		dbg_eval_scratch_free(dbg_eval_scratch)
 		free(dbg_eval_bound_from)
 		free(dbg_eval_bound_to)
 		free(dbg_eval_bound_size)

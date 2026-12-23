@@ -287,6 +287,7 @@ the function exits, not where the `defer` is written
 | `__arch__` path segment | Resolves to the target directory (`x86`, `x64`, `arm64`, ...). |
 | Search path | The working directory and its parents, then the compiler binary's directory. `--import-root` comes first ([compilation_model.md](projects/compilation_model.md) §7). |
 | Entry point | The ELF entry calls `_main`. `lib/lib.w` provides a `_main` that calls `main(argc, argv)`. A program may define `_main` itself instead. |
+| Load address | An x64 Linux executable is position-independent and loaded at a randomized address, so the address of a function or a global differs from run to run and lies above 4 GB; `--no-pie` gives the fixed-address image, as every x86 and arm64 Linux executable is. A program may not depend on either ([pie_aslr.md](projects/pie_aslr.md)). |
 | Script mode | Top-level statements that are not declarations form an implicit `main` ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
 | Prototypes | `int f(int a);` declares a function defined later or in another module. Compiling a program in which a called prototype never gets a body is an error (`function 'f' is declared but never defined`). `w check` does not report it: a module checked alone may prototype bodies that its program's other modules supply (`scripts/check_imports.sh`-style standalone checks rely on this). |
 | Compile-time constants | `__word_size__` (4 or 8); `__target_isa__` (0 for the x86 family, 1 for arm64). |

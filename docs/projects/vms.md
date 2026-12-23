@@ -153,7 +153,8 @@ rely on KSM to establish sharing.
 
 ## 5. Tier 1: cells (no guest kernel)
 
-A cell runs one static x64 W executable.
+A cell runs one static x64 W executable, fixed-address or the default
+static PIE (loaded at its link addresses; `lib/vmm/elf.w`).
 
 - **Guest setup.** The host builds identity-mapped 4-level page tables
   in reserved low guest memory, a flat GDT, and an IDT whose every
