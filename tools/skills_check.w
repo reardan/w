@@ -198,7 +198,7 @@ int main(int argc, int argv):
 		return 1
 	println(c"skills_check: OK")
 	return 0
-# wbuild: target=skills_test tag=tests dep=wv2 dep=skills_check data=AGENTS.md data=README.md data=.cursor/skills/w-arm64-qemu/SKILL.md data=.cursor/skills/w-c-import-debug/SKILL.md data=.cursor/skills/w-check-diagnostics/SKILL.md data=.cursor/skills/w-debug-wdbg/SKILL.md data=.cursor/skills/w-repl-explore/SKILL.md data=.cursor/skills/w-safe-mode/SKILL.md data=.cursor/skills/w-seed-update/SKILL.md data=.cursor/skills/w-select-tests/SKILL.md
+# wbuild: target=skills_test tag=tests dep=wv2 dep=skills_check data=AGENTS.md data=README.md data=.cursor/skills/w-arm64-qemu/SKILL.md data=.cursor/skills/w-c-import-debug/SKILL.md data=.cursor/skills/w-check-diagnostics/SKILL.md data=.cursor/skills/w-contracts-effects/SKILL.md data=.cursor/skills/w-debug-wdbg/SKILL.md data=.cursor/skills/w-repl-explore/SKILL.md data=.cursor/skills/w-safe-mode/SKILL.md data=.cursor/skills/w-seed-update/SKILL.md data=.cursor/skills/w-select-tests/SKILL.md
 # wbuild: step="bin/wv2 --help" stdout_file=bin/skills_help_w.txt expect_stdout="usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm]" expect_stdout="-h, --help"
 # wbuild: step="bin/wv2 check --help" stdout_file=bin/skills_help_check.txt
 # wbuild: step="bin/wv2 deps --help" stdout_file=bin/skills_help_deps.txt
@@ -209,4 +209,4 @@ int main(int argc, int argv):
 # wbuild: step="bin/wv2 explain --help" stdout_file=bin/skills_help_explain.txt expect_stdout="usage: w explain"
 # wbuild: step="cat bin/skills_help_w.txt bin/skills_help_check.txt bin/skills_help_deps.txt bin/skills_help_symbols.txt bin/skills_help_defhash.txt bin/skills_help_reduce.txt bin/skills_help_inspect.txt bin/skills_help_explain.txt" stdout_file=bin/skills_help.txt
 # wbuild: step="bin/wv2 check -h" expect_stdout="usage: w check [--json]"
-# wbuild: step="bin/skills_check bin/skills_help.txt AGENTS.md README.md .cursor/skills/w-arm64-qemu/SKILL.md .cursor/skills/w-c-import-debug/SKILL.md .cursor/skills/w-check-diagnostics/SKILL.md .cursor/skills/w-debug-wdbg/SKILL.md .cursor/skills/w-repl-explore/SKILL.md .cursor/skills/w-safe-mode/SKILL.md .cursor/skills/w-seed-update/SKILL.md .cursor/skills/w-select-tests/SKILL.md" expect_stdout="skills_check: OK"
+# wbuild: step="bin/skills_check bin/skills_help.txt AGENTS.md README.md .cursor/skills/w-arm64-qemu/SKILL.md .cursor/skills/w-c-import-debug/SKILL.md .cursor/skills/w-check-diagnostics/SKILL.md .cursor/skills/w-contracts-effects/SKILL.md .cursor/skills/w-debug-wdbg/SKILL.md .cursor/skills/w-repl-explore/SKILL.md .cursor/skills/w-safe-mode/SKILL.md .cursor/skills/w-seed-update/SKILL.md .cursor/skills/w-select-tests/SKILL.md" expect_stdout="skills_check: OK"
