@@ -1,0 +1,92 @@
+# Programs of tests/ whose native x64 build (bin/wv2 x64) and LLVM build
+# (bin/wllvm) are known not to compare equal, for ./wbuild
+# wllvm_differential (tools/wllvm_oracle.w; docs/projects/llvm.md,
+# "Oracle and yardstick").
+#
+#   <program> differs <reason>   built and run both ways; a difference,
+#                                a rejection by bin/wllvm or a "not
+#                                comparable" result is expected
+#   <program> skip <reason>      not built or run at all
+#
+# The reason is required. A program is listed only when the difference
+# is explained and is not a native code generation bug: a native bug is
+# fixed, not listed. The run reports a listed program that compares
+# equal again ("no longer different"), which is the cue to delete its
+# line.
+
+# --- not run: they never end, or outlast any time limit ---------------
+whttp skip an HTTP server: it waits for a connection that never comes
+tcp skip a TCP server: it waits for a connection that never comes
+attach_target_fixture skip spins forever by design, until the debugger that attaches to it kills it
+regalloc_diff_test skip a 25-minute sweep that compiles and runs every regalloc case several ways; it compares compilers itself
+safe_opt_diff_test skip a sweep that builds every checked runtime fixture under each optimization configuration (its own target allows 30 minutes); it compares compilers itself
+ast_expression_test skip a sweep over every expression fixture under both front ends; the manifest runs it as eight shards (ast_expression_test_0 to _7), and one process outlasts the time limit
+
+# --- bin/wllvm cannot build it: a construct newer than the LLVM emitter ---
+# Each is a gap in tools/wllvm_emit.w, which has not followed the front
+# end since October 2026. The native build of every one runs and passes.
+ast_generic_expression_fixture differs wllvm rejects a generic function instance used as a value (expression form 138, ast_generic_reference)
+cast_postfix_test differs wllvm rejects a statement that starts with a cast, 'cast(int32*, raw)[1] = 7'
+conditional_struct_call_fixture differs wllvm compiles with the AST required, and 'c ? a : call()' on struct values is the fallback case this fixture exists to exercise
+enum_global_variable_test differs wllvm rejects a subscript of a global array that shares its name with an enum type, 'eg_state[s].bits[1]'
+incomplete_global_test differs wllvm rejects a global whose record type is completed after its declaration
+namespaces_test differs wllvm rejects the 'match' statement
+nested_array_field_bounds_test differs wllvm rejects a record with nested fixed arrays passed by value
+safe_cursor_iteration_runtime_fixture differs wllvm rejects 'for' over a checked keyed map
+safe_foreign_contract_runtime_fixture differs wllvm rejects 'for' over a checked owned buffer
+safe_keyed_map_runtime_fixture differs wllvm rejects 'for' over a checked owned buffer
+safe_mutable_iteration_runtime_fixture differs wllvm rejects 'for' over a checked owned buffer
+safe_owned_buffer_iteration_runtime_fixture differs wllvm rejects 'for' over a checked owned buffer
+safe_record_iteration_runtime_fixture differs wllvm rejects 'for' over a checked slice of records
+safe_slice_iteration_runtime_fixture differs wllvm rejects 'for' over a checked slice
+script_profile_thread_error_fixture differs wllvm rejects thread_create called with two arguments; natively the program builds only outside the script profile its fixture group tests
+static_data_test differs wllvm rejects a global initialised by a static data block, 'rec first = {int16 -2, ...}'
+sum_type_unreachable_default_warning_fixture differs wllvm rejects the 'match' statement
+sum_types_test differs wllvm rejects the 'match' statement
+
+# --- bin/wllvm builds it with a function it cannot lower replaced by a trap ---
+# The checked containers' constructors store a generic function instance
+# as a value (form 138 again); wllvm prints "traps if called" and the
+# program ends in SIGILL when it calls one.
+safe_budget_arena_runtime_fixture differs budget_arena_new and typed_arena_new are replaced by a trap under wllvm (generic function instance as a value); SIGILL
+safe_generic_hash_runtime_fixture differs owned_buffer_new is replaced by a trap under wllvm (generic function instance as a value); SIGILL
+safe_owned_generic_buffer_runtime_fixture differs owned_buffer_new is replaced by a trap under wllvm (generic function instance as a value); SIGILL
+safe_typed_arena_runtime_fixture differs typed_arena_new is replaced by a trap under wllvm (generic function instance as a value); SIGILL
+
+# --- bin/wllvm releases an owner differently ------------------------------
+# wllvm reproduces the checked mode's scope-exit release from types
+# (llvm_owner_helper), and its table of audited destructors stops at
+# lib/safe_buffer.w and lib/safe_thread.w. For the generic containers
+# added since (grammar/safe_cleanup.w, safe_owner_drop_helper) it frees
+# the descriptor only. Each fixture counts live blocks itself and
+# returns the count.
+safe_framing_runtime_fixture differs wllvm frees a WBuffer[T] descriptor without __w_buffer_drop, so its storage is still allocated at the fixture's own leak count (36 blocks)
+safe_generic_buffer_runtime_fixture differs wllvm frees a WBuffer[T] descriptor without __w_buffer_drop, so its storage is still allocated at the fixture's own leak count (71 blocks)
+safe_foreign_owner_runtime_fixture differs wllvm frees a foreign owner without running its recorded release function, which the fixture counts
+
+# --- a trap that ends differently -------------------------------------
+# docs/projects/llvm.md: an out-of-range subscript of a fixed array is
+# llvm.trap (SIGILL, status 132) under wllvm; natively it is the
+# runtime's bounds trap (a message and status 1). Both stop the program
+# at the same statement.
+bounds_trap_test differs a fixed-array subscript out of range: llvm.trap (SIGILL) under wllvm, the runtime's bounds trap (status 1) natively
+range_bounds_trap_test differs a fixed-array range out of bounds: llvm.trap (SIGILL) under wllvm, the runtime's bounds trap (status 1) natively
+
+# --- the test is about the native executable itself -----------------------
+addon_host_test differs the addon engine compiles addons in process with the native back end, and they call the host's functions with W's stack-argument convention; a wllvm-built host takes arguments in registers
+elf_pie_fixture differs asserts that the executable was loaded at a random base; wllvm links a fixed-address static executable
+elf_relro_test differs inspects the native ELF layout (the read-only GOT page next to the data base)
+thread_wait_reload_test differs decodes the native machine code of its own wait loops to check that they reread memory
+malloc_profile_test differs prints the allocation profile's call sites, which are native return addresses; LLVM inlines and merges the callers (19 sites against 10)
+extern_data_test differs 'extern int optind' is a word in W and 4 bytes in libc: natively the GOT copy is zero-extended, under wllvm the read runs past libc's object
+
+# --- bin/wllvm does not keep a guarantee of the native code generator ---
+memory_access_order_test differs its spin loop waits on a plain global that another thread writes: W performs every memory access the source names (docs/projects/object_files.md, "Memory accesses"), LLVM hoists the load out of the loop and the wllvm build never ends
+
+# --- the program's result is not a function of its source -------------
+wbuildd_test differs prints the name of its scratch directory, which holds its process id; "not comparable", and both builds pass
+wbuildd_build_test differs prints the name of its scratch directory, which holds its process id; "not comparable", and both builds pass
+array_cast_warning_fixture differs returns a sum of stack addresses, a different exit status on every run; it exists to be compiled for its warnings
+
+# --- a defect of bin/wllvm's own runtime stubs ------------------------
+thread_spawn_failure_test differs __wllvm_thread_create writes through the result of a failed stack mmap and dies with SIGSEGV; the native thread_create builtin returns the error, which is what the test asserts

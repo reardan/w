@@ -1,0 +1,5 @@
+# The expected results of tools/wllvm_oracle.w's self-test corpus, where
+# the 32-bit compiler plays the oracle.
+word_size differs prints sizeof(int): 8 and 4
+exit_status differs returns sizeof(int)
+spins skip never ends

@@ -2077,8 +2077,9 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   Direction: untrack it and ignore `__pycache__/`.
 ## Infrastructure-unit friction (2026-12-23, #932)
 ## Infrastructure-unit friction (2026-12-23, #932 #934)
+## Infrastructure-unit friction (2026-12-23, #932 #934 #938)
 
-Met while adding `--debug-alloc` and `bin/wsafefuzz`:
+Met while adding `--debug-alloc`, `bin/wsafefuzz` and `bin/wllvm_oracle`:
 
 - **An interrupted wexec run loses its import closures.**
   `bin/.wexec_deps_cache` is written when a run ends. A

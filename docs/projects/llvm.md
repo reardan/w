@@ -9,6 +9,15 @@ second W parser or type checker and does not use the parser-generator
 grammar. The original proposal and dependency tradeoffs are recorded in
 [compilation_model.md §3](compilation_model.md#3-337-llvm-offload).
 
+`bin/wllvm` is a test oracle and a codegen yardstick, not a build mode.
+No release, seed or shipped binary is built with it, nothing in the
+toolchain needs LLVM installed, and it is not on the way to becoming an
+`-O2` switch for W programs. It exists for two measurements, both
+described under [Oracle and yardstick](#oracle-and-yardstick): every
+test program compiled by a second, independent code generator and
+compared with the native build, and the native x64 code measured
+against LLVM's on the same source.
+
 ## Build and run
 
 ```sh
@@ -495,6 +504,133 @@ an inline-asm `bl __wllvm_gen_switch` that clobbers every register but
 so nothing LLVM holds in a register crosses the switch. A cursor loop over a generator calls `gen_free`
 on its exit edges, and a `return` inside such loops frees each enclosing
 generator first, as `for_cleanup_emit_all` does.
+
+## Oracle and yardstick
+
+`bin/wllvm_oracle` (`tools/wllvm_oracle.w`, issue #938) runs both
+measurements. Neither target is in `tests`: both need clang, and the
+differential builds every test program twice. The scheduled workflow
+`.github/workflows/wllvm-oracle.yml` runs them.
+
+```sh
+./wbuild wllvm_differential   # fails on a difference that is not listed
+./wbuild wllvm_bench          # prints the comparison table
+bin/wllvm_oracle diff --only <program> --out bin/wo   # one program
+```
+
+**Differential.** Every `tests/*.w` that defines `main` or imports
+`lib/testing.w` is built by `bin/wv2 x64` and by `bin/wllvm` (clang
+-O2). A program the native compiler rejects is an expected-failure
+fixture and is only counted. Both executables run from the repository
+root under the same path, with no arguments and an empty standard
+input, and their standard output and exit status are compared.
+Standard error is not compared: a stack trace names files and
+addresses differently in the two builds. The comparison ignores two
+things and nothing else:
+
+- `0x` followed by hexadecimal digits compares equal to any other such
+  number. The native x64 executable is position independent and the
+  LLVM one is a fixed-address static executable, and the two lay out
+  code and data differently, so a printed address never matches. The
+  native build keeps its PIE default: building it `--no-pie` would
+  compare something other than what the tests run.
+- A program whose native build does not print the same thing twice
+  cannot be compared with anything. When the two builds differ, the
+  native executable runs once more, and if that run differs from its
+  own first run the program is reported as "not comparable" instead of
+  as a difference between the backends.
+
+A crash is compared like any other ending. Both builds carry
+`lib/crash.w`'s handler, which reports a fatal signal on standard
+error and ends the process the same way under either backend, so the
+exit status and the lines printed before the crash are still compared.
+
+`tools/wllvm_known_differences.txt` is the checked-in list of expected
+results, one program per line with its reason: `differs` for a program
+whose two builds are known to differ (or that `bin/wllvm` cannot build,
+or that is not comparable), `skip` for a program that is not run at all
+(a server, a sweep that outlasts the time limit). The run fails on any
+difference, rejection by `bin/wllvm` alone, time-out or "not
+comparable" program that is not in the list. A listed program that now
+compares equal is reported as "no longer different" without failing
+the run, because a few listed programs differ only on some runs. The
+report is `bin/wllvm_differential/report.txt`, and
+`bin/wllvm_differential/differences/` holds each differing program's
+two outputs.
+
+Run of 2026-12-23 (`./wbuild wllvm_differential`, x86-64 Linux, Clang
+18.1.3, the tree at 8a2564e, 74 minutes with four workers on a shared
+four-core machine):
+
+| | Programs |
+| --- | --- |
+| `tests/*.w` | 1,359 |
+| Not programs (no `main`, not built on `lib/testing.w`) | 130 |
+| Rejected by the native compiler (expected-failure fixtures) | 240 |
+| Listed `skip` | 6 |
+| Built both ways and run | 983 |
+| Identical | 945 |
+| Known differences, each listed with its reason | 38 |
+| New differences | 0 |
+
+The 38, by cause (the list has the reason for each program):
+
+| Cause | Programs |
+| --- | --- |
+| `bin/wllvm` rejects a construct newer than its emitter: `match`, `for` over a checked container or slice, a generic function instance used as a value, a cast at the start of a statement, a static data block, four smaller ones | 18 |
+| `bin/wllvm` builds the program but replaces a function it cannot lower by a trap, which the program then calls (the checked containers' constructors) | 4 |
+| `bin/wllvm` frees a generic checked container's descriptor without its audited destructor, or a foreign owner without its release function; the fixture's own leak count fails | 3 |
+| A fixed-array bounds trap ends in `llvm.trap` (SIGILL) under wllvm and in the runtime's trap (status 1) natively | 2 |
+| The test is about the native executable: in-process addon compilation, PIE and RELRO layout, decoding its own machine code, allocation call sites, an `extern` C variable | 6 |
+| `bin/wllvm` does not keep the native guarantee that every memory access the source names is performed: LLVM hoists a load out of a spin loop | 1 |
+| The result is not a function of the source: a sum of stack addresses, a process id in a printed path | 3 |
+| A defect of wllvm's own `thread_create` stub (it writes through a failed stack `mmap`) | 1 |
+
+None of the 38 is a miscompilation by the native back end. The first
+three rows, 25 programs, are places where `bin/wllvm` has not followed
+the front end since October (then it rejected nothing the native
+compiler accepted, and 795 of 801 programs compared equal); they are
+its backlog, and the list is where it is kept. The six `skip` entries are two servers, a program
+that spins until a debugger kills it, and three sweeps that outlast the
+ten-minute limit the target gives each run.
+
+The count of natively rejected programs depends on the checkout: about
+twenty test programs import a module that another target generates
+into `bin/`, so they build only where `./wbuild tests` has run. On a
+fresh checkout they are counted as rejected and not compared.
+
+**Benchmarks.** `./wbuild wllvm_bench` builds every `tests/bench`
+program both ways, checks that the two builds print the same checksum,
+and prints the best wall time of three runs and the callgrind
+instruction count of one run. The instruction counts are exact and
+comparable between machines; the times are not.
+
+Run of 2026-12-23 (`./wbuild wllvm_bench`, the same machine and tree;
+every program printed the same checksum under both builds):
+
+| program | native x64 ms | wllvm ms | native / wllvm | native x64 Ir (millions) | wllvm Ir (millions) | native / wllvm |
+|---|---|---|---|---|---|---|
+| inflate_corpus | 208 | 102 | 2.04x | 2415.7 | 1604.9 | 1.51x |
+| map_ops | 979 | 652 | 1.50x | 4435.6 | 2996.8 | 1.48x |
+| matmul_256 | 207 | 163 | 1.27x | 1707.7 | 849.1 | 2.01x |
+| regex_backtrack | 283 | 177 | 1.60x | 3752.2 | 2989.3 | 1.26x |
+| regex_pathological | 444 | 258 | 1.72x | 6252.2 | 3759.1 | 1.66x |
+| sha256_1m | 153 | 99 | 1.55x | 2490.0 | 1507.4 | 1.65x |
+| sieve | 305 | 305 | 1.00x | 852.7 | 771.3 | 1.11x |
+| siphash_keys | 197 | 150 | 1.31x | 1287.0 | 860.2 | 1.50x |
+| strcmp_sort | 370 | 215 | 1.72x | 1434.8 | 679.1 | 2.11x |
+| sum | 185 | 1 | | 2400.1 | 0.1 | |
+
+LLVM folds `sum` to a constant, so it has no ratio. Over the other nine
+the native x64 code executes 1.56 times the instructions of the LLVM
+build (geometric mean; 1.11 to 2.11) and takes 1.50 times the wall time
+on this loaded machine. That instruction ratio is the distance a
+native optimisation unit (C5 of `rust_gap_plan.md`) reports against:
+rerun `./wbuild wllvm_bench` and quote the column.
+
+`./wbuild wllvm_oracle_test` (in `tests`) checks the tool itself on
+the small corpus under `tests/wllvm_oracle/`, with the 32-bit compiler
+standing in for the oracle, so it needs no clang.
 
 ## Evidence (2026-10-25)
 

@@ -47,6 +47,8 @@
 			"ast_expression_suite": "AST migration audit; reruns the whole tests umbrella",
 			"wbench_compare": "hand-run benchmark comparison; wbench_compare_test covers it",
 			"wsafefuzz_campaign": "nightly soundness fuzzing campaign of the ownership checker, $WFUZZ_SECONDS long; wsafefuzz_smoke covers it in tests",
+			"wllvm_differential": "scheduled wllvm oracle run: builds every tests/ program twice and needs clang; wllvm_oracle_test covers the tool",
+			"wllvm_bench": "scheduled native x64 against wllvm benchmark table; needs clang",
 			"profile_refresh": "regenerates profiles/*.wprof from instrumented runs; mutates the checkout (P1, docs/projects/register_allocation_pgo.md)",
 			"bench_compare": "hand-run/CI program benchmark comparison against tests/bench/baseline.txt; wbench_compare_test covers the logic",
 			"wcoverage_report": "writes a coverage report on demand",
