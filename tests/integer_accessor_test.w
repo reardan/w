@@ -13,6 +13,8 @@ import code_generator.integer
 
 
 # The pre-optimization implementations, kept verbatim as the oracle.
+# wraps: the reference byte loop stores the low byte of each shifted value
+@wrapping
 void ref_save_i(char* p, int v, int n):
 	for i in range(n):
 		p[i] = v
@@ -39,7 +41,7 @@ int rng_state
 
 
 int next_rand():
-	rng_state = rng_state * 1103515245 + 12345
+	rng_state = wrap_add(wrap_mul(rng_state, 1103515245), 12345)
 	return rng_state
 
 

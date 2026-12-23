@@ -423,6 +423,7 @@ char* grpc_timeout_format(int ms):
 # Parses "<1-8 digits><H|M|S|m|u|n>" into milliseconds (sub-millisecond
 # values round up to 1 so a live deadline never reads as 0; huge values
 # saturate). 1 on success, 0 when malformed.
+@must_use("0 means the text did not parse and the output was not filled")
 int grpc_timeout_parse(char* v, int* out_ms):
 	int n = 0
 	int i = 0

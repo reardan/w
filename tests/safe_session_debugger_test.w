@@ -41,6 +41,13 @@ char* safe_dbg_build():
 	return safe_dbg_binary
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): every test drives this binary, and under isolation each would
+# build it again in its own process.
+void testing_file_setup():
+	safe_dbg_build()
+
+
 process_result* safe_dbg_run_fixture(char* fixture, char* input):
 	char** args = strv_new(3)
 	strv_set(args, 0, safe_dbg_build())

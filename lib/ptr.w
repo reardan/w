@@ -27,6 +27,7 @@ better.
 */
 
 
+@pure
 T* ptr_add[T](T* p, int n):
 	return &p[n]
 

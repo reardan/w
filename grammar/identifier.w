@@ -14,6 +14,8 @@ void import_warn_transitive(char* name);
 # lookup per identifier (compile-time symbol traffic is what
 # tools/wbench.w guards). t may be -1.
 int identifier_value_at(int t, char* name):
+	# The first identifier of an assignment target (compiler/effects.w)
+	if (effects_target_first == -2): effects_target_first = t
 	if (target_isa == 3): return gpu_sym_get_value(name)
 	if (direct_callee_ok(t)):
 		direct_callee_note(1, t)

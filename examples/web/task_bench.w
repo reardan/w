@@ -18,22 +18,23 @@ import lib.event_loop
 generator int idle_reader(int fd):
 	char[8] buf
 	# Parks until the pair is closed at the end of the run.
-	task_read(fd, &buf[0], 8)
+	_ := task_read(fd, &buf[0], 8)
 
 
 generator int ping(int fd, int messages):
 	char[1] b
 	b[0] = 120
 	for i in range(messages):
-		task_write_all(fd, &b[0], 1)
-		task_read_exact(fd, &b[0], 1)
+		# a benchmark loop: a failed transfer ends the run at the next join
+		_ := task_write_all(fd, &b[0], 1)
+		_ := task_read_exact(fd, &b[0], 1)
 
 
 generator int pong(int fd, int messages):
 	char[1] b
 	for i in range(messages):
-		task_read_exact(fd, &b[0], 1)
-		task_write_all(fd, &b[0], 1)
+		_ := task_read_exact(fd, &b[0], 1)
+		_ := task_write_all(fd, &b[0], 1)
 
 
 generator int closer(int* fds, int pairs, task* until):
@@ -54,7 +55,7 @@ int run(int use_poll, int pairs, int messages):
 		task_spawn(s, idle_reader(fds[2 * i + 1]))
 		i = i + 1
 	int* active = cast(int*, malloc(2 * __word_size__))
-	socket_pair(active)
+	asserts(c"socket_pair failed (raise ulimit -n)", socket_pair(active) >= 0)
 	socket_set_nonblocking(active[0])
 	socket_set_nonblocking(active[1])
 	# Let every idle reader park first.

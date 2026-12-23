@@ -221,3 +221,25 @@ void test_brute_force_agreement():
 		assert_equal(lt, bisect_left(a, x))
 		assert_equal(le, bisect_right(a, x))
 	a.free()
+
+
+# The lo/hi bounds are 'requires' clauses of bisect_check_bounds
+# (libs/standard/collections/bisect.w).
+int bisect_bad_bound
+
+
+void bisect_with_negative_lo():
+	list[int] a = list[int]{1, 2, 3}
+	bisect_left(a, 2, bisect_bad_bound)
+
+
+void bisect_with_hi_past_the_end():
+	list[int] a = list[int]{1, 2, 3}
+	bisect_right(a, 2, 0, bisect_bad_bound)
+
+
+void test_bisect_bounds_are_contracts():
+	bisect_bad_bound = 0 - 2
+	expect_trap(bisect_with_negative_lo, c"requires failed: lo >= 0\n  in bisect_check_bounds (")
+	bisect_bad_bound = 4
+	expect_trap(bisect_with_hi_past_the_end, c"requires failed: (hi == -1) || ((hi >= 0) && (hi <= length))\n  in bisect_check_bounds (")

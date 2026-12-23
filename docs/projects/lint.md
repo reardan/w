@@ -11,6 +11,7 @@ behavior and the message text.
 ./bin/wv2 check --fix --quiet file.w            # repair whitespace, then check
 ./bin/wv2 check --lint --fix --json file.w      # both, NDJSON diagnostics
 ./bin/wv2 check --lint --line-length=100 file.w # tighter width limit (0 = off)
+./bin/wv2 check --lint-closure --quiet file.w   # the semantic rules, in the imports too
 ```
 
 ## Scope
@@ -19,6 +20,17 @@ behavior and the message text.
   imports: a library's findings are not something the caller can fix.
   A compiler-internal file (`w check --lint compiler/lint.w`) is linted
   while `w.w` compiles in its place.
+- `--lint-closure` is `--lint` with that limit lifted for the semantic
+  rules: they run in every file the named files import, the
+  auto-imported runtime included. It is for sweeps of a whole program
+  (`bin/unused_result_sweep --rule=unused-value`,
+  docs/projects/unused_result.md), where a library file that does not
+  compile on its own is reached through the programs that import it.
+  The text rules and `--fix` still cover the named files only.
+- `unused-result` is no longer one of these rules. It began here and is
+  now an always-on warning: it needs no `--lint`, and it covers every
+  file compiled, imports included ([unused_result.md](unused_result.md)).
+  It keeps its bracketed name, and `nolint` still silences it.
 - Every finding is an ordinary warning: `--strict` counts it, `--json`
   emits it as an NDJSON record, and the message ends with the rule name
   in brackets (`... is never used [unused-local]`).
@@ -31,11 +43,12 @@ behavior and the message text.
 |---|---|---|
 | `unused-local` | a typed or `:=` local that nothing references (names starting with `_` and loop variables are exempt) | no |
 | `unreachable` | the first statement after `return`, `break`, `continue` or `goto` in the same block (a `label:` resets it) | no |
-| `shadow` | a typed local that hides a live local or parameter of the same name (loop variables are exempt, since they stay bound after their loop) | no |
+| `shadow` | a typed local that hides a live local or parameter of the same name (loop variables are exempt, since they stay bound after their loop, and so is the discard name `_`) | no |
 | `assign-in-condition` | `=` as the whole condition of an `if`/`while`; `((x = f()))` and `(x = f()) != 0` stay quiet | no |
 | `condition-parens` | outer parentheses around a single-line `if`/`else if`/`while` condition before `:`; compound conditions, assignments and template strings are exempt | no |
 | `self-assign` | `x = x` | no |
 | `duplicate-import` | a plain `import` of a module the same file already imported | no |
+| `unused-value` | a statement that ends in an arithmetic, bitwise, shift or comparison operator whose value nothing reads (`f() == 0`, `a + b`); a statement that holds an assignment, and `&&`, `||`, `?:`, are exempt ([unused_result.md](unused_result.md), "A dropped larger expression") | no |
 | `trailing-whitespace` | spaces or tabs at the end of a line (not inside a multi-line string) | yes |
 | `crlf` | CRLF line endings (reported once per file) | yes |
 | `blank-lines` | more than two consecutive blank lines | yes |
@@ -45,6 +58,13 @@ behavior and the message text.
 | `bidi-control` | a bidi embedding, override or isolate control (U+202A-U+202E, U+2066-U+2069) or U+061C anywhere in the file, comments and string literals included: the Trojan Source reordering (CVE-2021-42574) | no |
 | `mixed-script` | an identifier mixing Latin, Greek and Cyrillic letters (`nаme` with a Cyrillic `а`) | no |
 | `confusable` | an identifier that differs from an earlier name in the same file only by Greek/Cyrillic letters that look Latin (`рath` vs `path`) | no |
+
+`unused-result` (a statement that is a call and drops a `wresult[T]`, a
+sum type named `result` or `option`, or the value of a `@must_use`
+function) is an always-on warning, not a lint rule: `--lint` is
+unnecessary. `# nolint` on the line still silences it, and `_ := f()`
+is the spelling for a deliberate discard
+([unused_result.md](unused_result.md)).
 
 `call-int` and `void-pointer-conversion` are now unconditional type
 errors (#532), not lint rules. Their bracketed names and JSON codes are
@@ -80,11 +100,13 @@ or assignments. `# nolint` suppresses it like the other lint rules.
 `--json` writes one NDJSON record per diagnostic on stdout, lint
 findings and ordinary compiler diagnostics alike
 (`docs/projects/ai_tooling.md` "Output format" has the original seven
-fields). AST completion plan unit C3.2 appended four more; the
-human-readable output is byte-identical with or without them.
+fields). AST completion plan unit C3.2 appended four more, and
+`w explain` (docs/projects/diagnostics_explain.md) the optional
+`explain`; the human-readable output is byte-identical with or without
+them.
 
 ```json
-{"file": "/src/a.w", "line": 5, "column": 9, "severity": "error", "message": "Cannot find symbol: 'countr'", "token": "countr", "arch": "x86", "code": "W0001", "end_line": 5, "end_column": 15, "help": "did you mean 'counter'?", "related": [{"file": "/src/a.w", "line": 1, "column": 5, "message": "'counter' is declared here"}]}
+{"file": "/src/a.w", "line": 5, "column": 9, "severity": "error", "message": "Cannot find symbol: 'countr'", "token": "countr", "arch": "x86", "code": "W0001", "end_line": 5, "end_column": 15, "help": "did you mean 'counter'?", "explain": "docs/diagnostics/W0001.md", "related": [{"file": "/src/a.w", "line": 1, "column": 5, "message": "'counter' is declared here"}]}
 ```
 
 - `code`: a stable identifier for the message's shape, `W` plus four
@@ -110,6 +132,15 @@ human-readable output is byte-identical with or without them.
   position, not a token), end-of-file warnings, `<command-line>`
   records (`0, 0`). Hosts without `statx` (darwin, win64, wasm compilers)
   trust the token text.
+- `explain`: optional, after `help` and before `related`. The path of
+  the file that explains the diagnostic, relative to the tree that holds
+  `docs/diagnostics/` (the working directory or a parent, else the
+  compiler's own tree): `docs/diagnostics/W0001.md`, or for a code that
+  covers several messages the entry for this message,
+  `docs/diagnostics/W0413-use-after-move.md`. Absent when no
+  explanation has been written, when no `docs/diagnostics/` is found,
+  and from an embedder that does not install the lookup (the REPL).
+  `./bin/wv2 explain <code>` prints the same file.
 - `related`: always present, usually `[]`. Each entry is
   `{file, line, column, message}` for a declaration the diagnostic is
   about. Today:
@@ -142,6 +173,13 @@ The lint rules' codes:
 | `duplicate-import` | W0096 | `bidi-control` | W0103 |
 | `trailing-whitespace` | W0097 | `mixed-script` | W0104 |
 | `condition-parens` | W0413 | `confusable` | W0105 |
+| `unused-value` | W0527 | | |
+
+The always-on `unused-result` warning has three codes because it has
+three message shapes: the return type (W0520), the `@must_use` mark
+(W0521), and a call through a function pointer, which has no name to
+show (W0522). Each record carries a `help` field with the `_ := ...`
+spelling.
 
 `ast_diagnostic_codes_test` pins the code, span and note of each row of
 the first table. The redefinition, `:=` and mismatch cases also run
@@ -173,6 +211,21 @@ parse point:
 - `self-assign`: `token_serial` (compiler/tokenizer.w) counts
   `get_token()` calls, so `expression()` knows when each side of `=` was
   a single token.
+- `unused-result` (always on): both call emitters note the code
+  position at the end of every call they emit (`lint_note_call`). An
+  expression statement discards a call's result exactly when the last
+  bytes it emitted are that call's, which the statement checks after
+  its expression (`lint_unused_result_check`) and reports at its end.
+  The two front ends emit the same bytes, so they agree without a
+  second implementation ([unused_result.md](unused_result.md), "How it
+  decides").
+- `unused-value`: the same test with another note. Both operator
+  emitters note the position after a binary operator's code
+  (`lint_note_operator`: the streaming rules for `+ - * / % << >> < <=
+  > >= == != & ^ |`, and `emit_expression_ast_node` for the same
+  nodes). A statement whose last bytes are an operator's, and which
+  held no assignment (`expression_is_assignment`, which both front
+  ends already set), computed a value and dropped it.
 
 ## Gaps
 
@@ -183,6 +236,11 @@ parse point:
   callbacks.
 - `unused-local` counts any reference, so a local that is only ever
   assigned to still counts as used.
+- `unused-result` has no `--fix`: rewriting `f()` to `_ := f()` would
+  record a decision nobody made.
+- `unused-value` sees binary operators only. A dropped unary operator
+  (`-f()`, `!ready()`), a bare read (`x`, `p.field`, `xs[i]`) and a
+  membership test (`k in m`) are not reported.
 - `--fix` covers whitespace only. The rewriting formatter is `bin/wfmt`
   (issue #716, [wfmt.md](wfmt.md)), built on the ParserGenerator's
   lossless token stream rather than the single-pass tokenizer.

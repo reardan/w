@@ -26,18 +26,41 @@ syntax here.
 int expression();
 
 
+# The wrapping-arithmetic intrinsics (K2, docs/projects/overflow_trap.md):
+#
+#   int wrap_add(int a, int b)   a + b
+#   int wrap_sub(int a, int b)   a - b
+#   int wrap_mul(int a, int b)   a * b
+#
+# each the two's-complement result at the word width, lowered to the
+# bare instruction in every build mode: the spelling for intended
+# wraparound where --overflow=trap would stop a plain '+', '-' or '*'.
+# Same parsing and shadowing rules as the limb intrinsics. Kinds 10..12
+# (4..9 are the bit intrinsics in the AST's numbering).
+int wrap_builtin_kind():
+	if (token[0] != 'w'): return 0
+	if (peek(c"wrap_add")): return 10
+	if (peek(c"wrap_sub")): return 11
+	if (peek(c"wrap_mul")): return 12
+	return 0
+
+
 # Intrinsic index for the current token: 1 mul_hi, 2 mul_wide,
-# 3 add_carry; 0 when the token is not an intrinsic name.
+# 3 add_carry, 10..12 the wrapping intrinsics; 0 when the token is not
+# an intrinsic name.
 int limb_builtin_kind():
 	if (peek(c"mul_hi")): return 1
 	if (peek(c"mul_wide")): return 2
 	if (peek(c"add_carry")): return 3
-	return 0
+	return wrap_builtin_kind()
 
 
 char* limb_builtin_name(int kind):
 	if (kind == 1): return c"mul_hi"
 	if (kind == 2): return c"mul_wide"
+	if (kind == 10): return c"wrap_add"
+	if (kind == 11): return c"wrap_sub"
+	if (kind == 12): return c"wrap_mul"
 	return c"add_carry"
 
 
@@ -87,6 +110,11 @@ int limb_builtin_expr():
 	if (kind == 1):
 		pop_ebx_slot()
 		alu_mul_hi()
+	else if (kind >= 10):
+		pop_ebx_slot()
+		if (kind == 10): alu_add()
+		else if (kind == 11): alu_sub()
+		else: alu_imul()
 	else:
 		push_slot()
 		expect(c",")

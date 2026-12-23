@@ -50,6 +50,7 @@ import lib.assert
 # Byte-level core: free the `new T[n]` block whose payload starts at
 # data and holds `length` elements. See the header comment for the
 # layout contract and what the asserts can and cannot catch.
+@no_io
 void array_free_data(void* data, int length):
 	if (data == 0): return
 	char* p = cast(char*, data)
@@ -66,5 +67,6 @@ void array_free_data(void* data, int length):
 # The staged typed shape: free the heap buffer behind a full `T[]`
 # view. Explicit type argument required (`array_free[int](buf)`) --
 # `T[]` parameter shapes do not drive inference.
+@no_io
 void array_free[T](T[] view):
 	array_free_data(cast(void*, view.data), view.length)

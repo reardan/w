@@ -202,6 +202,240 @@ int asm_enc_sse(asm_buffer* b, asm_insn* insn):
 	return 1
 
 
+############################ packed SSE / SSE2 ################################
+
+# Packed (and the remaining scalar) SSE/SSE2 instructions over xmm
+# registers, for the buffer kernels of docs/projects/simd.md. Encode
+# direction only: the decoder does not know these yet. asm_x86_encode
+# tries this last, so no mnemonic encoded above changes its bytes or
+# pays for the lookups here.
+
+# Operand shapes (the low byte of asm_enc_packed_info's result).
+const int ASM_PK_RM = 0        # xmm, xmm/m
+const int ASM_PK_RM_IMM = 1    # xmm, xmm/m, imm8
+const int ASM_PK_MOVE = 2      # xmm, xmm/m or m, xmm (store opcode = load + 1)
+const int ASM_PK_MOVE_DQ = 3   # the same, store opcode = load + 0x10 (movdqa/movdqu)
+const int ASM_PK_GP = 4        # r32, xmm (movmskps, movmskpd, pmovmskb)
+
+
+int asm_enc_pk(int prefix, int opcode, int kind):
+	return (prefix << 16) | (opcode << 8) | kind
+
+
+# m == base + "ps" / "pd" / "ss" / "sd": 0..3 for that suffix, else -1.
+int asm_enc_pk_suffix(char* m, char* base):
+	int i = 0
+	while (base[i] != 0):
+		if (m[i] != base[i]): return 0 - 1
+		i = i + 1
+	if (m[i] == 0): return 0 - 1
+	if (m[i + 1] == 0): return 0 - 1
+	if (m[i + 2] != 0): return 0 - 1
+	if (m[i] == 'p' && m[i + 1] == 's'): return 0
+	if (m[i] == 'p' && m[i + 1] == 'd'): return 1
+	if (m[i] == 's' && m[i + 1] == 's'): return 2
+	if (m[i] == 's' && m[i + 1] == 'd'): return 3
+	return 0 - 1
+
+
+# One float-family row: base names the operation, opcode its 0f opcode,
+# scalar says whether the ss/sd forms exist. The mandatory prefix comes
+# from the suffix (ps none, pd 66, ss f3, sd f2). Returns the packed
+# info word or -1.
+int asm_enc_pk_float(char* m, char* base, int opcode, int kind, int scalar):
+	int suffix = asm_enc_pk_suffix(m, base)
+	if (suffix < 0): return 0 - 1
+	if (suffix >= 2 && scalar == 0): return 0 - 1
+	int prefix = 0
+	if (suffix == 1): prefix = 0x66
+	else if (suffix == 2): prefix = 0xf3
+	else if (suffix == 3): prefix = 0xf2
+	return asm_enc_pk(prefix, opcode, kind)
+
+
+# 66 0f <opcode> /r integer instructions (xmm, xmm/m128): the opcode of
+# m, or -1.
+int asm_enc_pk_int_opcode(char* m):
+	if (m[0] != 'p'): return 0 - 1
+	if (strcmp(m, c"punpcklbw") == 0): return 0x60
+	if (strcmp(m, c"punpcklwd") == 0): return 0x61
+	if (strcmp(m, c"punpckldq") == 0): return 0x62
+	if (strcmp(m, c"packsswb") == 0): return 0x63
+	if (strcmp(m, c"pcmpgtb") == 0): return 0x64
+	if (strcmp(m, c"pcmpgtw") == 0): return 0x65
+	if (strcmp(m, c"pcmpgtd") == 0): return 0x66
+	if (strcmp(m, c"packuswb") == 0): return 0x67
+	if (strcmp(m, c"punpckhbw") == 0): return 0x68
+	if (strcmp(m, c"punpckhwd") == 0): return 0x69
+	if (strcmp(m, c"punpckhdq") == 0): return 0x6a
+	if (strcmp(m, c"packssdw") == 0): return 0x6b
+	if (strcmp(m, c"punpcklqdq") == 0): return 0x6c
+	if (strcmp(m, c"punpckhqdq") == 0): return 0x6d
+	if (strcmp(m, c"pcmpeqb") == 0): return 0x74
+	if (strcmp(m, c"pcmpeqw") == 0): return 0x75
+	if (strcmp(m, c"pcmpeqd") == 0): return 0x76
+	if (strcmp(m, c"paddq") == 0): return 0xd4
+	if (strcmp(m, c"pmullw") == 0): return 0xd5
+	if (strcmp(m, c"psubusb") == 0): return 0xd8
+	if (strcmp(m, c"psubusw") == 0): return 0xd9
+	if (strcmp(m, c"pminub") == 0): return 0xda
+	if (strcmp(m, c"pand") == 0): return 0xdb
+	if (strcmp(m, c"paddusb") == 0): return 0xdc
+	if (strcmp(m, c"paddusw") == 0): return 0xdd
+	if (strcmp(m, c"pmaxub") == 0): return 0xde
+	if (strcmp(m, c"pandn") == 0): return 0xdf
+	if (strcmp(m, c"pavgb") == 0): return 0xe0
+	if (strcmp(m, c"pavgw") == 0): return 0xe3
+	if (strcmp(m, c"pmulhuw") == 0): return 0xe4
+	if (strcmp(m, c"pmulhw") == 0): return 0xe5
+	if (strcmp(m, c"psubsb") == 0): return 0xe8
+	if (strcmp(m, c"psubsw") == 0): return 0xe9
+	if (strcmp(m, c"pminsw") == 0): return 0xea
+	if (strcmp(m, c"por") == 0): return 0xeb
+	if (strcmp(m, c"paddsb") == 0): return 0xec
+	if (strcmp(m, c"paddsw") == 0): return 0xed
+	if (strcmp(m, c"pmaxsw") == 0): return 0xee
+	if (strcmp(m, c"pxor") == 0): return 0xef
+	if (strcmp(m, c"pmuludq") == 0): return 0xf4
+	if (strcmp(m, c"pmaddwd") == 0): return 0xf5
+	if (strcmp(m, c"psadbw") == 0): return 0xf6
+	if (strcmp(m, c"psubb") == 0): return 0xf8
+	if (strcmp(m, c"psubw") == 0): return 0xf9
+	if (strcmp(m, c"psubd") == 0): return 0xfa
+	if (strcmp(m, c"psubq") == 0): return 0xfb
+	if (strcmp(m, c"paddb") == 0): return 0xfc
+	if (strcmp(m, c"paddw") == 0): return 0xfd
+	if (strcmp(m, c"paddd") == 0): return 0xfe
+	return 0 - 1
+
+
+# (prefix << 16) | (opcode << 8) | shape for a packed mnemonic, or -1.
+int asm_enc_packed_info(char* m):
+	int r = asm_enc_pk_float(m, c"add", 0x58, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"mul", 0x59, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"sub", 0x5c, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"min", 0x5d, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"div", 0x5e, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"max", 0x5f, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"sqrt", 0x51, ASM_PK_RM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"cmp", 0xc2, ASM_PK_RM_IMM, 1)
+	if (r < 0): r = asm_enc_pk_float(m, c"and", 0x54, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"andn", 0x55, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"or", 0x56, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"xor", 0x57, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"unpckl", 0x14, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"unpckh", 0x15, ASM_PK_RM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"shuf", 0xc6, ASM_PK_RM_IMM, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"movu", 0x10, ASM_PK_MOVE, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"mova", 0x28, ASM_PK_MOVE, 0)
+	if (r < 0): r = asm_enc_pk_float(m, c"movmsk", 0x50, ASM_PK_GP, 0)
+	if (r >= 0): return r
+	if (strcmp(m, c"rsqrtps") == 0): return asm_enc_pk(0, 0x52, ASM_PK_RM)
+	if (strcmp(m, c"rcpps") == 0): return asm_enc_pk(0, 0x53, ASM_PK_RM)
+	if (strcmp(m, c"movhlps") == 0): return asm_enc_pk(0, 0x12, ASM_PK_RM)
+	if (strcmp(m, c"movlhps") == 0): return asm_enc_pk(0, 0x16, ASM_PK_RM)
+	if (strcmp(m, c"cvtdq2ps") == 0): return asm_enc_pk(0, 0x5b, ASM_PK_RM)
+	if (strcmp(m, c"cvtps2dq") == 0): return asm_enc_pk(0x66, 0x5b, ASM_PK_RM)
+	if (strcmp(m, c"cvttps2dq") == 0): return asm_enc_pk(0xf3, 0x5b, ASM_PK_RM)
+	if (strcmp(m, c"cvtps2pd") == 0): return asm_enc_pk(0, 0x5a, ASM_PK_RM)
+	if (strcmp(m, c"cvtpd2ps") == 0): return asm_enc_pk(0x66, 0x5a, ASM_PK_RM)
+	if (strcmp(m, c"cvtdq2pd") == 0): return asm_enc_pk(0xf3, 0xe6, ASM_PK_RM)
+	if (strcmp(m, c"movdqa") == 0): return asm_enc_pk(0x66, 0x6f, ASM_PK_MOVE_DQ)
+	if (strcmp(m, c"movdqu") == 0): return asm_enc_pk(0xf3, 0x6f, ASM_PK_MOVE_DQ)
+	if (strcmp(m, c"pshufd") == 0): return asm_enc_pk(0x66, 0x70, ASM_PK_RM_IMM)
+	if (strcmp(m, c"pshuflw") == 0): return asm_enc_pk(0xf2, 0x70, ASM_PK_RM_IMM)
+	if (strcmp(m, c"pshufhw") == 0): return asm_enc_pk(0xf3, 0x70, ASM_PK_RM_IMM)
+	if (strcmp(m, c"pmovmskb") == 0): return asm_enc_pk(0x66, 0xd7, ASM_PK_GP)
+	int op = asm_enc_pk_int_opcode(m)
+	if (op >= 0): return asm_enc_pk(0x66, op, ASM_PK_RM)
+	return 0 - 1
+
+
+# Packed shifts: (count opcode << 16) | (imm8 opcode << 8) | /ext, or -1.
+# psllw..psrad take an xmm/m128 count (66 0f <count opcode> /r) or an
+# imm8 (66 0f 71|72|73 /ext ib); the whole-register byte shifts
+# pslldq/psrldq have the imm8 form only (count opcode 0).
+int asm_enc_packed_shift_info(char* m):
+	if (m[0] != 'p' || m[1] != 's'): return 0 - 1
+	if (strcmp(m, c"psrlw") == 0): return (0xd1 << 16) | (0x71 << 8) | 2
+	if (strcmp(m, c"psrld") == 0): return (0xd2 << 16) | (0x72 << 8) | 2
+	if (strcmp(m, c"psrlq") == 0): return (0xd3 << 16) | (0x73 << 8) | 2
+	if (strcmp(m, c"psraw") == 0): return (0xe1 << 16) | (0x71 << 8) | 4
+	if (strcmp(m, c"psrad") == 0): return (0xe2 << 16) | (0x72 << 8) | 4
+	if (strcmp(m, c"psllw") == 0): return (0xf1 << 16) | (0x71 << 8) | 6
+	if (strcmp(m, c"pslld") == 0): return (0xf2 << 16) | (0x72 << 8) | 6
+	if (strcmp(m, c"psllq") == 0): return (0xf3 << 16) | (0x73 << 8) | 6
+	if (strcmp(m, c"psrldq") == 0): return (0x73 << 8) | 3
+	if (strcmp(m, c"pslldq") == 0): return (0x73 << 8) | 7
+	return 0 - 1
+
+
+int asm_enc_is_xmm(asm_operand* op, int is64):
+	if (op.kind != ASM_OP_REG): return 0
+	if (op.rclass != ASM_RCLASS_XMM): return 0
+	if (op.reg < 0 || op.reg > 15): return 0
+	if (is64 == 0 && op.reg > 7): return 0
+	return 1
+
+
+# [prefix] [REX] 0f <opcode> modrm [imm8]. Returns 1 if handled; nothing
+# is written for an unknown mnemonic or an operand shape it lacks.
+int asm_enc_packed(asm_buffer* b, asm_insn* insn):
+	char* m = insn.mnemonic
+	int is64 = asm_enc_is64(insn)
+	int info = asm_enc_packed_info(m)
+	if (info < 0):
+		info = asm_enc_packed_shift_info(m)
+		if (info < 0): return 0
+		if (asm_enc_is_xmm(&insn.op1, is64) == 0): return 0
+		if (insn.op3.kind != ASM_OP_NONE): return 0
+		int ext = info & 255
+		if (insn.op2.kind == ASM_OP_IMM):
+			asm_buffer_byte(b, 0x66)
+			asm_enc_rex(b, is64, 0, ext, &insn.op1)
+			asm_buffer_byte(b, 0x0f)
+			asm_buffer_byte(b, (info >> 8) & 255)
+			asm_enc_modrm(b, ext, &insn.op1, is64)
+			asm_buffer_byte(b, insn.op2.imm & 255)
+			return 1
+		int count_opcode = (info >> 16) & 255
+		if (count_opcode == 0): return 0
+		if (asm_enc_is_xmm(&insn.op2, is64) == 0 && insn.op2.kind != ASM_OP_MEM): return 0
+		asm_buffer_byte(b, 0x66)
+		asm_enc_rex(b, is64, 0, insn.op1.reg, &insn.op2)
+		asm_buffer_byte(b, 0x0f)
+		asm_buffer_byte(b, count_opcode)
+		asm_enc_modrm(b, insn.op1.reg, &insn.op2, is64)
+		return 1
+	int prefix = (info >> 16) & 255
+	int opcode = (info >> 8) & 255
+	int kind = info & 255
+	asm_operand* reg = &insn.op1
+	asm_operand* rm = &insn.op2
+	if ((kind == ASM_PK_MOVE || kind == ASM_PK_MOVE_DQ) && insn.op1.kind == ASM_OP_MEM):
+		reg = &insn.op2
+		rm = &insn.op1
+		if (kind == ASM_PK_MOVE): opcode = opcode + 1
+		else: opcode = opcode + 0x10
+	if (kind == ASM_PK_GP):
+		if (reg.kind != ASM_OP_REG || reg.rclass != ASM_RCLASS_GP || reg.size != 4): return 0
+		if (is64 == 0 && reg.reg > 7): return 0
+		if (asm_enc_is_xmm(rm, is64) == 0): return 0
+	else:
+		if (asm_enc_is_xmm(reg, is64) == 0): return 0
+		if (asm_enc_is_xmm(rm, is64) == 0 && rm.kind != ASM_OP_MEM): return 0
+	if (kind == ASM_PK_RM_IMM):
+		if (insn.op3.kind != ASM_OP_IMM): return 0
+	else if (insn.op3.kind != ASM_OP_NONE): return 0
+	if (prefix != 0): asm_buffer_byte(b, prefix)
+	asm_enc_rex(b, is64, 0, reg.reg, rm)
+	asm_buffer_byte(b, 0x0f)
+	asm_buffer_byte(b, opcode)
+	asm_enc_modrm(b, reg.reg, rm, is64)
+	if (kind == ASM_PK_RM_IMM): asm_buffer_byte(b, insn.op3.imm & 255)
+	return 1
+
+
 ############################## main entry point ##############################
 
 # Defined below; forward declarations for the single-pass compiler.
@@ -649,6 +883,9 @@ int asm_x86_encode(asm_buffer* b, asm_insn* insn):
 		asm_enc_modrm(b, insn.op2.reg, &insn.op1, is64)
 		asm_buffer_byte(b, insn.op3.imm & 255)
 		return b.length - start
+
+	# Packed SSE/SSE2, last: only a mnemonic nothing above encodes gets here.
+	if (asm_enc_packed(b, insn)): return b.length - start
 
 	return 0 - 1
 

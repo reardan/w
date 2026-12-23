@@ -29,7 +29,7 @@ import lib.testing
 
 # 0xffffffff as this target represents a masked 32-bit word: -1 on the
 # 32-bit target, 4294967295 zero-extended on the 64-bit ones.
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -51,7 +51,7 @@ void test_shr_basics():
 void test_shr_is_logical_not_arithmetic():
 	int m = mask32()
 	# an arithmetic >> would smear the sign bit into all of these
-	assert_equal((1 << 31) - 1, shr(m, 1))
+	assert_equal(0x7fffffff, shr(m, 1))
 	assert_equal(1, shr(m, 31))
 	assert_equal(1, shr(1 << 31, 31))
 	assert_equal(1 << 30, shr(1 << 31, 1))

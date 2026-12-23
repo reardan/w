@@ -153,6 +153,8 @@ void test_hidden_calls():
 
 # Narrow locals and arguments in the region: wrap-around matches the
 # stack word.
+# wraps: a 32-bit accumulator and an int32 counter that wrap by design: the subject is narrow locals in registers
+@wrapping
 uint32 leaf_narrow(uint32 x, int32 y, int n):
 	uint32 acc = x
 	int32 neg = y
@@ -166,6 +168,8 @@ uint32 leaf_narrow(uint32 x, int32 y, int n):
 	return acc
 
 
+# wraps: the memory twin of leaf_narrow; must wrap the same way
+@wrapping
 uint32 narrow_reference(uint32 x, int32 y, int n):
 	uint32* acc = cast(uint32*, malloc(8))
 	acc[0] = x

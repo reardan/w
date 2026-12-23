@@ -2150,6 +2150,7 @@ int main():
 | Call | Contract |
 | --- | --- |
 | `safe_mutex_new(own T* value) -> own WSafeMutex[T]*` | Consumes the payload. Dropping the mutex destroys the payload once, with its owned fields, then the mutex. |
+| `safe_mutex_new_level(own T* value, int level) -> own WSafeMutex[T]*` | The same, with a [lock level](threads.md#lock-levels): locking traps unless every leveled mutex the thread holds has a strictly higher level. |
 | `safe_mutex_lock(ref[a] WSafeMutex[T]*) -> own[a] WSafeGuard[T]*` | Blocks until the mutex is free. |
 | `safe_mutex_try_lock(ref[a] WSafeMutex[T]*) -> optown[a] WSafeGuard[T]*` | Returns an absent guard when the mutex is held. |
 | `safe_guard_value(refmut[a] WSafeGuard[T]*) -> refmut[a] T*` | The payload view; it borrows the guard. |
@@ -2245,7 +2246,8 @@ cannot share one mutex or atomic: there is no shared ownership.
 
 - `WSafeMutex[T]` and `WSafeGuard[T]` are ordinary generic records of the
   pinned file, recognized by the checker per instance. Checked code still
-  has no `new Generic[T]` form, so mutexes come only from `safe_mutex_new`.
+  has no `new Generic[T]` form, so mutexes come only from `safe_mutex_new`
+  and `safe_mutex_new_level`.
   A payload with borrowed lifetimes (`own[a] T*`) is not supported: the
   mutex type has no lifetime parameter to carry them.
 - Locking the same mutex twice on one thread, locking two mutexes in
@@ -2253,8 +2255,11 @@ cannot share one mutex or atomic: there is no shared ownership.
   locks the same mutex, or replacing a guard with a new lock of the same
   mutex (`g = safe_mutex_lock(m)`, whose right side runs first) deadlocks.
   Deadlock is not memory unsafety, and the checker does not prevent it.
+  Mutexes made with `safe_mutex_new_level` are checked at run time
+  instead: taking two of them against their levels traps on the first run
+  that does it ([lock levels](threads.md#lock-levels)).
 - A guard adds no allocation: its owner is the mutex's address. Every
-  `WSafeMutex[T]` has one layout (a lock word and one owner word) and one
+  `WSafeMutex[T]` has one layout (a lock word, its level and one owner word) and one
   set of audited operations per instance, so `T` costs nothing at run time.
   Waiting uses futexes. Each atomic call is a function call around one
   instruction. A `seq_cst` store adds a fence.

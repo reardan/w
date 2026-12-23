@@ -295,7 +295,9 @@ int osl_server_direction(char* openssl_bin, char* cert, char* key, int suite, ch
 		close(lfd)
 		return osl_fail(0, c"server: getsockname failed", 0)
 	int port = net_htons(addr.port & 65535)
-	socket_listen(lfd, 4)
+	if (socket_listen(lfd, 4) < 0):
+		close(lfd)
+		return osl_fail(0, c"server: listen failed", 0)
 	# SO_RCVTIMEO on a listening socket bounds accept() as well.
 	socket_set_recv_timeout(lfd, osl_io_timeout_ms())
 

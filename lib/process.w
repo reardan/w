@@ -42,6 +42,15 @@ step children to stay inside them. Without new_group, process_kill_group
 still kills the direct child (its kill(-pid) finds no group: only the
 child itself could have created one with its pid as the id).
 
+A last word before the kill: spawn_options.on_timeout, when set, is
+called once by process_run (not on Windows) when its deadline passes,
+with the child's pid, before anything is killed. It may signal the
+child (tools/wexec.w sends SIGQUIT, on which a program run with
+W_TRACE_THREADS writes its thread trace) and returns the milliseconds
+process_run keeps draining the child's output before the SIGKILL. The
+result is process_status_timeout either way, also when the child exits
+during that grace period.
+
 Reaping: process_free reaps the child. A child that already exited is
 collected with WNOHANG; one still running is SIGKILLed (its group too)
 and then reaped with a blocking wait -- freeing the handle is the last
@@ -55,6 +64,7 @@ rt_sigaction note in lib/__arch__/x64/syscalls.w).
 */
 import lib.lib
 import lib.env
+import lib.__arch__.pipe_write
 import structures.string
 
 const int process_status_running = -1000
@@ -162,6 +172,11 @@ char* strv_get(char** v, int i):
 	return env_entry_at(v, i)
 
 
+# spawn_options.on_timeout: called with the child's pid when
+# process_run's deadline passes; returns the grace period in ms.
+type process_timeout_fn = fn(int) -> int
+
+
 struct spawn_options:
 	char** env       # 0 = inherit the current environment
 	char* cwd        # 0 = inherit the current directory
@@ -170,6 +185,7 @@ struct spawn_options:
 	int stderr_mode
 	int new_group    # 1 = child leads its own process group (see the header)
 	int keep_fds     # 1 = child inherits non-close-on-exec fds above 2
+	process_timeout_fn* on_timeout   # process_run: a last word before the kill (see the header)
 	int no_console   # 1 = on Windows, the child does not share this
 					 # process's console, so closing that leaves it running
 
@@ -183,6 +199,7 @@ spawn_options* spawn_options_new():
 	opts.stderr_mode = process_inherit
 	opts.new_group = 0
 	opts.keep_fds = 0
+	opts.on_timeout = 0
 	opts.no_console = 0
 	return opts
 
@@ -716,7 +733,7 @@ int process_kill_group(process* p, int sig):
 
 
 # Milliseconds on the monotonic clock. Only differences are meaningful.
-int process_monotonic_ms():
+int process_monotonic_ms(): # overflow: wrap (monotonic milliseconds: only differences are meaningful)
 	int* ts = cast(int*, malloc(2 * __word_size__))
 	clock_gettime(1, ts)
 	int seconds = 0
@@ -849,6 +866,16 @@ void process_pollfd_set(char* fds, int i, int fd, int events):
 
 int process_pollfd_revents(char* fds, int i):
 	return load_int16(fds + i * 8 + 6)
+
+
+# write() to the child's stdin pipe. A child that closed its end (it
+# exited, or never reads stdin) makes this fail with -32 (EPIPE); on
+# Linux it cannot raise the SIGPIPE that would kill this process
+# (lib/pipe_write_linux.w). On the other targets it is a plain write,
+# and process_run's poll check below is what avoids the write to a pipe
+# that is already closed.
+int process_write_stdin(int fd, char* data, int length):
+	return pipe_write_quiet(fd, data, length)
 
 
 struct process_capture:
@@ -1006,11 +1033,13 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 	if (os_windows()):
 		return process_run_windows_bytes(path, argv, opts, stdin_text, stdin_length, timeout_ms)
 	spawn_options* run_opts = spawn_options_new()
+	process_timeout_fn* on_timeout = 0
 	if (opts != 0):
 		run_opts.env = opts.env
 		run_opts.cwd = opts.cwd
 		run_opts.new_group = opts.new_group
 		run_opts.keep_fds = opts.keep_fds
+		on_timeout = opts.on_timeout
 	run_opts.stdin_mode = process_pipe
 	run_opts.stdout_mode = process_pipe
 	run_opts.stderr_mode = process_pipe
@@ -1031,6 +1060,7 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 
 	char* fds = cast(char*, malloc(3 * 8))
 	int timed_out = 0
+	int grace = 0   # 1 once the deadline passed and on_timeout was asked
 	int stdout_open = 1
 	int stderr_open = 1
 	while (stdout_open | stderr_open | (p.stdin_fd >= 0)):
@@ -1059,6 +1089,15 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 			int ready = poll(cast(int*, fds), nfds, wait_ms)
 			if (ready < 0): timed_out = 1
 			if (ready == 0): timed_out = 1
+		if (timed_out && (grace == 0) && (on_timeout != 0)):
+			# The deadline passed: one last word for the child, and
+			# its output is drained for the grace period it is given.
+			grace = 1
+			int extra_ms = on_timeout(p.pid)
+			if (extra_ms > 0):
+				deadline = process_monotonic_ms() + extra_ms
+				timed_out = 0
+				continue
 		if (timed_out):
 			process_kill_group(p, sigkill)
 			process_close_stdin(p)
@@ -1066,12 +1105,19 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 			stderr_open = 0
 		else:
 			if (stdin_slot >= 0):
-				if (process_pollfd_revents(fds, stdin_slot) != 0):
+				int stdin_events = process_pollfd_revents(fds, stdin_slot)
+				if ((stdin_events & 24) != 0):
+					# POLLERR (8), or POLLHUP (16) where the kernel
+					# reports it on a write end: the child closed its
+					# stdin or exited without reading it. The rest of
+					# the input has nowhere to go.
+					process_close_stdin(p)
+				else if (stdin_events != 0):
 					# POLLOUT guarantees PIPE_BUF (4096) writable
 					# bytes, so a bounded write cannot block.
 					int chunk = stdin_length - stdin_offset
 					if (chunk > 4096): chunk = 4096
-					int written = write(p.stdin_fd, stdin_text + stdin_offset, chunk)
+					int written = process_write_stdin(p.stdin_fd, stdin_text + stdin_offset, chunk)
 					if (written > 0): stdin_offset = stdin_offset + written
 					if ((written < 0) || (stdin_offset >= stdin_length)): process_close_stdin(p)
 			if (stdout_slot >= 0):
@@ -1083,7 +1129,10 @@ process_result* process_run_bytes(char* path, char** argv, spawn_options* opts, 
 	free(fds)
 
 	int decoded = 0
-	if (timed_out):
+	if (timed_out || grace):
+		# A child that exited during the grace period (its streams
+		# closed) still timed out; the kill then finds nothing.
+		if (timed_out == 0): process_kill_group(p, sigkill)
 		process_wait(p)
 		decoded = process_status_timeout
 	else:

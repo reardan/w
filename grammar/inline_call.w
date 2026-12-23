@@ -126,6 +126,19 @@ inline_frame* inline_frame_top():
 	return cast(inline_frame*, inline_frames[inline_frames.length - 1])
 
 
+# The name of the function whose body is being emitted in place (a
+# contract clause's report names it, grammar/contract.w).
+char* inline_body_name():
+	return inline_record_at(inline_frame_top().record).name
+
+
+# Where the head clauses of that body end, as its definition decided:
+# 'requires' and 'ensures' are contextual, and a symbol of either name
+# declared since must not turn the copy's clause lines into statements.
+int inline_body_clause_end():
+	return inline_record_at(inline_frame_top().record).clause_to
+
+
 # The decision, with the grammar's context (grammar/statement.w's
 # in_generator_body, grammar/gpu_builtin.w's in_gpu_for_body,
 # grammar/while_statement.w's loop_depth: a body being emitted in
@@ -239,6 +252,7 @@ void inline_emit_call(int r, int s, int passed_args):
 	int saved_function = current_function_symbol
 	int saved_tab = enclosing_tab_level
 	int saved_defer_pending = defer_function_body_pending
+	int saved_contract_pending = contract_body_pending
 	int saved_saw_return = flow_saw_return
 	int saved_terminates = flow_terminates
 	int saved_loop_break = flow_loop_break
@@ -252,6 +266,10 @@ void inline_emit_call(int r, int s, int passed_args):
 	int saved_retain = ast_retain_mode
 	int saved_emit_retained = ast_emit_retained_mode
 	int saved_indirection = pointer_indirection
+	# K2: the body wraps or traps as its own definition says, wherever
+	# it is inlined
+	int saved_wrap_fn = overflow_wrap_fn
+	overflow_wrap_fn = rec.wrapping
 	char* saved_identifier = strclone(last_identifier)
 	# A declaration's initializer is where a call sits most often: the
 	# body's own declarations must not become "the last declared"
@@ -286,6 +304,8 @@ void inline_emit_call(int r, int s, int passed_args):
 	current_function_symbol = rec.sym
 	enclosing_tab_level = 0
 	defer_function_body_pending = 0
+	# ... but its contract clauses are checked here like anywhere (K1)
+	contract_body_pending = 1
 	flow_saw_return = 0
 	condition_context = 0
 	expression_lhs_readonly = 0
@@ -308,6 +328,7 @@ void inline_emit_call(int r, int s, int passed_args):
 	free(cast(char*, frame))
 	inline_open_syms.pop()
 	inline_depth = inline_depth - 1
+	overflow_wrap_fn = saved_wrap_fn
 	inline_const_count = saved_const_count
 	inline_const_note_end = 0
 
@@ -319,6 +340,7 @@ void inline_emit_call(int r, int s, int passed_args):
 	current_function_symbol = saved_function
 	enclosing_tab_level = saved_tab
 	defer_function_body_pending = saved_defer_pending
+	contract_body_pending = saved_contract_pending
 	flow_saw_return = saved_saw_return
 	flow_terminates = saved_terminates
 	flow_loop_break = saved_loop_break

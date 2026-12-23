@@ -102,6 +102,7 @@ void hmac_compute(int alg, char* key, int key_len, char* data, int data_len, cha
 # Constant-time comparison of two len-byte MACs: 1 when equal, 0 when
 # not. Accumulates the OR of all byte differences so timing does not
 # depend on where (or whether) the inputs differ.
+@pure
 int hmac_equal(char* a, char* b, int len):
 	int diff = 0
 	for i in range(len): diff = diff | ((a[i] & 255) ^ (b[i] & 255))

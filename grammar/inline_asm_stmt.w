@@ -287,6 +287,7 @@ int inline_asm_statement():
 	if (nextc != ':'): return 0
 	if (sym_lookup(c"asm_native") >= 0): return 0
 	script_profile_reject(c"script profile: inline asm is not allowed")
+	effects_note_construct(effect_reason_asm_native)
 	get_token()        # 'asm_native'
 	int body_level = tab_level
 	get_token()        # ':'

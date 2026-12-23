@@ -12,6 +12,11 @@ package.wmeta must parse, its package name must match the dependency entry,
 its version must satisfy the declared constraint, and no two packages in
 the resulting set may claim the same top-level module path.
 
+It then applies the import rule of the test hygiene gate to every
+loaded package (tools/wmeta_test_gate.w): a source file that reaches
+lib.testing through its imports must be a test, a fixture or a
+"testing.w" support module.
+
 This is tooling-only validation: the compiler's import resolution is
 untouched, and a build that does not run from an isolated root can still
 pick up files from an ancestor W tree (see docs/package_metadata.txt).
@@ -20,6 +25,7 @@ import lib.lib
 import lib.stream
 import lib.wmeta
 import structures.string
+import tools.wmeta_test_gate
 
 
 void wmeta_usage():
@@ -42,6 +48,8 @@ int main(int argc, int argv):
 		meta_path = *arg
 
 	wmeta_check* check = wmeta_check_file(meta_path)
+	# The test hygiene gate needs the package directories to walk.
+	if (check.errors.length == 0): wmeta_test_gate(check)
 	if (check.errors.length > 0):
 		wstream* err = stderr_writer()
 		for char* message in check.errors:
@@ -74,3 +82,6 @@ int main(int argc, int argv):
 # wbuild: step="bin/wmeta check tests/metadata/bad_constraint/package.wmeta" expect_fail expect_stderr="does not satisfy constraint ^2.0.0"
 # wbuild: step="bin/wmeta check tests/metadata/collision/package.wmeta" expect_fail expect_stderr="top-level module path 'net' claimed by packages"
 # wbuild: step="bin/wmeta check tests/metadata/no_such_dir/package.wmeta" expect_fail expect_stderr="cannot read package.wmeta"
+# wbuild: step="bin/wmeta check tests/metadata/gate_fixture_ok/package.wmeta" expect_stdout="wmeta: OK package 'example.gate_ok' version 1.0.0"
+# wbuild: step="bin/wmeta check tests/metadata/gate_fixture_direct/package.wmeta" expect_fail expect_stderr="app.w imports lib.testing but is not a '_test.w' file, a fixture or a 'testing.w' support module"
+# wbuild: step="bin/wmeta check tests/metadata/gate_fixture_indirect/package.wmeta" expect_fail expect_stderr="app.w imports helpers.util, which reaches lib.testing, but is not a '_test.w' file, a fixture or a 'testing.w' support module" expect_stderr="helpers/util.w imports support.testing, which reaches lib.testing, but is not" reject_stderr="sample_fixture.w" reject_stderr="support/testing.w imports"

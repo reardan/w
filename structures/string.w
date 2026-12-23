@@ -259,7 +259,7 @@ void __w_template_fmt(string_builder* s, int value, int kind, int width, int pre
 		char* alphabet = c"0123456789abcdef"
 		if (kind == 2): alphabet = c"0123456789ABCDEF"
 		# '>>' is arithmetic: mask the shifted-in sign bits off
-		int keep = (1 << (8 * __word_size__ - shift)) - 1
+		int keep = ~(-1 << (8 * __word_size__ - shift))
 		int pos = size
 		int v = value
 		int more = 1

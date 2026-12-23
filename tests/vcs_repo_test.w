@@ -143,10 +143,9 @@ void test_repo_write_lookup_remove():
 	repo_remove_file(vrt_work(), c"top.txt")
 	repo_remove_file(vrt_work(), c"not-there.txt")
 
-
-# Runs last: the files repo_remove_file deleted leave only the empty
-# parents repo_write_file_bytes created, and the object store.
-void test_repo_cleanup():
+	# The files repo_remove_file deleted leave only the empty parents
+	# repo_write_file_bytes created, and the object store. (Part of this
+	# test, not one of its own: it checks what the calls above left.)
 	char* sub = path_join(vrt_work(), c"dir/sub")
 	assert_equal(0, rmdir(sub))
 	char* dir = path_join(vrt_work(), c"dir")

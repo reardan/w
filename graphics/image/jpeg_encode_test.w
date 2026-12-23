@@ -146,7 +146,7 @@ void test_jpeg_encode_extremes_and_stuffing():
 	char* rgba = cast(char*, malloc(w * h * 4))
 	int seed = 12345
 	for i in range(w * h * 4):
-		seed = (seed * 1103515245 + 12345) & 2147483647
+		seed = wrap_add(wrap_mul(seed, 1103515245), 12345) & 2147483647
 		int value = 0
 		if (((seed >> 16) & 1) != 0): value = 255
 		rgba[i] = value

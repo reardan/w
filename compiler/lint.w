@@ -31,6 +31,11 @@ Two families:
 The existing --imports and --bool-ops checks compose with --lint but
 stay separate: both audit the whole import closure, not just the roots.
 
+'unused-result' began as one of the semantic rules and is now an
+always-on warning: it needs no --lint and covers every file compiled,
+imports included (docs/projects/unused_result.md). It keeps its
+bracketed name, and 'nolint' on the line still silences it.
+
 --fix rewrites each root in place before compiling it, repairing every
 text issue a rewrite can settle mechanically: the rules above except
 line width, plus the two always-on style warnings (space indentation
@@ -39,6 +44,10 @@ and a missing final newline). Lines marked 'nolint' are left alone.
 
 # --lint: run the opt-in rules on the command-line roots
 int lint_mode
+# --lint-closure: the semantic rules cover every file of the import
+# closure, not only the roots (a tree-wide sweep reads each library file
+# through the programs that import it)
+int lint_closure_mode
 # --fix: rewrite the roots' fixable text issues before compiling them
 int lint_fix_mode
 # --quiet: suppress the "fixed N issue(s)" note
@@ -114,6 +123,7 @@ int lint_file_active():
 	# A body inlined at a call site (unit A5) was linted where it was
 	# defined
 	if (inline_depth != 0): return 0
+	if (lint_closure_mode): return 1
 	if ((lint_depth == 0) && (lint_root_files != 0)):
 		if (filename in lint_root_files): return 1
 	int i = 0
@@ -225,6 +235,8 @@ void lint_check_shadow():
 	if (p < 0): return
 	int t = sym_index_offset(p)
 	if (table[t + 1] != 'L'): return
+	# 'T _ = f()' is a discard, like '_ := f()': nothing reads either '_'
+	if ((table[sym_index_name_start(p)] == '_') && (table[sym_index_name_start(p) + 1] == 0)): return
 	int previous = load_int(sym_index_prev + p * 4)
 	if (previous < 0): return
 	if (sym_index_lint[previous] == 3): return
@@ -344,6 +356,252 @@ void lint_self_assign_end(char* name, int rhs_tokens, int line, int column):
 			warning3(c"warning: '", name, c"' is assigned to itself [self-assign]")
 			lint_end()
 	free(name)
+
+
+# --- unused-result (docs/projects/unused_result.md) ---------------------
+# An always-on warning, not gated by lint_mode: see the note at
+# lint_unused_result_check.
+
+int sum_type_is(int type);               /* grammar/sum_type.w */
+int safe_check_requested();              /* compiler/safe.w */
+int lint_current_function();             /* grammar/statement.w */
+int lint_statement_assigns();            /* grammar/statement.w */
+
+# Functions marked '@must_use' (grammar/object_attributes.w): name -> the
+# reason string (a char* stored as an int; the empty string when the mark
+# gives none). A generic function is recorded under its definition's
+# name, which every instance ('name$int') is found through.
+map[char*, int] must_use_functions
+
+
+void must_use_note(char* name, char* reason):
+	if (must_use_functions == 0): must_use_functions = new map[char*, int]
+	if (reason == 0): reason = c""
+	must_use_functions[strclone(name)] = cast(int, strclone(reason))
+
+
+# The reason recorded for the function called name: 0 when it carries no
+# mark, the empty string for a mark without a reason.
+char* must_use_reason(char* name):
+	if ((must_use_functions == 0) || (name == 0)): return 0
+	if (name in must_use_functions): return cast(char*, must_use_functions[name])
+	int i = 0
+	while ((name[i] != 0) && (name[i] != '$')): i = i + 1
+	if (name[i] == 0): return 0
+	char* base = strclone(name)
+	base[i] = 0
+	char* reason = 0
+	if (base in must_use_functions): reason = cast(char*, must_use_functions[base])
+	free(base)
+	return reason
+
+
+# 'w symbols --json': the "must_use" member of a marked function's
+# record, true or the reason; nothing for any other symbol.
+void must_use_write_json(char* name):
+	char* reason = must_use_reason(name)
+	if (reason == 0): return
+	diag_write_cstr(c", ")
+	if (reason[0] == 0): diag_write_cstr(c"\"must_use\": true")
+	else: diag_write_json_field(c"must_use", reason)
+
+
+# --lint's 'unused-value': the code position right after the binary
+# operator either emitter finished last, and the expression statement
+# lint_unused_value_check found to end there.
+int lint_value_end
+int lint_value_line
+int lint_value_column
+
+
+# Both operator emitters, after the code of an arithmetic, bitwise,
+# shift or comparison operator (not '&&', '||' or '?:', whose arms may
+# be run for their effect).
+void lint_note_operator():
+	if (lint_mode): lint_value_end = codepos
+
+
+# An expression statement that began at line/column was just emitted
+# from code position start, and its last bytes are not a call's. It
+# computes a value and drops it when they are an operator's ('f() == 0',
+# 'a + b'). An assignment anywhere in it keeps it quiet: a store into a
+# register-resident local need not emit a byte after the operator.
+void lint_unused_value_check(int start, int line, int column):
+	if ((lint_mode == 0) || (lint_value_end != codepos) || (lint_value_end <= start)): return
+	if (lint_statement_assigns() || (lint_file_active() == 0)): return
+	lint_value_line = line
+	lint_value_column = column
+
+
+void lint_unused_value_report():
+	int line = lint_value_line
+	lint_value_line = 0
+	if (lint_begin(line, lint_value_column, c"unused-value") == 0): return
+	diag_set_help(c"assign it, test it or delete the statement; '==' here is often a mistyped '='")
+	warning(c"warning: the value of this expression is computed and dropped [unused-value]")
+	lint_end()
+
+
+# The call either emitter finished last: the code position right after
+# its whole sequence (cleanup and result address included), the callee's
+# symbol (-1 for a call through a pointer and for a generic instance),
+# its declared return type, and its name when the emitter had one at
+# hand (a generic instance's mangled name; empty otherwise).
+int lint_call_end
+int lint_call_symbol
+int lint_call_type
+char* lint_call_name
+
+# The expression statement lint_unused_result_check found to be a call
+# whose value nothing reads: reported at the statement's end, after its
+# terminator is lexed, so both front ends print it at the same point.
+int lint_discard_line
+int lint_discard_column
+
+
+# 1 + the symbol of the function whose own statements are typed at a
+# prompt (a REPL, wdbg or wsh entry, repl/core.w): a call there is run
+# for its echo or its effect, so dropping its value is not reported.
+# 0 in a compile.
+int lint_interactive_function
+
+
+# Both call emitters, at the end of every call they emit.
+void lint_note_call(char* name, int symbol, int return_type):
+	lint_call_end = codepos
+	lint_call_symbol = symbol
+	lint_call_type = return_type
+	if (lint_call_name == 0): lint_call_name = cast(char*, malloc(256))
+	int i = 0
+	if (name != 0):
+		while ((name[i] != 0) && (i < 255)):
+			lint_call_name[i] = name[i]
+			i = i + 1
+	lint_call_name[i] = 0
+
+
+# Whether a declared return type is one whose value says if the call
+# worked: a wresult[T] instantiation, or a sum type named 'option' or
+# 'result' (generic or not), by value or behind one pointer.
+int lint_result_type(int type):
+	int t = type_unqualified(type)
+	if (t < 0): return 0
+	int level = type_get_pointer_level(t)
+	if (level > 1): return 0
+	if (level == 1): t = type_unqualified(type_lookup_previous_pointer(t))
+	if (t < 0): return 0
+	char* name = type_get_name(t)
+	if (starts_with(name, c"wresult$")): return 1
+	if (sum_type_is(t) == 0): return 0
+	if ((strcmp(name, c"option") == 0) || (strcmp(name, c"result") == 0)): return 1
+	return starts_with(name, c"option$") || starts_with(name, c"result$")
+
+
+# The bytes just emitted still belong to the call noted last: a method
+# call drops its saved receiver after the call returns.
+void lint_note_call_tail():
+	lint_call_end = codepos
+
+
+# Two arms of a conditional expression just joined: its value is no
+# single call's result, whatever bytes a target emits at the join.
+void lint_note_join():
+	lint_call_end = 0
+	lint_value_end = 0
+
+
+# A type as the source spells it: a generic instance's type-table name
+# 'wresult$config*' reads 'wresult[config*]', then the pointer stars.
+void lint_part_type(int type):
+	char* name = type_get_name(type)
+	char[2] piece
+	piece[1] = 0
+	int open = 0
+	for i in range(strlen(name)):
+		if (name[i] != '$'):
+			piece[0] = name[i]
+			diag_part(&piece[0])
+		else if (open): diag_part(c", ")
+		else:
+			diag_part(c"[")
+			open = 1
+	if (open): diag_part(c"]")
+	for i in range(type_get_pointer_level(type)): diag_part(c"*")
+
+
+# An expression statement that began at line/column was just emitted
+# from code position start. It discards a call's result exactly when the
+# last bytes it emitted are that call's: an assignment stores after the
+# call, an operator computes after it, and a call used as an argument is
+# followed by the outer call. Both front ends emit the same bytes, so
+# they agree on this by construction.
+#
+# The rule is an always-on warning: it runs in every file the compiler
+# compiles, imports included, with or without --lint. Two places stay
+# quiet: a body inlined at a call site, which was checked where it was
+# defined, and the statements of an interactive entry.
+void lint_unused_result_check(int start, int line, int column):
+	if ((lint_call_end != codepos) || (lint_call_end <= start)):
+		lint_unused_value_check(start, line, column)
+		return
+	if ((filename == 0) || (inline_depth != 0)): return
+	if ((lint_interactive_function != 0) && (lint_interactive_function == lint_current_function() + 1)): return
+	lint_discard_line = line
+	lint_discard_column = column
+
+
+# The end of every statement: report the discarded call noted above.
+void lint_unused_result_report():
+	if (lint_value_line != 0): lint_unused_value_report()
+	if (lint_discard_line == 0): return
+	int line = lint_discard_line
+	lint_discard_line = 0
+	int type = lint_call_type
+	# A dropped owner is the --safe checker's error, at this same place
+	if (safe_check_requested() && (type_safe_kind(type) == 1)): return
+	char* name = lint_call_name
+	if ((name[0] == 0) && (lint_call_symbol >= 0)):
+		sym_index_sync()
+		int p = sym_index_find(lint_call_symbol)
+		if (p >= 0): name = &table[sym_index_name_start(p)]
+	# 'function pointer' is the streaming emitter's name for a call
+	# through a pointer: no identifier has a space
+	int spaced = 0
+	for i in range(strlen(name)):
+		if (name[i] == ' '): spaced = 1
+	if (spaced): name = c""
+	char* reason = must_use_reason(name)
+	if ((reason == 0) && (lint_result_type(type) == 0)): return
+	if (lint_begin(line, lint_discard_column, c"unused-result") == 0): return
+	# A generic instance is shown by its definition's name
+	char* shown = strclone(name)
+	for i in range(strlen(shown)):
+		if (shown[i] == '$'): shown[i] = 0
+	if (shown[0] == 0): diag_set_help(c"bind it with '_ := ...' to discard it on purpose")
+	else:
+		char* help = strjoin(c"write '_ := ", shown)
+		char* whole = strjoin(help, c"(...)' to discard it on purpose")
+		diag_set_help(whole)
+		free(help)
+		free(whole)
+	if (shown[0] == 0): diag_part(c"warning: result of this call is discarded; it returns ")
+	else:
+		diag_part(c"warning: result of '")
+		diag_part(shown)
+		diag_part(c"' is discarded; ")
+	if (reason != 0):
+		diag_part(c"'")
+		diag_part(shown)
+		diag_part(c"' is marked @must_use")
+		if (reason[0] != 0):
+			diag_part(c": ")
+			diag_part(reason)
+	else:
+		if (shown[0] != 0): diag_part(c"it returns ")
+		lint_part_type(type)
+	warning(c" [unused-result]")
+	free(shown)
+	lint_end()
 
 
 # --- text rules and --fix ----------------------------------------------

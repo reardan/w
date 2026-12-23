@@ -247,7 +247,7 @@ void wwasm_decode(wwasm* m, wwasm_function* f):
 		else if (c == 252):
 			op.a = wwasm_leb(m, 0)
 			if (op.a != 0): wwasm_fail(m, c"unsupported extended opcode")
-		else if (!(c == 0 || c == 1 || c == 15 || c == 26 || c == 27 || (c >= 69 && c <= 79) || (c >= 91 && c <= 96) || (c >= 103 && c <= 120) || c == 124 || c == 126 || c == 128 || c == 130 || c == 136 || (c >= 146 && c <= 149) || c == 167 || c == 172 || c == 173 || c == 178 || c == 188 || c == 190)):
+		else if (!(c == 0 || c == 1 || c == 15 || c == 26 || c == 27 || (c >= 69 && c <= 79) || c == 82 || (c >= 91 && c <= 96) || (c >= 103 && c <= 120) || c == 124 || c == 126 || c == 128 || c == 130 || c == 136 || (c >= 146 && c <= 149) || c == 167 || c == 172 || c == 173 || c == 178 || c == 188 || c == 190)):
 			wwasm_fail(m, c"unsupported WebAssembly opcode")
 	if (!root_ended || blocks.length != 0 || f.ops.length == 0): wwasm_fail(m, c"unterminated function")
 	else if (f.ops[f.ops.length - 1].code != 11): wwasm_fail(m, c"unterminated function")
@@ -404,6 +404,10 @@ void wwasm_validate_function(wwasm* m, wwasm_function* f):
 			if (c == 124 || c == 126 || c == 128 || c == 130 || c == 136):
 				input = 126
 				output = 126
+				binary = 1
+			# i64.ne: the product check of --overflow=trap (code_generator/wasm.w)
+			if (c == 82):
+				input = 126
 				binary = 1
 			if (c == 167): input = 126
 			if (c == 172 || c == 173): output = 126
@@ -654,6 +658,7 @@ int wwasm_numeric(wwasm* m, int c, int a, int b):
 	if (c == 77): return ux <= uy
 	if (c == 78): return x >= y
 	if (c == 79): return ux >= uy
+	if (c == 82): return a != b
 	if (c >= 103 && c <= 105):
 		int n = 0
 		if (c == 103):
@@ -768,7 +773,7 @@ int wwasm_execute(wwasm* m, int index, list[int] args):
 		else if (c > 67):
 			int b = 0
 			int a = stack.pop()
-			if ((c >= 70 && c <= 79) || (c >= 91 && c <= 96) || (c >= 106 && c <= 120) || c == 124 || c == 126 || c == 128 || c == 130 || c == 136 || (c >= 146 && c <= 149)):
+			if ((c >= 70 && c <= 79) || c == 82 || (c >= 91 && c <= 96) || (c >= 106 && c <= 120) || c == 124 || c == 126 || c == 128 || c == 130 || c == 136 || (c >= 146 && c <= 149)):
 				b = a
 				a = stack.pop()
 			stack.push(wwasm_numeric(m, c, a, b))

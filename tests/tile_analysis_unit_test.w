@@ -13,6 +13,13 @@ void tile_unit_init():
 	tile_unit_initialized = 1
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): under isolation every test's process starts from this state
+# instead of building it again.
+void testing_file_setup():
+	tile_unit_init()
+
+
 tile_node* tile_unit_literal(int value):
 	tile_node* node = tile_node_new(tile_literal)
 	node.value = value

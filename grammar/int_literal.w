@@ -95,9 +95,22 @@ void int_literal_decimal_wrap_check(int n, int negative):
 	warning(c"warning: decimal integer literal is above 2147483647 and wraps to a negative int on every target; use cast(int, ...) if the bit pattern is intended")
 
 
+# The decimal digits at s, wrapping in the host word as the hex and
+# binary decoders do (a 32-bit host wraps above 2147483647, which
+# int_literal_decimal_check reports): lib/lib.w's atoi without its sign
+# handling, kept apart so atoi itself stays checked under
+# --overflow=trap.
+int int_literal_decimal(char* s): # overflow: wrap (literal digits wrap in a 32-bit host word)
+	int n = 0
+	while ((s[0] >= '0') && (s[0] <= '9')):
+		n = n * 10 + s[0] - '0'
+		s = s + 1
+	return n
+
+
 # Decode the current numeric token without emitting code or consuming it.
 # Shared by the streaming primary rule and the committed AST literal pass.
-int int_literal_value(int negative):
+int int_literal_value(int negative): # overflow: wrap (literal digits wrap in a 32-bit host word)
 	int n = 0
 	int i = 0
 

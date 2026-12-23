@@ -29,7 +29,7 @@ int fs_test_open_rw(char* path):
 # The largest word: 2^63 - 1 on x86-64, 2^31 - 1 on i386.
 int fs_test_word_max():
 	int top = 1 << (__word_size__ * 8 - 1)
-	return top - 1
+	return ~top
 
 
 void test_fs_positional_io_keeps_file_position():
@@ -93,7 +93,7 @@ void test_fs_sparse_positional_write_at_large_offset():
 	int offset = 0
 	if (__word_size__ == 8):
 		# 5 GiB: beyond any 32-bit offset.
-		offset = 5 * 1024 * 1024 * 1024
+		offset = 5 << 30
 		assert_equal(5, offset / 1073741824)
 	else:
 		# i386: the documented limit is the word, 2^31 - 1.

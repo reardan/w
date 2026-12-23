@@ -376,6 +376,7 @@ void __w_gpu_init():
 # comment. Returns 0, CUDA_ERROR_INVALID_DEVICE for an out-of-range
 # ordinal, or the driver's CUresult. Never exits. The switch itself is
 # lazy: the context is created / made current by the next GPU call.
+@must_use("the CUresult says whether the device was selected")
 int gpu_try_set_device(int n):
 	int err = __w_gpu_driver()
 	if (err != 0):
@@ -489,6 +490,7 @@ int gpu_available():
 
 # Managed allocation, or 0 on failure (the CUresult goes to
 # gpu_last_error). Never exits.
+@must_use("0 when the allocation failed")
 char* gpu_try_alloc(int bytes):
 	if (__w_gpu_try_init() != 0): return 0
 	char* cell = __w_gpu_cell()
@@ -501,6 +503,7 @@ char* gpu_try_alloc(int bytes):
 
 # Device-only allocation, or 0 on failure (see gpu_device_alloc).
 # Never exits.
+@must_use("0 when the allocation failed")
 char* gpu_try_device_alloc(int bytes):
 	if (__w_gpu_try_init() != 0): return 0
 	char* cell = __w_gpu_cell()
@@ -536,6 +539,7 @@ char* gpu_device_alloc(int bytes):
 
 # Host -> device copy; returns the CUresult. Blocks the host; ordered
 # after prior launches.
+@must_use("the CUresult says whether the copy happened")
 int gpu_try_memcpy_to(char* dst_dev, char* src_host, int bytes):
 	int err = __w_gpu_try_init()
 	if (err != 0):
@@ -545,6 +549,7 @@ int gpu_try_memcpy_to(char* dst_dev, char* src_host, int bytes):
 
 # Device -> host copy; returns the CUresult. The copy waits for prior
 # launches, so an earlier kernel fault can surface here.
+@must_use("the CUresult says whether the copy happened")
 int gpu_try_memcpy_from(char* dst_host, char* src_dev, int bytes):
 	int err = __w_gpu_try_init()
 	if (err != 0):
@@ -561,6 +566,7 @@ int gpu_try_free(char* p):
 
 # Wait for the current device's enqueued work; returns the CUresult —
 # the point where an async kernel fault is reported.
+@must_use("the CUresult is where an asynchronous kernel fault is reported")
 int gpu_try_sync():
 	int err = __w_gpu_try_init()
 	if (err != 0):

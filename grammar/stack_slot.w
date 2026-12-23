@@ -145,6 +145,13 @@ int identifier_value_at(int t, char* name);   /* grammar/identifier.w */
 
 
 void direct_call_record_aux(int s, int kind, int id, int aux):
+	# Effect sets (compiler/effects.w): the callee of a direct call
+	# (kind 1) or of a body emitted in its place (kind 4)
+	if (effects_active):
+		if (kind == 1): effects_note_symbol(id)
+		elif (kind == 4):
+			inline_record* inlined = inline_record_at(id)
+			effects_note_symbol(inlined.sym)
 	if (direct_call_count == direct_call_capacity):
 		int cap = direct_call_capacity * 2
 		if (cap == 0): cap = 64

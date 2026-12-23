@@ -42,7 +42,7 @@ process_result* native_shell(char* command):
 	return r
 
 
-void test_native_asm_setup():
+void testing_file_setup():
 	native_dir = tool_scratch(c"native_asm_")
 	assert_equal(0, mkdir(native_dir, 493))
 
@@ -115,6 +115,6 @@ void test_native_asm_rejects():
 	native_reject(1, c"\t\t\".pushsection w_x,\\\"aQ\\\"\"\n\t\t\".popsection\"\n", c"unsupported section flag")
 
 
-void test_native_asm_cleanup():
+void testing_file_teardown():
 	dir_remove_all(native_dir)
 	free(native_dir)

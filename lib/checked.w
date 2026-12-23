@@ -70,7 +70,7 @@ int unsigned_shr(int x, int k):
 	int bits = checked_word_bits()
 	if (k <= 0): return x
 	if (k >= bits): return 0
-	return (x >> k) & ((1 << (bits - k)) - 1)
+	return (x >> k) & ~(-1 << (bits - k))
 
 
 int checked_fail(int* out):
@@ -85,20 +85,23 @@ int checked_ok(int* out, int v):
 
 # ---- signed -----------------------------------------------------------------
 
+@pure
 int checked_add(int a, int b, int* out):
-	int s = a + b
+	int s = wrap_add(a, b)
 	# Overflow iff both operands share a sign the wrapped sum lacks.
 	if (((a ^ s) & (b ^ s)) < 0): return checked_fail(out)
 	return checked_ok(out, s)
 
 
+@pure
 int checked_sub(int a, int b, int* out):
-	int d = a - b
+	int d = wrap_sub(a, b)
 	# Overflow iff the operands differ in sign and d's sign differs from a's.
 	if (((a ^ b) & (a ^ d)) < 0): return checked_fail(out)
 	return checked_ok(out, d)
 
 
+@pure
 int checked_mul(int a, int b, int* out):
 	if ((a == 0) || (b == 0)): return checked_ok(out, 0)
 	int min = checked_int_min()
@@ -109,7 +112,7 @@ int checked_mul(int a, int b, int* out):
 	if (b == 0 - 1):
 		if (a == min): return checked_fail(out)
 		return checked_ok(out, 0 - a)
-	int p = a * b
+	int p = wrap_mul(a, b)
 	# A wrapped product differs from a*b by a multiple of 2^bits, which
 	# truncating division by |a| <= 2^(bits-1) cannot hide.
 	if ((p / a) != b): return checked_fail(out)
@@ -124,14 +127,14 @@ int checked_neg(int a, int* out):
 # ---- unsigned word ----------------------------------------------------------
 
 int checked_add_u(int a, int b, int* out):
-	int s = a + b
+	int s = wrap_add(a, b)
 	if (unsigned_lt(s, a)): return checked_fail(out)
 	return checked_ok(out, s)
 
 
 int checked_sub_u(int a, int b, int* out):
 	if (unsigned_lt(a, b)): return checked_fail(out)
-	return checked_ok(out, a - b)
+	return checked_ok(out, wrap_sub(a, b))
 
 
 # Unsigned multiply via half words: a = a1*2^h + a0, b = b1*2^h + b0
@@ -146,9 +149,9 @@ int checked_mul_u(int a, int b, int* out):
 	int b1 = unsigned_shr(b, h)
 	int b0 = b & half_mask
 	if ((a1 != 0) && (b1 != 0)): return checked_fail(out)
-	int cross = a1 * b0 + a0 * b1
+	int cross = wrap_add(wrap_mul(a1, b0), wrap_mul(a0, b1))
 	if (unsigned_shr(cross, h) != 0): return checked_fail(out)
-	return checked_add_u(cross << h, a0 * b0, out)
+	return checked_add_u(cross << h, wrap_mul(a0, b0), out)
 
 
 # ---- narrowing --------------------------------------------------------------

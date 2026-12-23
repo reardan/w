@@ -165,7 +165,7 @@ void tar_entry_free(tar_entry* e):
 
 int tar_word_max():
 	int m = 1 << (__word_size__ * 8 - 1)
-	return m - 1
+	return ~m
 
 
 int tar_word_min():
@@ -198,6 +198,7 @@ char* tar_nts(char* field, int width):
 # negative) or octal digits, optionally space-padded and NUL/space
 # terminated; an empty field is 0. Returns 0, TAR_ERR_BAD_HEADER or
 # TAR_ERR_TOO_LARGE (the value does not fit in a word).
+@must_use("the status is the only sign that the field was rejected")
 int tar_parse_number(char* field, int width, int* out):
 	*out = 0
 	int first = field[0] & 255

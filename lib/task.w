@@ -39,6 +39,11 @@ cancels the whole group before the wait returns. Channels, locks and
 select live in lib/task_chan.w and lib/task_sync.w on top of the wait
 queues defined here.
 
+Tracing: with W_TRACE_THREADS=FILE set, task spawn, park (with what it
+waits on), resume and finish are recorded in the ring of the thread the
+task runs on (lib/thread_trace.w; docs/projects/threads.md "Tracing").
+Each site is one test of thread_trace_off.
+
 Threads: one scheduler belongs to one thread. The current task is a
 plain global unless lib/task_runtime.w installs thread-local accessors
 (one scheduler per worker thread there). Awaits are only legal inside a
@@ -53,6 +58,8 @@ import lib.time
 import lib.event_loop
 import lib.io_wait
 import lib.container
+import lib.lock_level
+import lib.thread_trace
 import structures.deque
 
 
@@ -142,6 +149,7 @@ struct task:
 	task_wait_queue* joiners   # tasks blocked in task_join, 0 until first join
 	void* group        # task_group* that owns it, 0 if none
 	void* sched        # task_scheduler*, see task_sched
+	wlock_set* held_locks      # leveled task_mutexes it holds (lib/task_sync.w), 0 until the first
 
 
 # Called after a task completes (lib/task_runtime.w counts outstanding
@@ -204,6 +212,31 @@ task* task_current():
 # 1 when called from inside a running task.
 int task_in_task():
 	return cast(int, task_active_get()) != 0
+
+
+/* Tracing (lib/thread_trace.w). Reached only while tracing is on. */
+
+void task_trace_spawned(task* t):
+	task* parent = task_active_get()
+	int parent_id = 0
+	if (cast(int, parent) != 0): parent_id = parent.id
+	thread_trace_task_note(thread_trace_task_spawn, parent_id, cast(int, t), t.id)
+
+
+# t is about to park in state, with a timer of delay ms (-1: none). A
+# hint left by the caller (thread_trace_park_hint: a channel, a mutex,
+# the task joined) replaces the reason and object guessed here.
+void task_trace_parks(task* t, int state, int delay):
+	int reason = thread_trace_park_queue
+	int object = 0
+	if (state == task_state_waiting_fd):
+		reason = thread_trace_park_io
+		object = t.wait_fd
+	else if (state == task_state_waiting_timer): reason = thread_trace_park_sleep
+	else if (state == task_state_waiting_task): reason = thread_trace_park_join
+	else if (state == task_state_waiting_external): reason = thread_trace_park_external
+	else if (cast(int, t.wait_one) != 0): object = cast(int, t.wait_one.queue)
+	thread_trace_task_parks(t.id, reason, object, delay)
 
 
 /* Wait queues: intrusive doubly linked lists of task_waiter. */
@@ -355,6 +388,7 @@ int task_park(task* t, int state, int timeout_ms, int timeout_value):
 		t.wait_timer_id = event_loop_add_timer(task_sched(t).loop, delay, task_on_timer, cast(void*, t))
 	t.state = state
 	t.park_seq = t.park_seq + 1
+	if (thread_trace_off == 0): task_trace_parks(t, state, delay)
 	__w_gen_yield(t.gen, 0)
 	return t.wake_value
 
@@ -377,6 +411,7 @@ void task_reclaim(task_scheduler* s, task* t):
 	moved.slot = t.slot
 	list_remove_at[task*](s.tasks, last)
 	if (cast(int, t.joiners) != 0): free(cast(void*, t.joiners))
+	lock_level_discard(&t.held_locks)
 	free(cast(void*, t))
 
 
@@ -391,6 +426,10 @@ task_group_done_fn* task_group_done_hook
 # The body returned or fell off the end: gen_next already unmapped its
 # stack, so gen_free only releases the generator object here.
 void task_complete(task_scheduler* s, task* t):
+	# A leveled task_mutex the body still holds can never be released:
+	# trap (lib/lock_level.w). Frees the task's record otherwise.
+	if (cast(int, t.held_locks) != 0): lock_level_finish(&t.held_locks, 1)
+	if (thread_trace_off == 0): thread_trace_task_note(thread_trace_task_finish, t.id, 0, t.result)
 	t.state = task_state_done
 	s.active_count = s.active_count - 1
 	gen_free(t.gen)
@@ -407,6 +446,7 @@ void task_resume(task_scheduler* s, task* t):
 	if (t.state == task_state_done): return
 	task* previous = task_active_get()
 	task_active_set(t)
+	if (thread_trace_off == 0): thread_trace_task_note(thread_trace_task_resume, t.id, 0, t.wake_value)
 	int alive = gen_next(t.gen)
 	task_active_set(previous)
 	if (alive == 0):
@@ -436,6 +476,7 @@ int task_io_check():
 	return task_park_check(task_current())
 
 
+@must_use("the result is the only pointer to the allocation")
 task_scheduler* task_scheduler_new():
 	io_check_hook = task_io_check
 	io_wait_hook = task_io_wait
@@ -482,10 +523,12 @@ task* task_spawn(task_scheduler* s, generator* g):
 	t.joiners = 0
 	t.group = 0
 	t.sched = cast(void*, s)
+	t.held_locks = 0
 	t.slot = s.tasks.length
 	s.tasks.push(t)
 	deque_push_back[task*](s.ready, t)
 	s.active_count = s.active_count + 1
+	if (thread_trace_off == 0): task_trace_spawned(t)
 	if (cast(int, s.on_spawn) != 0): s.on_spawn(t, s.on_spawn_context)
 	return t
 
@@ -582,6 +625,7 @@ void task_scheduler_free(task_scheduler* s):
 		task* t = s.tasks[i]
 		if (cast(int, t.gen) != 0): gen_free(t.gen)
 		if (cast(int, t.joiners) != 0): free(cast(void*, t.joiners))
+		lock_level_discard(&t.held_locks)
 		free(cast(void*, t))
 		i = i + 1
 	list_free[task*](s.tasks)
@@ -672,6 +716,7 @@ int task_join_timeout(task* target, int timeout_ms):
 	task_waiter_init(&w, t)
 	task_waiter_link(target.joiners, &w)
 	t.wait_one = &w
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_join, cast(int, target))
 	return task_park(t, task_state_waiting_task, timeout_ms, task_err_timed_out())
 
 

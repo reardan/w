@@ -55,9 +55,11 @@ natively on the Mac with `tools/mac/run_darwin_tests.sh`.
 ./wbuild profile_refresh  # regenerate profiles/*.wprof (self, self_x64, bench corpus) from instrumented runs; commit the result when hot code changed
 ./wbuild profile_check  # non-failing report: how much of each committed profile still matches the tree (bin/wprof stats); in tests
 ./wbuild tests       # full pre-merge suite
+./wbuild mutate_test # curated must-break edits (tests/mutate/variants.txt): every variant must be KILLED; in tests
 ./wbuild update      # ONLY after verify_x64: archives seed, promotes the bin/wv3_64 fixpoint to ./w (local only; publishing = release + SEEDS bump, docs/release.md)
 ./wbuild wdbg        # in-process debugger (bin/wdbg file.w)
 ./wbuild wdbg_web    # browser debugger (bin/wdbg_web file.w prints an https URL)
+./bin/wbuildd watch <target>...   # rerun on save (Linux; --changed = wtest selection per save, --check FILE = diagnostics per save); docs/projects/wbuildd.md "Watch mode"
 ./bin/wv2 repl.w -o bin/repl && ./bin/repl   # interactive REPL
 ```
 
@@ -104,6 +106,13 @@ is the rewriting formatter: `-w` rewrites files in the canonical spacing,
 formatted and `wfmt_check` (in `tests`) enforces it: run `bin/wfmt -w` on the
 `.w` files you change; `tools/wfmt_exclude.txt` lists files that must stay
 byte-exact (the `--safe` audited runtime sources, whitespace fixtures).
+
+**Explain a diagnostic**: `./bin/wv2 explain W0005` (or `explain '<message
+text>'`, `explain --list`) prints `docs/diagnostics/<code>.md`: meaning, a
+minimal example, the fix. `./wbuild diagnostics_test` compiles every
+example and fix and enforces the `TODO.txt` ratchets; after adding a
+diagnostic or an entry run `bin/diagnostics_check --write-todo`
+(docs/projects/diagnostics_explain.md).
 
 **Find declarations**: `./bin/wv2 symbols --json file.w` instead of grepping.
 
@@ -218,6 +227,93 @@ imports them needs one `./wbuild` first.
   from the manifest (literal step references + import closures); a
   `tools/test_map.w` residue rule is only needed for coupling the import
   graph cannot see (run-time data files, non-default-arch modules).
+- Test functions live in `*_test.w` or fixture files: a zero-argument
+  `test_*` function anywhere else is warning W0460 (and `--strict` fails
+  the self-host build); mark a deliberate one `# test-gate: allow` on its
+  definition line. `metadata_check` also rejects a non-test module that
+  reaches `lib.testing`. On Linux the runner forks a process per test
+  by default (`--test-timeout=MS`, default 300000): a failed assertion or
+  a crash fails that one test and the rest still run. `--isolate=off` /
+  `W_TEST_ISOLATE=0` selects the single-process runner (use it to step
+  through a test; `bin/wdbg` does so itself); macOS, Windows and wasm
+  keep the single-process default. Tests must not depend on definition
+  order: state every test of a file needs is made by `void
+  testing_file_setup()` (runs once in the runner before the first test,
+  inherited by every child) and removed by `void
+  testing_file_teardown()`; a file that must share one process says
+  `# wbuild: argv="--isolate=off"` with the reason.
+  `expect_trap(fn, text)` / `expect_exit(fn, status)` assert
+  that a function traps or exits, from an ordinary test, so a trap test
+  needs no fixture file and `expect_fail` step (docs/testing.md).
+- Run-time checks added by docs/projects/rattle_gap_plan.md: integer
+  division by zero traps with `division by zero` on every target and
+  `INT_MIN / -1` wraps (`--div-check=on`, default;
+  docs/projects/division_check.md); a mutex given a level
+  (`mutex_init_level`, `task_mutex_new_level`, `safe_mutex_new_level`)
+  traps when locks are taken out of order (docs/projects/threads.md,
+  "Lock levels"). A function body may open with `requires <expr>` and
+  `ensures <expr>` lines (contextual words; `result` names the returned
+  value in an `ensures`), checked at entry and at every exit and reported
+  as `requires failed: <text>` with the function, file, line and a stack
+  trace (`--contracts=on`, default; `off` compiles as if the lines were
+  empty; docs/projects/contracts.md). `--overflow=trap` (default `wrap`)
+  stops the program on signed `+ - *` overflow, a value that does not fit
+  a narrower integer destination, a shift count out of range and
+  `INT_MIN / -1` (docs/projects/overflow_trap.md). Say that wraparound is
+  intended with `wrap_add`/`wrap_sub`/`wrap_mul`, an unsigned type,
+  `@wrapping`, or a `# overflow: wrap (reason)` comment directly after
+  the function header's `:`. `./wbuild overflow_self_host_test` keeps the
+  compiler building and running under the flag: a new hash or mask helper
+  in the compiler tree needs the comment. `W_FLAGS=--overflow=trap
+  ./wbuild --keep-going <test targets>` rebuilds existing targets under
+  the flag (wexec keys its cache on `W_FLAGS`; do not name `build`).
+  `./wbuild overflow_suite_check` (`bin/overflow_suite`; more than an
+  hour, nightly, not in `tests`) runs the members of `tests` and
+  `tests_x64` that way and compares the targets that stop with
+  `tools/overflow_suite_stops.txt`: a new stop needs a fix, a mark,
+  `--overflow=wrap` on the target's own compile steps, or a line there
+  with its reason.
+- Marks on functions (attributes before the definition): `@no_io`,
+  `@no_alloc` and `@pure` are checked against the function's computed
+  effect set (W0500-W0503; `@assume_pure` is the unchecked escape;
+  `./bin/wv2 symbols --json file.w` prints every function's `effects`;
+  the primitive roots are tables in `compiler/effects.w`; building a
+  `map` or `set` is `alloc` only (the hash-seed draw is a trusted root),
+  so `@no_io` means no system call except the allocator's and that draw;
+  docs/projects/effect_marks.md). `@must_use("reason")` marks a function
+  whose result must not be dropped. A call statement that drops one, or
+  drops a `wresult[T]`/`result`/`option`, is the always-on warning
+  `unused-result` (W0520-W0522) in every file compiled, imports
+  included, so it fails a `--strict` build; `_ := f()` is the deliberate
+  discard and `# nolint` silences a line. A bare call typed at a REPL,
+  `bin/wsh` or `wdbg` prompt is exempt. `check --lint` adds the opt-in
+  `unused-value` (W0527: `f() == 0` or `a + b` as a statement);
+  `bin/unused_result_sweep` counts either rule over the tree after you
+  mark a function (docs/projects/unused_result.md).
+- Seed rule for all of the above: nothing in `bin/wv2 deps w.w` may use a
+  contract clause, a new attribute (`@pure`, `@must_use`, `@wrapping`,
+  ...) or a second `_ :=` in one block until `SEEDS` is bumped to a
+  release that knows them. The comment form `# overflow: wrap` is the
+  only mark the seed-compiled sources may carry today.
+- These audited sources are sha256-pinned in `compiler/safe_runtime.w`
+  and every `--safe` compile fails on a stale pin: `structures/w_list.w`,
+  `structures/hash_table.w`, `code_generator/integer.w`, `lib/thread.w`,
+  `lib/safe_thread.w`, `lib/lock_level.w`, `lib/thread_trace.w`,
+  `lib/exit_hook.w`, `lib/syscalls_linux_x86.w` (and the others listed
+  there). Re-pin (`sha256sum <file>`) after any edit to one.
+- A rule in `compiler/safe.w`, a run-time check or a compile-time gate
+  has a must-break variant in `tests/mutate/variants.txt` naming the test
+  that fails without it (`./wbuild mutate_test`, `bin/wmutate --only NAME
+  -v`). When you move or rewrite such code and the variant reports `ERROR
+  ... the 'find:' text occurs 0 times`, update the variant's edit; when
+  it reports `SURVIVED`, add the missing test. Do not delete a variant to
+  get green (docs/projects/mutation_testing.md).
+- A hang in threads or tasks: run the program (or `./wbuild <target>`)
+  with `W_TRACE_THREADS=FILE`; the trace is written at exit, on a crash,
+  on SIGQUIT, and before `wexec` kills a timed-out step. `bin/wtrace
+  FILE` (`./wbuild wtrace`) prints per-thread timelines, the longest lock
+  waits and holds, and any `deadlock:` cycle with both acquisition stacks
+  (docs/projects/threads.md, "Tracing"). Linux x86/x64 only.
 - New code in `compiler/`, `grammar/` and `code_generator/` needs a test
   that reaches it: the CI `coverage` job checks that >= 80% of changed
   executable lines ran under `tests` (`wcoverage changed`; `# coverage:

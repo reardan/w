@@ -47,6 +47,14 @@ int stack_pos
 int sym_lookup_calls
 int sym_lookup_steps
 
+# While an 'ensures' clause is compiled at a function exit
+# (grammar/contract.w, K1), the records at offsets sym_hide_from up to
+# sym_hide_to -- the locals the body declared -- do not resolve, so the
+# clause binds its names as it would at the head of the body.
+# sym_hide_to is 0 everywhere else.
+int sym_hide_from
+int sym_hide_to
+
 # --- symbol lookup index -------------------------------------------------
 # sym_index_offsets[i] is the table offset of the NUL of the i-th live
 # record -- exactly the value sym_lookup returns for it. The array exists
@@ -165,11 +173,33 @@ void sym_index_check():
 # is not merely an optimization -- its name bytes in the blob have been
 # deliberately corrupted, so reading a name here would repair the wrong
 # key and orphan the real one.
+#
+# sym_scope_drop_check (set by link_impl for the length of a compile):
+# a function symbol that is still undefined and has call sites threaded
+# on its chains must not leave the table, because the definition that
+# would patch them then declares a fresh record and every one of those
+# sites keeps its chain link as a call target. That happened to the trap
+# helpers called from the modules compiled before structures/w_list.w
+# defines them (declared on first use inside a function body, dropped at
+# the body's end); they are now declared up front
+# (runtime_helpers_declare, grammar/postfix_expr.w) and this makes a
+# repeat an internal error instead of a jump to garbage. The REPL and
+# wdbg's evaluator roll entries back, which drops such records on
+# purpose, so the check is off outside link_impl.
+int sym_scope_drop_check
+int sym_value_at(int t);
+int sym_rel_chain(int t);
 void sym_index_pop():
 	int p = sym_index_count - 1
 	int previous = load_int(sym_index_prev + p * 4)
 	if (previous != -2): sym_name_index[&table[sym_index_name_start(p)]] = previous
 	sym_index_count = p
+	if (sym_scope_drop_check == 0): return
+	int off = sym_index_offset(p)
+	if ((table[off + 1] != 'U') || (load_int(table + off + 10) != 2)): return
+	if ((sym_value_at(off) == code_offset) && (sym_rel_chain(off) == 0)): return
+	char* name = table + sym_index_name_start(p)
+	error3(c"internal error: function '", name, c"' was declared inside a scope that ended before its definition, so its call sites would never be patched (declare it in runtime_helpers_declare)")
 
 
 void sym_index_sync():
@@ -307,7 +337,7 @@ int sym_probe_exact(char* name):
 	int p = sym_name_index[name]
 	while (p >= 0):
 		int off = sym_index_offset(p)
-		if (off < table_pos): return off
+		if ((off < table_pos) && ((off >= sym_hide_to) || (off < sym_hide_from))): return off
 		p = load_int(sym_index_prev + p * 4)
 	return -1
 
@@ -361,11 +391,13 @@ int sym_lookup_quiet(char* s):
 	if (sym_name_index != 0):
 		if (s in sym_name_index):
 			int p = sym_name_index[s]
+			if (sym_hide_to != 0):
+				while ((p >= 0) && (sym_index_offset(p) < sym_hide_to) && (sym_index_offset(p) >= sym_hide_from)): p = load_int(sym_index_prev + p * 4)
 			if (p >= 0):
 				sym_lookup_steps = sym_lookup_steps + 1
 				found = sym_index_offset(p)
 				if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
-	if (sym_index_selfcheck):
+	if (sym_index_selfcheck && (sym_hide_to == 0)):
 		if (found != sym_index_scan(s)): error(c"symbol index: name index and scan disagree")
 	return found
 
@@ -615,6 +647,10 @@ int sym_declare_global(char* s, int type, int symtype):
 		# Forward-referenced symbol (e.g. 'main' pre-declared by be_start):
 		# this explicit declaration is the real source location
 		sym_set_decl_location(current_symbol, decl_file_index(), diag_token_line, diag_token_column)
+		# A runtime helper declared before its module was read
+		# (runtime_helpers_declare) carries the asm stubs' pseudo-type
+		# until the definition names its real one (sym_is_asm_stub)
+		if ((table[current_symbol + 1] == 'U') && (load_int(table + current_symbol + 6) == 4)): save_int(table + current_symbol + 6, type)
 
 	sym_last_declared_offset = current_symbol
 	sym_last_declared_line = diag_token_line
@@ -669,6 +705,15 @@ void rel_chain_patch(int head, int value):
 		int next = load_int(code + p) - code_offset
 		save_int(code + p, value - (code_offset + p + 4))
 		p = next
+
+
+# Call sites linked onto the rel32 chain of a function that is not
+# defined yet, counted for --ast-opt: a dead arm that holds such a site
+# cannot be removed, because the chain runs through its bytes
+# (compiler/ast_opt.w, ast_opt_region_contained). emitted_call_count
+# does not serve: overflow_trap_call puts it back, so that an overflow
+# check does not make an operand look impure.
+int sym_rel_links
 
 
 int sym_rel_chain(int t):
@@ -1053,6 +1098,13 @@ type __repl_call_site_hook_callback = fn(char*, int, int) -> void
 
 void const_global_note(int t, int start); /* grammar/program.w */
 
+# Effect sets (compiler/effects.w, imported at the end of this file): 1
+# while a definition's body is being compiled and its effects are being
+# collected. The hooks below hand it every function symbol the emitters
+# name.
+int effects_active
+void effects_note_symbol(int t);
+
 int sym_emit_value(int t, char* s):
 	# A kernel's body lives in the PTX module, not at a host address:
 	# referencing its name as a value can only be a miscall.
@@ -1091,6 +1143,7 @@ int sym_emit_value(int t, char* s):
 		# A const integer global or enum constant: promote() may load
 		# its known value as an immediate instead (O1)
 		if ((scope_type == 'D') && (symtype == 1) && (target_isa == 0)): const_global_note(t, slot_start)
+		if ((symtype == 2) && effects_active): effects_note_symbol(t)
 
 	int k = 0
 	if (verbosity >= 2):
@@ -1233,11 +1286,13 @@ void sym_emit_call(int t, char* s):
 		print_error(s)
 		print_error(c": call ")
 		sym_info(t)
+	if (effects_active): effects_note_symbol(t)
 	int slot = 0
 	if (table[t + 1] == 'D'): slot = call_direct_to(sym_value_at(t))
 	else:
 		int head = call_direct_link(sym_rel_chain(t))
 		sym_set_rel_chain(t, head)
+		sym_rel_links = sym_rel_links + 1
 		slot = head - code_offset
 	if (repl_call_site_hook != 0): (cast(__repl_call_site_hook_callback*, repl_call_site_hook))(s, slot, 1)
 
@@ -1498,3 +1553,6 @@ void emit_debugging_symbols(int word_size):
 # DWARF .debug_info/.debug_abbrev/.debug_frame writers: imported last
 # because they read the symbol and type tables (issue #536).
 import code_generator.dwarf_info
+# Effect records, keyed like everything else here by table offset
+# (docs/projects/effect_marks.md).
+import compiler.effects

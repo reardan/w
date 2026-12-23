@@ -139,7 +139,9 @@ int asm_block_misplaced():
 		found = peek(c":") && (token_newline == 0)
 	getchar_seek(file, entry.byte_offset)
 	tokenizer_snapshot_restore(&entry, c"asm")
-	if (found): error(c"an asm block must open a function body, before its first statement")
+	if (found):
+		contract_clause_before_asm()
+		error(c"an asm block must open a function body, before its first statement")
 	return 0
 
 
@@ -203,6 +205,7 @@ int asm_function_body(int current_symbol, char* name):
 			get_token()
 	if ((token[0] == 0) || (tab_level < body_level) || (token_newline == 0)):
 		error3(c"function '", name, c"' needs a portable W body after its asm blocks")
+	if ((token[0] == 'r') || (token[0] == 'e')): contract_clause_asm(name)
 	if (matched == 0):
 		getchar_seek(file, last.byte_offset)
 		tokenizer_snapshot_restore(&last, c":")

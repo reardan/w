@@ -353,9 +353,9 @@ void test_zip_corrupted_fields():
 	assert_equal(ZIP_ERR_BAD_SIZE, zip_test_read_code(d, c"dir/deflated.txt"))
 	zip_test_put32(d.data + c_deflated + 24, 500)
 
-	d.data[c_deflated + 16] = d.data[c_deflated + 16] ^ 255   # CRC
+	d.data[c_deflated + 16] = cast(char, d.data[c_deflated + 16] ^ 255)   # CRC
 	assert_equal(ZIP_ERR_BAD_CRC, zip_test_read_code(d, c"dir/deflated.txt"))
-	d.data[c_deflated + 16] = d.data[c_deflated + 16] ^ 255
+	d.data[c_deflated + 16] = cast(char, d.data[c_deflated + 16] ^ 255)
 
 	d.data[85 + 30 + 16] = 255                # deflate block type 3
 	assert_equal(INFLATE_ERR_BAD_BTYPE, zip_test_read_code(d, c"dir/deflated.txt"))
@@ -426,7 +426,7 @@ void test_zip_truncation_and_byte_flip_sweep():
 	int flagged = 0
 	for i in range(d.length):
 		int saved = d.data[i]
-		d.data[i] = saved ^ 255
+		d.data[i] = cast(char, saved ^ 255)
 		flagged = flagged + zip_test_try_all(d.data, d.length)
 		d.data[i] = saved
 	asserts(c"most corruptions are detected", flagged > d.length / 2)
@@ -438,7 +438,7 @@ void test_zip_truncation_and_byte_flip_sweep():
 		assert1(zip_test_try_all(d.data, n))
 	for i in range(d.length):
 		int saved = d.data[i]
-		d.data[i] = saved ^ 255
+		d.data[i] = cast(char, saved ^ 255)
 		zip_test_try_all(d.data, d.length)
 		d.data[i] = saved
 	zip_data_free(d)

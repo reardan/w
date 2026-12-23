@@ -30,7 +30,7 @@ void check_report_format():
 	assert_equal(0, capture_report(c, &buffer[0]))
 	int minimum = 1 << (__word_size__ * 8 - 1)
 	for kind in range(1, 7):
-		wg_error(c, kind, -1, minimum - 1, 123, 456)
+		wg_error(c, kind, -1, ~minimum, 123, 456)
 		c.error_allocation = 789
 		c.error_free = 999
 		c.error_offset = minimum
@@ -41,7 +41,7 @@ void check_report_format():
 		assert1(report != 0)
 		assert_strings_equal(wg_error_name(kind), json_object_get(report, c"kind").string_value)
 		assert_equal(kind, json_object_get(report, c"code").int_value)
-		assert_equal(minimum - 1, json_object_get(report, c"size").int_value)
+		assert_equal(~minimum, json_object_get(report, c"size").int_value)
 		assert_equal(minimum, json_object_get(report, c"offset").int_value)
 		char* address = json_object_get(report, c"address").string_value
 		assert_equal(__word_size__ * 2 + 2, strlen(address))

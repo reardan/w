@@ -22,6 +22,13 @@ You should get an acknowledgement within a week. Fixes are developed in a
 private advisory fork where possible and the advisory is published once a
 fixed release is available.
 
+## What W does and does not promise
+
+[docs/threat_model.md](docs/threat_model.md) says what is trusted, what
+`--safe`, `--profile=script` and `wvm` cells claim, how generated
+binaries are hardened today, and which holes are known. Read it before
+relying on W for anything that faces untrusted input.
+
 ## Supported versions
 
 Only the latest release and `main` receive security fixes.
@@ -31,3 +38,9 @@ Only the latest release and `main` receive security fixes.
 The bootstrap seeds are pinned by sha256 in `SEEDS`, and `./wbuild`
 refuses to run a downloaded seed whose hash does not match its pin. Each GitHub release also
 carries a `SHA256SUMS` file covering its binaries (not yet signed).
+
+`bin/seed_chain` rebuilds each pinned seed from the source at its tag
+with the seed that tag pinned and compares the sha256
+([docs/release.md](docs/release.md#seed-chain)). The last run
+(2026-12-22) reproduced every binary of all three releases; the chain
+ends at the seed binary committed at tag v0.1.0, which nothing verifies.

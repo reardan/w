@@ -231,6 +231,7 @@ int x509_two_digits(char* data, int start):
 # Parse an RFC 5280 Time (UTCTime YYMMDDHHMMSSZ or GeneralizedTime
 # YYYYMMDDHHMMSSZ, both mandatory-Z, no fractional seconds) into a
 # (day, second) pair. Returns 1/0.
+@must_use("0 means the text did not parse and the output was not filled")
 int x509_parse_time(char* data, int start, int len, int tag, int* out_day, int* out_sec):
 	int year = 0
 	int p = start

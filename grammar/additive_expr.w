@@ -38,6 +38,7 @@ int additive_op(int type, int op):
 	if (result_type == 0): result_type = float_binary_arithmetic(left_type, right_type, op)
 	if (result_type):
 		return result_type
+	overflow_arm(left_type, right_type)
 	if (op == '+'): alu_add()
 	else: alu_sub()
 	return additive_scalar_result_type(left_type, right_type, op)
@@ -52,3 +53,4 @@ int additive_expr():
 
 		else:
 			return type
+		lint_note_operator()

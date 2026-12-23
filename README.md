@@ -227,7 +227,7 @@ stock x86-64 system.
 
 ## Language snapshot
 
-The [language reference](docs/language_reference.md) covers types, the integer model, undefined behaviour and reserved names in detail.
+The [language reference](docs/language_reference.md) covers types, the integer model, undefined behaviour and reserved names in detail. The [threat model](docs/threat_model.md) says what W promises and does not, what is trusted (seeds, release hosting, the build cache, remote execution), what `--safe`, `--profile=script` and `wvm` cells claim, and the known holes. Integer division by zero is a trap with a message on every target (`--div-check=on`, the default; [docs/projects/division_check.md](docs/projects/division_check.md)). Functions can state `requires` and `ensures` clauses that are checked at run time ([contracts](docs/projects/contracts.md)). `--overflow=wrap|trap` (default wrap): under `trap`, signed overflow of `+ - *`, a narrowing store that does not fit, a shift count out of range and the minimum value divided by -1 stop the program with `integer overflow: ...` and a stack trace ([docs/projects/overflow_trap.md](docs/projects/overflow_trap.md)). `@no_io`, `@no_alloc` and `@pure` are checked against each function's computed effect set, which `symbols --json` reports as `effects` ([docs/projects/effect_marks.md](docs/projects/effect_marks.md)); a dropped `wresult[T]`/`result`/`option`, or the dropped result of a `@must_use` function, is an always-on warning (`unused-result`; `_ := f()` discards on purpose; [docs/projects/unused_result.md](docs/projects/unused_result.md)). `bin/wmutate` runs must-break edits against the tests ([docs/projects/mutation_testing.md](docs/projects/mutation_testing.md)), and `bin/wtrace` reads the thread and task trace a program writes under `W_TRACE_THREADS=<file>`, including `deadlock:` cycles ([docs/projects/threads.md](docs/projects/threads.md), "Tracing").
 
 Implemented and covered by tests:
 
@@ -609,6 +609,11 @@ seeds — is `docs/release.md`.
   suggestion) when the compiler has one; stderr keeps the usual human progress text
   unless `--quiet` is given, which silences the non-diagnostic banners so a
   clean file produces no output at all.
+- `./bin/wv2 explain W0005` prints what a diagnostic code means, a minimal
+  program that produces it and the corrected program, from
+  `docs/diagnostics/` (`--list` for every code; a message text in quotes
+  also works). `check --json` records carry the file's path in `explain`.
+  See [docs/projects/diagnostics_explain.md](docs/projects/diagnostics_explain.md).
 - Human-readable diagnostics follow rustc's layout: a `error:`/`warning:`
   header, a `--> file:line:col` location line, the source line behind a
   line-number gutter with the offending token underlined, and an optional
@@ -744,10 +749,16 @@ seeds — is `docs/release.md`.
   `WBUILDD=0` (or when no daemon can be reached) the client simply runs
   the one-shot command. `wbuildd_test` asserts the query paths stay
   byte-identical, including after edits; `verify_warm` does the same
-  for builds, down to every output binary.
+  for builds, down to every output binary. `bin/wbuildd watch TARGET...`
+  runs the targets, then again whenever a file in their input closure is
+  saved; `watch --changed` runs what `bin/wtest changed` selects for the
+  saved files; `watch --check FILE...` prints `check --json` diagnostics
+  per save, each batch ended by a `{"watch":"done",...}` record. Ctrl-C
+  ends a watch and leaves the daemon running (Linux only;
+  `wbuildd_watch_test`).
 - Agent-facing guidance is committed alongside the code: `.cursor/skills/`
   holds step-by-step skills (`w-check-diagnostics`, `w-select-tests`,
-  `w-debug-wdbg`, `w-repl-explore`) and `.cursor/rules/` holds path-scoped
+  `w-debug-wdbg`, `w-repl-explore`, `w-safe-mode`, `w-contracts-effects`) and `.cursor/rules/` holds path-scoped
   rules for W sources, the seed-compiled compiler tree, and tests/fixtures.
 - The tooling backlog lives in `docs/projects/ai_tooling_next_steps.md`.
   Agents that hit friction or bugs while using the tooling are expected to

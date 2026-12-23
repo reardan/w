@@ -32,6 +32,16 @@ char* gct_path():
 	return gct_path_cache
 
 
+# The runner picks the path once, so every test (each its own process
+# under isolation) uses one file, and removes it at the end.
+void testing_file_setup():
+	gct_path()
+
+
+void testing_file_teardown():
+	unlink(gct_path_cache)
+
+
 void test_checked_returns_bytes_then_sticky_eof():
 	int fd = open(gct_path(), 0, 0)
 	assert1(fd >= 0)

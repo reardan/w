@@ -120,6 +120,7 @@ struct ag_tape:
 	list[tensor*] owned_grads # gradient tensors this tape allocated
 
 
+@must_use("the result is the only pointer to the allocation")
 ag_tape* ag_tape_new():
 	ag_tape* t = new ag_tape
 	t.nodes = new list[ag_node]

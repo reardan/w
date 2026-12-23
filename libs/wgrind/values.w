@@ -56,10 +56,10 @@ int wg_binary(wg_context* c, int op, int size, wg_value* a, wg_value* b, wg_valu
 		if (((av ^ bv) & ~(au | bu) & mask) == 0):
 			if (au | bu): u = 1
 	elif ((op == WG_ADD) || (op == WG_SUB)):
-		value = av + bv
+		value = wrap_add(av, bv)
 		int carry = 1 # bitset of possible carry values: 1 = {0}
 		if (op == WG_SUB):
-			value = av - bv
+			value = wrap_sub(av, bv)
 			bv = ~bv
 			carry = 2 # a + ~b + 1
 		for i in range(size * 8):

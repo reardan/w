@@ -38,7 +38,7 @@ char* ftoa_fixed(float f, int precision):
 float parse_float(char* s, int* consumed):
 	float f
 	int32* p = cast(int32*, &f)
-	*p = float_text_parse(s, 32, consumed)
+	*p = cast(int32, float_text_parse(s, 32, consumed))
 	return f
 
 

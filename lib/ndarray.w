@@ -76,6 +76,7 @@ import lib.array
 # Native int limits, computed by shifting a 1 into the sign bit so the
 # same code is right on the 32-bit and 64-bit targets (structures/json.w
 # precedent).
+@pure
 int ndarray_int_max():
 	int low = 1
 	while (low > 0): low = low << 1
@@ -85,6 +86,7 @@ int ndarray_int_max():
 # a * b, fatally asserting on overflow. Callers only ever pass positive
 # operands (extents, or products of extents already checked positive),
 # so the standard a > max/b overflow test applies directly.
+@pure
 int ndarray_mul_checked(int a, int b):
 	if (a == 0 || b == 0): return 0
 	asserts(c"ndarray: extent product overflow", a <= ndarray_int_max() / b)
@@ -93,12 +95,17 @@ int ndarray_mul_checked(int a, int b):
 
 # Row-major strides for extents (n0, n1, n2, n3): s3 = 1, s2 = n3,
 # s1 = n2*n3, s0 = n1*n2*n3, written through the out pointers. Returns
-# the total element count n0*n1*n2*n3. Extents must be positive (fatal
-# assert); rank <= 4 means unused trailing axes are always passed as 1
+# the total element count n0*n1*n2*n3. Extents must be positive (one
+# 'requires' clause each); rank <= 4 means unused trailing axes are always passed as 1
 # by the per-rank constructors, so this function never sees a "true"
 # rank -- it just does the row-major math for four extents.
+@pure
 int ndarray_shape_init(int n0, int n1, int n2, int n3, int* s0_out, int* s1_out, int* s2_out, int* s3_out):
-	asserts(c"ndarray: extents must be positive", n0 > 0 && n1 > 0 && n2 > 0 && n3 > 0)
+	requires n0 > 0
+	requires n1 > 0
+	requires n2 > 0
+	requires n3 > 0
+	ensures result > 0
 	*s3_out = 1
 	*s2_out = n3
 	*s1_out = ndarray_mul_checked(n2, n3)
@@ -115,17 +122,27 @@ int ndarray_shape_init(int n0, int n1, int n2, int n3, int* s0_out, int* s1_out,
 # "<who>: <what>", exactly what the per-type copies used to print.
 
 
+# The failing side of ndx_check. It never returns, which is what lets
+# every accessor and op below be @pure: a call of a function that
+# cannot return is not an effect (docs/projects/effect_marks.md), while
+# a print on a path that can return is I/O.
+void ndx_fail(char* who, char* what):
+	print_error(who)
+	asserts(what, 0)
+	exit(1)
+
+
 # asserts(), with the message split into the caller's name and the
 # failure text so the generic bodies need no per-type literals.
+@pure
 void ndx_check(int ok, char* who, char* what):
-	if (ok == 0):
-		print_error(who)
-		asserts(what, 0)
+	if (ok == 0): ndx_fail(who, what)
 
 
 # Fills in rank/extents and row-major strides on *a, returns the total
 # element count. Does not touch a.data -- callers allocate or attach a
 # buffer afterward.
+@pure
 int ndx_init_shape[A](A* a, int rank, int n0, int n1, int n2, int n3):
 	a.rank = rank
 	a.n0 = n0
@@ -148,6 +165,7 @@ int ndx_init_shape[A](A* a, int rank, int n0, int n1, int n2, int n3):
 
 # Explicit refill: overwrite every element (constructors already start
 # zero-filled, so this is for reuse / non-zero/non-constant refills).
+@pure
 void ndx_fill[A, T](A* a, T v):
 	int i = 0
 	while (i < a.data.length):
@@ -156,11 +174,13 @@ void ndx_fill[A, T](A* a, T v):
 
 
 # a, refilled with v (onesN/fullN: a fresh newN array plus the refill).
+@pure
 A ndx_filled[A, T](A a, T v):
 	ndx_fill[A, T](&a, v)
 	return a
 
 
+@pure
 A ndx_wrap[A, T](T[] data, int rank, int n0, int n1, int n2, int n3, char* who):
 	A a
 	int n = ndx_init_shape[A](&a, rank, n0, n1, n2, n3)
@@ -183,6 +203,7 @@ A ndx_wrap[A, T](T[] data, int rank, int n0, int n1, int n2, int n3, char* who):
 # the same one buffer either way.
 
 
+@no_io
 void ndx_free[A, T](A* a):
 	array_free[T](a.data)
 	a.rank = 0
@@ -195,41 +216,49 @@ void ndx_free[A, T](A* a):
 ##### accessors: per-axis bounds-checked, one pair per rank #####
 
 
+@pure
 T ndx_at1[A, T](A* a, int i, char* who):
 	ndx_check(i >= 0 && i < a.n0, who, c": index out of range")
 	return a.data[i]
 
 
+@pure
 void ndx_set1[A, T](A* a, int i, T v, char* who):
 	ndx_check(i >= 0 && i < a.n0, who, c": index out of range")
 	a.data[i] = v
 
 
+@pure
 T ndx_at2[A, T](A* a, int i, int j, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1, who, c": index out of range")
 	return a.data[i * a.s0 + j]
 
 
+@pure
 void ndx_set2[A, T](A* a, int i, int j, T v, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1, who, c": index out of range")
 	a.data[i * a.s0 + j] = v
 
 
+@pure
 T ndx_at3[A, T](A* a, int i, int j, int k, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1 && k >= 0 && k < a.n2, who, c": index out of range")
 	return a.data[i * a.s0 + j * a.s1 + k]
 
 
+@pure
 void ndx_set3[A, T](A* a, int i, int j, int k, T v, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1 && k >= 0 && k < a.n2, who, c": index out of range")
 	a.data[i * a.s0 + j * a.s1 + k] = v
 
 
+@pure
 T ndx_at4[A, T](A* a, int i, int j, int k, int l, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1 && k >= 0 && k < a.n2 && l >= 0 && l < a.n3, who, c": index out of range")
 	return a.data[i * a.s0 + j * a.s1 + k * a.s2 + l]
 
 
+@pure
 void ndx_set4[A, T](A* a, int i, int j, int k, int l, T v, char* who):
 	ndx_check(i >= 0 && i < a.n0 && j >= 0 && j < a.n1 && k >= 0 && k < a.n2 && l >= 0 && l < a.n3, who, c": index out of range")
 	a.data[i * a.s0 + j * a.s1 + k * a.s2 + l] = v
@@ -240,7 +269,10 @@ void ndx_set4[A, T](A* a, int i, int j, int k, int l, T v, char* who):
 
 # Leading-axis subrange [i0, i1): an array sharing a's buffer, n0 = i1 -
 # i0, trailing extents/strides unchanged. Domain decomposition without
-# copies -- the parallel_for contract's per-worker block.
+# copies -- the parallel_for contract's per-worker block. @no_io and not
+# @pure: the slice expression below allocates its {data, length} header
+# (the element buffer is shared), which the mark makes visible.
+@no_io
 A ndx_sub[A](A* a, int i0, int i1, char* who):
 	ndx_check(i0 >= 0 && i1 <= a.n0 && i0 <= i1, who, c": index range out of bounds")
 	A out
@@ -260,6 +292,7 @@ A ndx_sub[A](A* a, int i0, int i1, char* who):
 # 1 when the strides match the row-major product of the extents -- the
 # precondition views/kernels/I/O can rely on (constructed arrays are
 # always contiguous; sub preserves it, since it only shrinks n0).
+@pure
 int ndx_is_contiguous[A](A* a):
 	int expected_s2 = a.n3
 	int expected_s1 = a.n2 * a.n3
@@ -277,10 +310,12 @@ int ndx_is_contiguous[A](A* a):
 # and every extent), fatal assert otherwise.
 
 
+@pure
 int ndx_same_shape[A](A* a, A* b):
 	return a.rank == b.rank && a.n0 == b.n0 && a.n1 == b.n1 && a.n2 == b.n2 && a.n3 == b.n3
 
 
+@pure
 void ndx_add_into[A](A* out, A* a, A* b, char* who):
 	ndx_check(ndx_same_shape[A](a, b), who, c": shape mismatch")
 	ndx_check(ndx_same_shape[A](a, out), who, c": output shape mismatch")
@@ -290,6 +325,7 @@ void ndx_add_into[A](A* out, A* a, A* b, char* who):
 		i = i + 1
 
 
+@pure
 void ndx_mul_into[A](A* out, A* a, A* b, char* who):
 	ndx_check(ndx_same_shape[A](a, b), who, c": shape mismatch")
 	ndx_check(ndx_same_shape[A](a, out), who, c": output shape mismatch")
@@ -299,6 +335,7 @@ void ndx_mul_into[A](A* out, A* a, A* b, char* who):
 		i = i + 1
 
 
+@pure
 void ndx_add_scalar_into[A, T](A* out, A* a, T s, char* who):
 	ndx_check(ndx_same_shape[A](a, out), who, c": output shape mismatch")
 	int i = 0
@@ -307,6 +344,7 @@ void ndx_add_scalar_into[A, T](A* out, A* a, T s, char* who):
 		i = i + 1
 
 
+@pure
 void ndx_mul_scalar_into[A, T](A* out, A* a, T s, char* who):
 	ndx_check(ndx_same_shape[A](a, out), who, c": output shape mismatch")
 	int i = 0
@@ -318,6 +356,7 @@ void ndx_mul_scalar_into[A, T](A* out, A* a, T s, char* who):
 # out[i] = s * x[i] + y[i] (the axpy shape); out may alias x and/or y.
 # The serial reference for lib/ndarray_par.w's ndf_axpy_into_par, which
 # must produce bit-identical results.
+@pure
 void ndx_axpy_into[A, T](A* out, T s, A* x, A* y, char* who):
 	ndx_check(ndx_same_shape[A](x, y), who, c": shape mismatch")
 	ndx_check(ndx_same_shape[A](x, out), who, c": output shape mismatch")
@@ -331,6 +370,7 @@ void ndx_axpy_into[A, T](A* out, T s, A* x, A* y, char* who):
 # serial reference for lib/ndarray_par.w's two-phase ndf_sum_par, which
 # matches it bit-for-bit only in the single-chunk case (a different
 # chunking changes the float association, not correctness).
+@pure
 T ndx_sum[A, T](A* a):
 	T total = 0.0
 	int i = 0
@@ -349,6 +389,7 @@ T ndx_sum[A, T](A* a):
 # buffers directly. out must not be the same descriptor as a or b
 # (asserted); aliasing the same underlying buffer through separately
 # constructed descriptors is undefined, per the doc's aliasing rule.
+@pure
 void ndx_matmul2[A, T](A* out, A* a, A* b, char* who):
 	ndx_check(a.rank == 2 && b.rank == 2 && out.rank == 2, who, c": rank must be 2")
 	ndx_check(a.n1 == b.n0, who, c": inner dimensions must match")

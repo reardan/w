@@ -44,6 +44,7 @@ import lib.task
 import lib.container
 import structures.deque
 import lib.mem
+import lib.thread_trace
 
 
 /* Per-thread current task. */
@@ -71,6 +72,18 @@ void task_runtime_install():
 	task_active = 0
 	task_active_get_hook = task_runtime_get_current
 	task_active_set_hook = task_runtime_set_current
+
+
+/* Lock levels (lib/lock_level.w; the table is in
+   docs/projects/threads.md "Lock levels"). The only nesting in this
+   file is a channel completing a parked peer on another worker:
+   task_xwaiter_fire posts to that worker's inbox with the channel lock
+   held, so the inbox lock sits below the channel lock. The inbox lock
+   is a leaf: nothing is locked while it is held. lib/executor.w's lock
+   posts to an inbox the same way and sits above both. */
+
+const int task_remote_lock_level = 10
+const int task_xchan_lock_level = 20
 
 
 /* Remote inbox: how other threads reach a scheduler. */
@@ -160,7 +173,7 @@ task_remote* task_remote_attach(task_scheduler* s):
 	if (cast(int, s.remote) != 0): return cast(task_remote*, s.remote)
 	task_runtime_install()
 	task_remote* r = new task_remote()
-	mutex_init(&r.lock)
+	mutex_init_level(&r.lock, task_remote_lock_level)
 	r.pending = new list[task_remote_msg*]
 	r.counter = 0
 	r.sched = s
@@ -312,7 +325,7 @@ struct task_xchan:
 
 task_xchan* task_xchan_new(int capacity):
 	task_xchan* ch = new task_xchan()
-	mutex_init(&ch.lock)
+	mutex_init_level(&ch.lock, task_xchan_lock_level)
 	ch.buffer = deque_new[int]()
 	if (capacity < 0): capacity = 0
 	ch.capacity = capacity
@@ -419,6 +432,7 @@ int task_xchan_try_recv_locked(task_xchan* ch, int* out):
 	return task_err_would_block()
 
 
+@must_use("the value is sent only when this returns 0")
 int task_xchan_try_send(task_xchan* ch, int value):
 	mutex_lock(&ch.lock)
 	int r = task_xchan_try_send_locked(ch, value)
@@ -426,6 +440,7 @@ int task_xchan_try_send(task_xchan* ch, int value):
 	return r
 
 
+@must_use("*out is set only when this returns 1")
 int task_xchan_try_recv(task_xchan* ch, int* out):
 	mutex_lock(&ch.lock)
 	int r = task_xchan_try_recv_locked(ch, out)
@@ -458,6 +473,7 @@ int task_xchan_park(task_xchan* ch, list[task_xwaiter*] queue, task_xwaiter* w, 
 	queue.push(w)
 	w.parked = t
 	mutex_unlock(&ch.lock)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	int r = task_park(t, task_state_waiting_external, timeout_ms, task_err_timed_out())
 	# From here on a late wake call for w must leave this task alone.
 	w.parked = 0

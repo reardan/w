@@ -925,6 +925,13 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--bounds=off") == 0):
 		if (apply): bounds_mode = 0
 		return 1
+	# Whole-program: the pre-scan sets div_check_mode, so the runtime
+	# closure is covered whatever the flag's position (K3)
+	if ((strcmp(arg, c"--div-check=on") == 0) || (strcmp(arg, c"--div-check=off") == 0)): return 1
+	# Whole-program like --div-check: the pre-scan sets contracts_mode (K1)
+	if ((strcmp(arg, c"--contracts=on") == 0) || (strcmp(arg, c"--contracts=off") == 0)): return 1
+	# Whole-program like --div-check: the pre-scan sets overflow_mode (K2)
+	if ((strcmp(arg, c"--overflow=wrap") == 0) || (strcmp(arg, c"--overflow=trap") == 0)): return 1
 	if (strcmp(arg, c"--strict") == 0):
 		if (apply): strict_mode = 1
 		return 1
@@ -1156,6 +1163,14 @@ int link_option(char* arg, int apply):
 void help_shared_options():
 	println(c"  -o <path>             write the executable to <path> (mode 0755)")
 	println(c"  --bounds=on|off|trap  array bounds checks: on (default), off, or trap")
+	println(c"  --div-check=on|off    integer division checks: a zero divisor traps with a message")
+	println(c"                        and INT_MIN / -1 wraps on every target (default on)")
+	println(c"  --contracts=on|off    'requires' and 'ensures' clauses: on (default) checks them at run")
+	println(c"                        time, off compiles as if the clause lines were not there")
+	println(c"  --overflow=wrap|trap  integer overflow: wrap (default), or trap: signed + - *, a value that")
+	println(c"                        does not fit a narrower type and a shift count out of range stop the")
+	println(c"                        program with a message; '@wrapping' functions and wrap_add/wrap_sub/")
+	println(c"                        wrap_mul keep wrapping (docs/projects/overflow_trap.md)")
 	println(c"  --pac=off|ret|full    arm64 pointer-authentication level (Android: off, otherwise: ret)")
 	println(c"  --safe                experimental ownership and borrowing checks")
 	println(c"  --profile=script      addon API gating: reject asm, raw_asm, syscall/thread built-ins,")
@@ -1237,7 +1252,7 @@ void help_selectors():
 
 
 void help_link():
-	println(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
+	println(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
 	println(c"")
 	println(c"Compile W source files into a native executable. Without -o the")
 	println(c"executable bytes are written to stdout.")
@@ -1250,6 +1265,7 @@ void help_link():
 	println(c"  tree          inspect owned module trees and semantic identities (NDJSON)")
 	println(c"  reduce        minimize a source file using an interestingness predicate")
 	println(c"  inspect       list ELF sections/symbols or disassemble a function")
+	println(c"  explain       explain a diagnostic code (docs/diagnostics/)")
 	println(c"")
 	help_selectors()
 	println(c"")
@@ -1262,7 +1278,7 @@ void help_link():
 
 
 void help_check():
-	println(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile without writing an executable. Diagnostics go to stderr; with")
 	println(c"--json each becomes one NDJSON record on stdout. Empty output with")
@@ -1278,6 +1294,7 @@ void help_check():
 	println(c"  --lint                run the lint rules on the named files (unused locals,")
 	println(c"                        unreachable code, shadowing, whitespace, ...);")
 	println(c"                        'nolint' on a line silences it")
+	println(c"  --lint-closure        --lint, in every file the named files import too")
 	println(c"  --line-length=N       --lint's line width limit in columns, tabs")
 	println(c"                        counted as 4 (default 120; 0 turns it off)")
 	println(c"  --fix                 rewrite the named files' fixable whitespace issues in")
@@ -1289,7 +1306,7 @@ void help_check():
 
 
 void help_deps():
-	println(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then print the path of every file in the")
 	println(c"program's transitive import closure (the root, every import, and the")
@@ -1304,7 +1321,7 @@ void help_deps():
 
 
 void help_symbols():
-	println(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then dump the global symbol table and the")
 	println(c"user-declared types with their declaration locations.")
@@ -1329,7 +1346,7 @@ void help_symbols():
 
 
 void help_defhash():
-	println(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then print one NDJSON record per top-level")
 	println(c"definition declared in the root file(s): file, name, kind, a sha256")
@@ -1485,7 +1502,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	code_fixed = 0
 	code_fixed_error_hook = 0
 	if (argc <= start_index):
-		println2(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
+		println2(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
 		println2(c"run 'w --help' for details")
 		exit(1)
 	int i = start_index
@@ -1531,9 +1548,16 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	wgrind_allocator_kind = 0
 	arm64_pac = 1
 	bounds_mode = 1
+	div_check_mode = 1
+	contracts_mode = 1
+	overflow_mode = 0
+	overflow_wrap_fn = 0
+	overflow_def_serial = -2
+	attribute_wrapping = 0
 	strict_mode = 0
 	safe_reset()
 	script_profile_reset()
+	effects_reset()
 	type_safe_entrypoint = 1
 	warning_count = 0
 	type_error_count = 0
@@ -1738,6 +1762,15 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			if (strcmp(*flag_arg, c"--ast-opt") == 0):
 				link_option(*flag_arg, 1)
 				ast_only_flag = *flag_arg
+			# K3: the division check covers the runtime too; the last one wins
+			if (strcmp(*flag_arg, c"--div-check=on") == 0): div_check_mode = 1
+			if (strcmp(*flag_arg, c"--div-check=off") == 0): div_check_mode = 0
+			# K1: so are contract clauses
+			if (strcmp(*flag_arg, c"--contracts=on") == 0): contracts_mode = 1
+			if (strcmp(*flag_arg, c"--contracts=off") == 0): contracts_mode = 0
+			# K2: so does the overflow mode
+			if (strcmp(*flag_arg, c"--overflow=wrap") == 0): overflow_mode = 0
+			if (strcmp(*flag_arg, c"--overflow=trap") == 0): overflow_mode = 1
 			# --no-asm covers the runtime and every input, whatever its position
 			if (strcmp(*flag_arg, c"--no-asm") == 0): link_option(*flag_arg, 1)
 			# Register promotion is whole-program too: the auto-imported
@@ -1861,11 +1894,20 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# --bool-ops's extra reporting, then restore.
 	int import_check_saved = check_imports_mode
 	int bool_ops_check_saved = check_bool_ops_mode
+	# From here to the end of the compile no undefined function with
+	# pending call sites may be dropped by a scope exit
+	# (compiler/symbol_table.w, sym_index_pop)
+	sym_scope_drop_check = 1
 	check_imports_mode = 0
 	check_bool_ops_mode = 0
 	# --freestanding: no container runtime, allocator or startup code;
 	# a feature that needs one is rejected where it is used.
 	if (freestanding_mode == 0):
+		# The runtime closure compiled before structures/w_list.w defines
+		# the trap helpers calls them too, and a declaration made inside
+		# a function body does not survive the body's scope truncation,
+		# so declare them here (grammar/postfix_expr.w).
+		runtime_helpers_declare()
 		import_module(c"structures.hash_table")
 		import_module(c"structures.w_list")
 	# P1: the counter flush runtime, only under --profile-generate.
@@ -2001,7 +2043,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 
 	# Synthesize __w_test_main for lib/testing.w consumers now that every
 	# test_* function is compiled (compiler/test_registry.w, issue #147)
-	test_registry_finish()
+	w_test_registry_finish()
 
 	# Embed the PTX module behind __w_ptx_module (and honor --ptx=<path>)
 	# for programs that declared gpu kernels (code_generator/ptx.w)
@@ -2021,6 +2063,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		if (elf_object && kernel_codegen): x64_runtime_emit_if_used()
 		undefined_function_check()
 		global_address_finish()
+	sym_scope_drop_check = 0
 
 	# --strict: fail before any output is written so no artifact is
 	# produced when warnings fired. Warnings were already printed with
@@ -2101,6 +2144,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (stats_mode): sym_stats_dump()
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
+	if (stats_mode && (contract_checks_emitted > 0)): print_int(c"contracts: checks emitted: ", contract_checks_emitted)
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use
 	if (stats_mode && ast_retain_mode):
 		print_int0(c"Retained AST nodes: ", retained_node_count())
@@ -2293,6 +2337,7 @@ int check_main(int argc, int argv):
 	check_imports_mode = 0
 	check_bool_ops_mode = 0
 	lint_mode = 0
+	lint_closure_mode = 0
 	lint_fix_mode = 0
 	lint_line_limit = 120
 	# Type-check uninstantiated generic bodies too (grammar/generic.w,
@@ -2339,6 +2384,12 @@ int check_main(int argc, int argv):
 			# (compiler/lint.w)
 			lint_mode = 1
 			i = i + 1
+		else if (strcmp(*arg, c"--lint-closure") == 0):
+			# --lint over the whole import closure, for tree-wide sweeps
+			# (tools/unused_result_sweep.w)
+			lint_mode = 1
+			lint_closure_mode = 1
+			i = i + 1
 		else if (strcmp(*arg, c"--fix") == 0):
 			# Rewrite the roots' fixable text issues in place before
 			# checking them (compiler/lint.w, lint_text_file)
@@ -2361,7 +2412,7 @@ int check_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w check --help' for details")
 		exit(1)
 	return link_impl(argc, argv, i, 1)
@@ -2465,7 +2516,7 @@ int deps_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w deps --help' for details")
 		exit(1)
 	deps_mode = 1
@@ -2915,7 +2966,7 @@ int defhash_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w defhash --help' for details")
 		exit(1)
 	defhash_mode = 1
@@ -3028,6 +3079,13 @@ char* symbols_arch_name():
 # entries (functions, globals, enum constants), which have no fields.
 # file_index -1 marks a type with no source location (c_import types in the
 # --layout view); it prints with the "<c_import>" file marker.
+void contract_notes_json();
+# The symbol-table offset of the function record symbols_dump is
+# emitting, so its JSON carries "effects" (compiler/effects.w); 0 for
+# every other record.
+int symbols_effects_sym
+
+
 void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, int line, int column, int type_index):
 	char* file_name = debug_file_name(file_index)
 	if (file_index < 0): file_name = c"<c_import>"
@@ -3045,12 +3103,17 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 	diag_write_json_int_field(c"column", column)
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", symbols_arch_name())
+	if (type_index < 0): must_use_write_json(name)
 	if (type_index >= 0):
 		if ((strcmp(kind, c"struct") == 0) | (strcmp(kind, c"union") == 0)):
 			diag_write_cstr(c", ")
 			diag_write_json_int_field(c"total_size", type_get_size(type_index))
 			diag_write_cstr(c", ")
 			symbols_emit_fields_json(type_index)
+	else: contract_notes_json()
+	# Keep "effects" the last keys of a function record: tests/effects_test.w
+	# reads from them to the closing brace.
+	if (symbols_effects_sym > 0): effects_emit_json(symbols_effects_sym)
 	diag_write_cstr(c"}\x0a")
 	diag_flush()
 
@@ -3089,7 +3152,10 @@ void symbols_dump(int json):
 		if (file_index >= 0):
 			char* type_name = symbols_type_display(load_int(table + t + 6))
 			char* kind = symbols_kind_name(load_int(table + t + 10))
+			contract_note_symbol = t
+			if (load_int(table + t + 10) == 2): symbols_effects_sym = t
 			symbols_emit(json, sym, kind, type_name, file_index, sym_decl_line(t), sym_decl_column(t), -1)
+			symbols_effects_sym = 0
 			free(type_name)
 		t = next_token(t)
 	# User-declared types: structs, unions, enums, and type aliases.
@@ -3205,7 +3271,7 @@ int symbols_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--overflow=wrap|trap] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w symbols --help' for details")
 		exit(1)
 	link_impl(argc, argv, i, 1)

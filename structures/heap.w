@@ -22,8 +22,16 @@ Iteration: 'for T x in h' yields the elements in STORAGE order (the
 implicit tree's array), not sorted order — pop repeatedly for sorted
 order. Do not mutate the heap while iterating.
 
-Traps (container convention, like the built-in list): pop and peek on
-an empty heap print what trapped and a stack trace, then exit(1).
+Traps: heap_pop and heap_peek have the precondition 'requires h.length
+> 0', so on an empty heap they stop with "requires failed: h.length >
+0", the function, and a stack trace (docs/projects/contracts.md).
+
+Effects: the functions that never call the comparator are marked
+(@no_io for construction and heap_free, @pure for heap_peek,
+heap_length and the cursor). Everything that orders elements calls
+through the heap_compare pointer when one is set, which the effect
+analysis treats as every effect, so heap_push and heap_pop carry no
+mark.
 
 Generic calls need explicit type arguments (heap_push[int](h, 5)):
 inference cannot see through the heap[T]* parameter shape
@@ -49,6 +57,7 @@ void heap_trap(char* message):
 	exit(1)
 
 
+@no_io
 heap[T]* heap_new_sized[T](int capacity):
 	if (capacity < 4): capacity = 4
 	# four word-sized fields on every instantiation (payload policy)
@@ -60,6 +69,7 @@ heap[T]* heap_new_sized[T](int capacity):
 	return h
 
 
+@no_io
 heap[T]* heap_new[T]():
 	return heap_new_sized[T](8)
 
@@ -68,6 +78,7 @@ heap[T]* heap_new[T]():
 # negative/zero/positive like strcmp (the list.sort_by contract), so
 # pop yields the element compare orders first. A reversed comparator
 # makes a max-heap.
+@no_io
 heap[T]* heap_new_by[T](heap_compare* compare):
 	heap[T]* h = heap_new_sized[T](8)
 	h.compare = compare
@@ -80,6 +91,7 @@ int heap_less[T](heap[T]* h, T a, T b):
 	return compare(cast(int, a), cast(int, b)) < 0
 
 
+@no_io
 void heap_ensure[T](heap[T]* h, int extra):
 	int needed = h.length + extra
 	if (needed > h.capacity):
@@ -120,13 +132,14 @@ void heap_push[T](heap[T]* h, T value):
 	heap_sift_up[T](h, h.length - 1)
 
 
+@pure
 T heap_peek[T](heap[T]* h):
-	if (h.length == 0): heap_trap(c"peek on empty heap")
+	requires h.length > 0
 	return h.items[0]
 
 
 T heap_pop[T](heap[T]* h):
-	if (h.length == 0): heap_trap(c"pop on empty heap")
+	requires h.length > 0
 	T top = h.items[0]
 	h.length = h.length - 1
 	if (h.length > 0):
@@ -135,6 +148,7 @@ T heap_pop[T](heap[T]* h):
 	return top
 
 
+@pure
 int heap_length[T](heap[T]* h):
 	return h.length
 
@@ -151,6 +165,7 @@ void heap_heapify[T](heap[T]* h):
 # Build a heap from a built-in list's values in O(n); the list is not
 # modified.
 heap[T]* heap_from_list[T](list[T] values):
+	ensures result.length == values.length
 	heap[T]* h = heap_new_sized[T](values.length)
 	int i = 0
 	while (i < values.length):
@@ -162,6 +177,7 @@ heap[T]* heap_from_list[T](list[T] values):
 
 
 heap[T]* heap_from_list_by[T](list[T] values, heap_compare* compare):
+	ensures result.length == values.length
 	heap[T]* h = heap_new_sized[T](values.length)
 	h.compare = compare
 	int i = 0
@@ -173,24 +189,29 @@ heap[T]* heap_from_list_by[T](list[T] values, heap_compare* compare):
 	return h
 
 
+@no_io
 void heap_free[T](heap[T]* h):
 	free(cast(void*, h.items))
 	free(h)
 
 
 # Cursor protocol (grammar/for_statement.w): storage-order iteration.
+@pure
 int heap_iter_begin[T](heap[T]* h):
 	return 0
 
 
+@pure
 int heap_iter_done[T](heap[T]* h, int cursor):
 	return cursor >= h.length
 
 
+@pure
 int heap_iter_next[T](heap[T]* h, int cursor):
 	return cursor + 1
 
 
+@pure
 T heap_iter_value[T](heap[T]* h, int cursor):
 	if (cursor >= h.length): heap_trap(c"heap iterator out of range")
 	return h.items[cursor]

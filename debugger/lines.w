@@ -64,7 +64,7 @@ char* dbg_file_name(int file_index):
 
 
 # 1 when the absolute address lies inside the debuggee's code buffer.
-int dbg_in_debuggee(int addr):
+int dbg_in_debuggee(int addr): # overflow: wrap (addr is any word found on the stack)
 	int rel = addr - code_offset
 	if ((rel < 0) || (rel >= codepos)): return 0
 	return 1

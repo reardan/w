@@ -73,8 +73,12 @@ already returned finds the job alive and the waiter gone. Plain-thread
 waiters sleep on a condition variable instead.
 
 Locking. One wmutex per executor guards the queues and counters; it is
-never held across a task park, a job function, or a join. Linux
-x86/x64 only, like lib/thread.w and lib/task_runtime.w.
+never held across a task park, a job function, or a join. It is
+leveled (executor_lock_level; docs/projects/threads.md "Lock levels"):
+a completion is posted to the waiting task's inbox with the lock held
+(executor_notify_locked), so it sits above lib/task_runtime.w's inbox
+lock, and that is the only lock taken under it. Linux x86/x64 only,
+like lib/thread.w and lib/task_runtime.w.
 */
 import lib.lib
 import lib.assert
@@ -103,6 +107,11 @@ const int executor_job_queued = 1
 const int executor_job_running = 2
 const int executor_job_done = 3        # ran; value is the result
 const int executor_job_dropped = 4     # never ran; status says why
+
+
+# The executor lock's place in the lock order: above the scheduler
+# inbox lock (task_remote_lock_level) it posts completions through.
+const int executor_lock_level = 30
 
 
 type executor_fn = fn(void*) -> int
@@ -363,6 +372,7 @@ void executor_drop_locked(executor* ex, executor_job* j, int status):
 # waiting beyond those (>= 0) and max_bytes of admitted job cost
 # (>= 0). name labels diagnostics and is not owned. One worker starts
 # now; returns 0 if even that thread cannot be created.
+@must_use("the result is the only pointer to the allocation")
 executor* executor_new(char* name, int max_workers, int max_queued, int max_bytes):
 	# Current-task accessors become per-thread before any worker exists,
 	# so task_in_task() is false on worker threads.
@@ -371,7 +381,7 @@ executor* executor_new(char* name, int max_workers, int max_queued, int max_byte
 	if (max_queued < 0): max_queued = 0
 	if (max_bytes < 0): max_bytes = 0
 	executor* ex = new executor()
-	mutex_init(&ex.lock)
+	mutex_init_level(&ex.lock, executor_lock_level)
 	cond_init(&ex.work)
 	cond_init(&ex.changed)
 	ex.name = name
@@ -469,6 +479,7 @@ int executor_await_admission_locked(executor* ex, executor_job* j, int timeout_m
 # executor_detach; otherwise *out is 0 and func will never run:
 # EXEC_OVERLOADED, EXEC_CLOSED, EXEC_TOO_LARGE, IO_TIMED_OUT or
 # IO_CANCELLED.
+@must_use("the status says whether the job was admitted")
 int executor_submit(executor* ex, executor_fn* func, void* arg, int cost, int timeout_ms, executor_job** out):
 	*out = 0
 	if (cost < 0): cost = 0
@@ -511,6 +522,7 @@ int executor_submit(executor* ex, executor_fn* func, void* arg, int cost, int ti
 	return IO_OK
 
 
+@must_use("the job is queued only when this returns IO_OK")
 int executor_try_submit(executor* ex, executor_fn* func, void* arg, int cost, executor_job** out):
 	return executor_submit(ex, func, arg, cost, 0, out)
 
@@ -597,6 +609,7 @@ int executor_run(executor* ex, executor_fn* func, void* arg, int cost, int timeo
 
 
 # Fire and forget: submit and detach. Returns the submit status.
+@must_use("the status says whether the job was admitted")
 int executor_post(executor* ex, executor_fn* func, void* arg, int cost, int timeout_ms):
 	executor_job* j = 0
 	int status = executor_submit(ex, func, arg, cost, timeout_ms, &j)

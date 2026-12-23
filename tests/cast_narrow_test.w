@@ -46,7 +46,7 @@ void test_unsigned_narrowing():
 	assert_equal(4464, cast(uint16, 70000))
 	asserts(c"cast(uint8, 300) < 100", cast(uint8, 300) < 100)
 	if (__word_size__ == 8):
-		assert_equal(65536 * 65536 - 1, cast(uint32, minus_one()))
+		assert_equal((1 << 32) - 1, cast(uint32, minus_one()))
 
 
 void test_signed_narrowing():
@@ -57,11 +57,11 @@ void test_signed_narrowing():
 	assert_equal(0 - 1, cast(int16, 65535))
 	assert_equal(0 - 1, cast(int32, minus_one()))
 	if (__word_size__ == 8):
-		int wide = 65536 * 65536 + 5
+		int wide = (1 << 32) + 5
 		assert_equal(5, cast(int32, wide))
 		assert_equal(5, cast(uint32, wide))
-		int high = 65536 * 32768
-		assert_equal(0 - 65536 * 32768, cast(int32, high))
+		int high = 1 << 31
+		assert_equal(0 - (1 << 31), cast(int32, high))
 
 
 void test_same_width_casts_keep_value():

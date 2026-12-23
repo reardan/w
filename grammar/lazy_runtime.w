@@ -106,6 +106,7 @@ void lazy_freestanding_check(lazy_runtime* rt):
 # Leave helper i's address in eax: directly when the runtime module is
 # already compiled, through the helper's backpatch chain otherwise.
 void lazy_emit_helper(lazy_runtime* rt, int i):
+	effects_note_lazy(lazy_helper_name(rt, i))
 	lazy_freestanding_check(rt)
 	rt.needed = 1
 	int t = lazy_helper_symbol(rt, i)
@@ -123,6 +124,7 @@ void lazy_emit_helper(lazy_runtime* rt, int i):
 # callee word; otherwise the address is materialized and pushed.
 int lazy_call_begin(lazy_runtime* rt, int i):
 	int s = stack_pos
+	effects_note_lazy(lazy_helper_name(rt, i))
 	lazy_freestanding_check(rt)
 	int t = lazy_helper_symbol(rt, i)
 	if (direct_callee_ok(t)):

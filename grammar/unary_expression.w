@@ -309,6 +309,7 @@ int unary_expression_operand():
 			# '-300' stays a known constant for the conversion checks
 			# (grammar/type_check.w) when the operand was a bare literal
 			int negated_literal = (type == 3) && const_note_current()
+			overflow_arm(type, 3)
 			neg_eax()
 			if (negated_literal):
 				const_note_value = 0 - const_note_value

@@ -26,7 +26,7 @@ Contents: [Lexical structure](#lexical-structure) ·
 [Types](#types) · [Integer model](#integer-model) ·
 [Declarations](#declarations) · [Expressions](#expressions) ·
 [Pointers and arrays](#pointers-and-arrays) ·
-[Statements](#statements) ·
+[Statements](#statements) · [Contracts](#contracts) ·
 [Containers and strings](#built-in-containers-and-strings) ·
 [Modules](#modules-and-programs) · [Type checking](#type-checking) ·
 [Undefined behaviour](#undefined-behaviour) ·
@@ -121,13 +121,13 @@ at runtime.
 
 | Operation | Rule |
 |---|---|
-| `+ - *` on `int`/`uint` | Two's complement, wrapping at the **word** width. No trap. `2147483647 + 1` (at runtime) is -2147483648 on x86 and 2147483648 on x64/arm64. |
-| Sub-word operands (`char`, `int8`..`int32`, `uint8`..`uint32` narrower than the word) | Loaded and widened to the word (sign- or zero-extended by type), computed in the word, and **truncated on store**. On x64, `int32 x = 2147483647` gives `x + 1 == 2147483648`, but `x = x + 1` stores -2147483648. |
+| `+ - *` on `int`/`uint` | Two's complement, wrapping at the **word** width. No trap by default. `2147483647 + 1` (at runtime) is -2147483648 on x86 and 2147483648 on x64/arm64. A program built with `--overflow=trap` stops instead when a *signed* result leaves the word ([overflow checks](#overflow-checks)); `uint` arithmetic wraps in every mode. |
+| Sub-word operands (`char`, `int8`..`int32`, `uint8`..`uint32` narrower than the word) | Loaded and widened to the word (sign- or zero-extended by type), computed in the word, and **truncated on store**. On x64, `int32 x = 2147483647` gives `x + 1 == 2147483648`, but `x = x + 1` stores -2147483648 (under `--overflow=trap` that store traps). |
 | `/`, `%` | Truncate toward zero; the remainder takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`). Unsigned when either operand is an unsigned word type. |
-| Division by zero | x86 and x64: the process dies with SIGFPE (exit 136, no message). arm64: `a / 0 == 0` and `a % 0 == a`. Constant expressions: compile error. |
-| `INT_MIN / -1` | x86 and x64: SIGFPE. arm64: INT_MIN, and `INT_MIN % -1 == 0`. |
+| Division by zero | The same on every target: the program prints `division by zero` and a stack trace on stderr and exits with status 1, like a failed bounds check. The check is compiled in by `--div-check=on`, the default, before every integer `/`, `%`, `/=` and `%=`, signed or unsigned, whose divisor is not a non-zero constant ([division_check.md](projects/division_check.md)). Constant expressions: compile error. With `--div-check=off` the hardware decides: x86 and x64 die with SIGFPE (exit 136, no message), arm64 gives `a / 0 == 0` and `a % 0 == a`, and wasm traps in the host. |
+| `INT_MIN / -1` | The same on every target: the quotient wraps to `INT_MIN` and `INT_MIN % -1 == 0`, as `0 - INT_MIN` wraps. `INT_MIN` is the word's most negative value; a narrower operand is widened first, so on x64 an `int32` holding -2³¹ divided by -1 is 2147483648 in the word and -2³¹ again once stored. With `--div-check=off`: x86 and x64 die with SIGFPE, arm64 wraps, and wasm traps on the quotient. Under `--overflow=trap` the minimum divided by -1 traps (`/` and `%`), with or without the division check. |
 | `>>` | Arithmetic (sign-filling) on signed operands, logical when the left operand is an unsigned word type. |
-| Shift count ≥ width or negative | The hardware masks the count: x86 uses `count & 31`, so `1 << 40 == 256`; x64 and arm64 use `count & 63`. Constant expressions reject counts outside 0..31. |
+| Shift count ≥ width or negative | The hardware masks the count: x86 uses `count & 31`, so `1 << 40 == 256`; x64 and arm64 use `count & 63`. Constant expressions reject counts outside 0..31. Under `--overflow=trap` a count that is negative or not below the word's width traps. |
 | Signed/unsigned mixing | An operation is unsigned when either operand is `uint`, or `uint32`/`uint64` where that is the word size. Narrower unsigned types do not make it unsigned. So `uint32 a = 1; a > -1` is **false on x86 and true on x64**. Full rules: [unsigned operations](projects/type_system_p0.md#unsigned-operations). |
 | Pointer comparisons | Signed word comparisons. |
 | `print`/f-string of `uint` | Formatted as signed. |
@@ -136,11 +136,51 @@ at runtime.
 
 | Conversion | Rule |
 |---|---|
-| Store into a narrower integer (assignment, initialisation, argument, field) | Truncates to the destination width. A bare literal outside the 1- or 2-byte type's signed and unsigned range is an error; use `char c = cast(char, 300)` to store 44 explicitly. Computed values still truncate silently. **(#532)** |
+| Store into a narrower integer (assignment, initialisation, argument, field) | Truncates to the destination width. A bare literal outside the 1- or 2-byte type's signed and unsigned range is an error; use `char c = cast(char, 300)` to store 44 explicitly. Computed values still truncate silently **(#532)**, unless the program is built with `--overflow=trap`, which traps when the value does not fit ([overflow checks](#overflow-checks)). |
 | Load of a narrower integer | Sign-extends signed types (`char`, `byte`, `intN`) and zero-extends unsigned ones. |
-| `cast(T, e)` to an integer type, used as a value | Truncates to T's width and sign- or zero-extends, as C does, when T is narrower than the word: `cast(uint8, -1) + 0 == 255`, `cast(char, 255) + 0 == -1`, and on a 64-bit word `cast(uint32, -1)` is 4294967295. A cast to a word-sized type changes only the static type. |
+| `cast(T, e)` to an integer type, used as a value | Truncates to T's width and sign- or zero-extends, as C does, when T is narrower than the word: `cast(uint8, -1) + 0 == 255`, `cast(char, 255) + 0 == -1`, and on a 64-bit word `cast(uint32, -1)` is 4294967295. A cast to a word-sized type changes only the static type. A cast never traps: it is how an intended truncation is written under `--overflow=trap`. |
 | Integer to `bool` | A constant is normalised to 0/1 (`bool b = 5` holds 1). A non-constant `int` (`bool b = n`) currently crashes the produced program (#525); write `n != 0`. |
 | float to int | Truncates toward zero (`int i = 3.9` is 3). Out-of-range results are target-specific ([float.md](projects/float.md), "Known MVP semantic differences"). |
+
+### Overflow checks
+
+`--overflow=wrap|trap` (default `wrap`) is a whole-program build mode
+([overflow_trap.md](projects/overflow_trap.md)). With `wrap` integers
+behave as the two tables above say. With `trap` the program prints
+`integer overflow: <what>` and a stack trace and exits with status 1,
+like a failed bounds check, in four cases:
+
+| Case | Rule under `--overflow=trap` |
+|---|---|
+| Signed `+ - *`, their compound assignments, `++`/`--` and unary minus | Trap when the result leaves the **word** (32 bits on x86 and wasm, 64 on x64 and arm64). Operands are signed when both are `int`, `char`, `byte`, `intN`, `bool`, an enum, `uint8`, `uint16` or a constant. |
+| A computed value stored into a narrower integer (assignment, initialisation, argument, return, field, element) | Trap when the value does not fit: the signed range for `int8`/`int16`/`int32`, `0..2^N-1` for `uint8`/`uint16`, `-128..255` for the raw byte types `char` and `byte`. Narrower operands are computed in the word, so on a 64-bit word `int32 x = a + b` traps at this store and on a 32-bit word at the add. Literals are checked at compile time as before. |
+| Shift counts | Trap when the count is negative or not below the word's width, for every `<<` and `>>`. |
+| The word's minimum `/ -1` and `% -1` | Trap. |
+
+These keep wrapping in every mode: arithmetic with an operand of an
+unsigned word type (`uint`, `uint64`, and `uint32` on every target);
+pointer arithmetic; `cast(T, e)`; the intrinsics `wrap_add(a, b)`,
+`wrap_sub(a, b)` and `wrap_mul(a, b)`, which are the wrapping `+ - *` of
+two words; and the whole body of a function, generic function or
+generator defined after the attribute `@wrapping`, or whose definition
+line ends in the comment `# overflow: wrap` directly after its `:`:
+
+```w
+@wrapping
+int fnv1a_step(int h, int c):
+	return (h ^ c) * 16777619
+
+
+int mix(int h, int c): # overflow: wrap (hash mixing)
+	return h * 31 + c
+```
+
+The two forms mean the same; the comment form is for sources that an
+older compiler must also accept. The mode belongs to the function the
+arithmetic is written in: it is not inherited by callees and does not
+change when the function is inlined. A `+ - *` or unary minus of
+constants that the compiler folds and that overflows is a compile error
+under the flag (W0525).
 
 ### Constant expressions
 
@@ -152,7 +192,9 @@ constants. Comparisons and `&&`/`||` are **not** accepted
 folded in **signed 32-bit** arithmetic on every target, and these are
 compile errors: overflow (`constant expression overflows 32 bits`),
 division by zero, and a shift count outside 0..31. The same expression
-inside a function body is computed at runtime and is not checked.
+inside a function body is computed at runtime and is not checked at
+compile time: `x / 0` there compiles and stops in the division check
+when it runs.
 
 ## Declarations
 
@@ -160,9 +202,11 @@ inside a function body is computed at runtime and is not checked.
 |---|---|---|
 | Local / global variable | `int x = 1`, `int x` | Locals are block-scoped and may shadow outer names. Redeclaring a name in the same block is silently accepted and shadows the first. |
 | Inferred local | `s := 0` | The type comes from the initializer ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
+| Discard | `_ := f()` | Evaluates `f()` and drops its value on purpose. `_` is the one name `:=` may declare again in the same block. The compiler warns about a dropped `wresult[T]`, `result` or `option` value, and a dropped result of a `@must_use` function, unless it is written this way ([unused_result.md](projects/unused_result.md)). |
 | Constant | `const int PAGE = 4 * KB` | Assigning to it is an error (`assignment to const`). |
 | Thread-local global | `thread_local int n` | Has no initializer and starts zeroed ([thread_local.md](projects/thread_local.md)). |
 | Function | `int add(int a, int b):` | The return type comes first. `void` means no value. |
+| Must-use function | `@must_use("the handle must be closed")` on the line before a function | An attribute, with an optional reason. A call statement that drops the result is an always-on warning (`unused-result`) ([unused_result.md](projects/unused_result.md)). |
 | Asm function body | `int f(int a):` then `asm x86:` / `asm x64:` / `asm arm64:` blocks of string lines, then the W body | The block for the compile target replaces the W body, which every other target and `--no-asm` compile ([asm_functions.md](projects/asm_functions.md)). |
 | Default arguments, variadics | `int f(int a, int b = 2)`, `int sum(int... v)` | [default_args_variadics.md](projects/default_args_variadics.md) |
 | Generic function / struct | `T max[T](T a, T b):`, `struct pair[T]:` | Monomorphized. Instantiation is explicit (`max[int]`) or inferred for calls after the definition ([generics.md](projects/generics.md)). |
@@ -175,6 +219,7 @@ inside a function body is computed at runtime and is not checked.
 | Operator overload | `vec3 operator+(vec3 a, vec3 b):` | Struct operands only ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
 | Wasm export | `export int f(...)` | Accepted and ignored on native targets. |
+| Effect mark | `@no_io`, `@no_alloc`, `@pure` before a function or its prototype | Checked against the function's computed effect set; see [Effect marks](#effect-marks). |
 
 Initial values:
 
@@ -184,6 +229,41 @@ Initial values:
 | `new T[n]`, `new T(field: v)`, `T(field: v)` | Zero, apart from the named fields. |
 | Locals without an initializer; `new T`; `new T()` | **Indeterminate**: reading them is [undefined](#undefined-behaviour). #530 plans to zero `new T`. |
 | A container variable that was declared but never constructed (`list[int] l`) | Null: using it segfaults. Construct it with `new list[int]` or `list[int]{}`. |
+
+### Effect marks
+
+The compiler computes an effect set for every function: `io`, `alloc`,
+`global_write`, and `asm` and `indirect`, which each count as all three
+([effect_marks.md](projects/effect_marks.md)). A mark is a checked statement about
+that set, and a function that breaks its mark does not compile.
+
+| Mark | The function, and everything it calls directly, must not |
+|---|---|
+| `@no_io` | make a system call or call an `extern` function. The allocator's own calls, and the one draw of the hash seed that the first `map` or `set` makes, are counted as allocation, so `@no_io` code may build containers |
+| `@no_alloc` | reach `malloc`, `free` or `realloc`: no `new`, no container growth, no f-string |
+| `@pure` | do either, or assign to a global variable by name |
+
+```w
+@pure
+int clamp(int x, int low, int high):
+	if (x < low): return low
+	if (x > high): return high
+	return x
+```
+
+- A call through a function pointer, an `asm` body, `raw_asm` and an
+  unmarked prototype count as every effect. A prototype's marks are what
+  callers ahead of the definition are charged, and the definition is
+  checked against them.
+- Traps are not effects: an index, a division and a call of a function
+  that never returns (`exit`, a `die` helper) are allowed.
+- `@pure` allows reading globals and writing through parameters and
+  local pointers. It is also the mark for "makes no system call at all",
+  as is `@no_io` together with `@no_alloc`.
+- `@assume_pure` is the unchecked escape: the body is not looked at and
+  callers are charged nothing.
+- Marks emit no code. `w symbols --json` reports every function's
+  `effects`, and its `marks` when it has any.
 
 ## Expressions
 
@@ -244,6 +324,8 @@ the function exits, not where the `defer` is written
 | **Fixed arrays inside structs** | A `T[N]` field is a *storage object*, not a C array: a two-word descriptor (`data`, `length`) sits **before** the payload, so `struct arr3: int64[3] a` has `sizeof` 40 on x64 with `a[0]` at offset 16, and 24 on x86. The layout is not C-compatible, and the descriptor must be initialized: `new T`, `T(...)` and declared locals do it, but a struct obtained from `malloc` (or from C) has garbage descriptors (`cast(T*, malloc(n))` warns). For C interop use separate scalar fields, a pointer field, or `c_import`, which lays imported C arrays out inline. Unions and sum-type variants cannot hold fixed arrays (`fixed array fields are not implemented in unions`), even wrapped in a struct, because another member would overwrite the descriptor. See [arrays_slices_strings.md](projects/arrays_slices_strings.md#core-design-descriptors-not-naked-pointers). |
 | `void*` → `T*` | Requires `cast(T*, raw)` (`[void-pointer-conversion]`). **(#532)** |
 | Bounds checks | `--bounds=on` (the default) checks indexing of fixed arrays `T[N]` and slices `T[]` (including `int[] s = new int[n]`), and traps with a stack trace. Indexing a raw `T*` is never checked, even when it holds a `new T[n]` result. `--bounds=off` removes the checks ([arrays_slices_strings.md](projects/arrays_slices_strings.md)). |
+| Division checks | `--div-check=on` (the default) checks the divisor of every integer `/` and `%`: zero traps with `division by zero` and a stack trace, and a signed division by -1 yields the wrapped negation instead of faulting on `INT_MIN`. A divisor that is a constant other than 0 and -1 is not checked. `--div-check=off` removes the checks from the whole program, the runtime included, and gives the per-target behaviour in the [arithmetic table](#arithmetic) ([division_check.md](projects/division_check.md)). |
+| Overflow checks | `--overflow=trap` adds four run-time checks to the whole program, the runtime included: signed `+ - *` and unary minus that leave the word, a computed value that does not fit the narrower integer it is stored into, a shift count outside the word, and the minimum divided by -1. Each traps with `integer overflow: ...` and a stack trace. The default `--overflow=wrap` compiles none of them ([overflow checks](#overflow-checks), [overflow_trap.md](projects/overflow_trap.md)). |
 | Null | There is no null keyword; `0` is the null pointer. Dereferencing it is not checked (Linux delivers SIGSEGV). |
 
 ## Statements
@@ -258,11 +340,40 @@ the function exits, not where the `defer` is written
 | `switch e:` / `case a, b:` / `default:` | No fallthrough. `break` leaves the switch and `continue` goes to the enclosing loop. Case values are integers, `string` or `char*` (compared by contents). A literal or enum-constant label that repeats an earlier one is an error. **(#532)** |
 | `match s:` / `case circle(r):` / `case a, b:` / `default:` | Sum types. Bindings are copies of the payload fields, and `_` skips one. Without `default` every variant must be named. `break` and `continue` act on the enclosing loop ([sum_types.md](projects/sum_types.md)). |
 | `break`, `continue`, `return [e]`, `pass` | |
-| `defer call(...)` | Function-scoped, runs LIFO at every exit ([defer.md](projects/defer.md)). |
+| `defer call(...)` | Function-scoped, runs LIFO at every exit ([defer.md](projects/defer.md)), before the function's `ensures` clauses are checked. |
 | `goto name` / `name:` | Function-scoped labels written at the indentation of the statements around them. Native targets only. |
 | `yield e` | Only inside a generator. |
 | `debugger` | Emits a breakpoint trap (`int3`) for `wdbg` ([debugging.txt](debugging.txt)). |
 | `x++`, `x--`, `++x`, `--x` | Statements only. |
+
+## Contracts
+
+A function body may open with `requires` and `ensures` clauses, which
+the compiler turns into run-time checks
+([contracts.md](projects/contracts.md)):
+
+```w
+int isqrt(int n):
+	requires n >= 0
+	ensures result * result <= n
+	ensures (result + 1) * (result + 1) > n
+	int r = 0
+	while ((r + 1) * (r + 1) <= n): r = r + 1
+	return r
+```
+
+| Rule | |
+|---|---|
+| Position | Clause lines come first in the body, before any statement. One clause per line; lines indented deeper continue it. Not in a body written on the signature's line. |
+| Expression | An integer, `bool`, `char`, enum or pointer value (null fails). It may call functions; purity is not enforced. |
+| `requires e` | Checked once on entry, in source order. Sees the parameters and globals. |
+| `ensures e` | Checked at every exit (`return`, a propagating `?`, the end of the body), after the deferred statements have run. Sees the parameters as they are at the exit, the globals and `result`; never the body's locals. |
+| `result` | The returned value, in `ensures` only, at the return type (integers of any width, floats, pointers, struct values). A parameter named `result` makes it ambiguous, which is an error; a `void` function has none. |
+| Failure | `requires failed: n >= 0` (or `ensures failed: ...`, the clause text as written), then `  in <function> (<file>:<line of the clause>)` and a stack trace on stderr; exit status 1 on every target. On wasm there is no trace. |
+| Contextual words | A head-of-body line starting with `requires` or `ensures` is a clause only when nothing of that name (variable, parameter, function, type, import alias) is in scope and the next token does not begin with `:` or `=`. A program that uses either word as a name is unchanged. |
+| Allowed on | Functions, struct methods, operator definitions, generic functions (checked per instantiation), functions with `defer`. Not on prototypes or `extern` functions (clauses belong to the definition), functions with `asm` blocks, GPU kernels or generators. |
+| `--contracts=off` | Clauses are read and skipped: the program is byte-identical to the one with its clause lines emptied. The default is `--contracts=on`. REPL and debugger sessions run with the checks off. |
+| `--safe` | A clause only reads (no move, write or `refmut` borrow), an `ensures` that reads a moved parameter is a use after move, and `result` must be a plain value. |
 
 ## Built-in containers and strings
 
@@ -341,10 +452,22 @@ run to run.
 
 These are **defined** by this reference, so they are not undefined:
 signed wrap-around at the word width (hash functions rely on it); the
-narrowing store; the hardware shift-count masking above; and integer
-division by zero and `INT_MIN / -1`, which follow the table above for
-each target (a SIGFPE trap on the x86 family). The last two differ by
-target, so portable code must avoid them.
+narrowing store; the hardware shift-count masking above (all three
+become traps in a program built with `--overflow=trap`, which is a
+defined behaviour too); and, under the
+default `--div-check=on`, integer division by zero (a trap with a
+message and exit status 1 on every target) and `INT_MIN / -1` (the
+wrapped `INT_MIN`, remainder 0, on every target).
+
+Code compiled without the division check keeps the hardware's result
+for those two cases, which differs by target as the arithmetic table
+says (SIGFPE on x86 and x64; 0, and `a % 0 == a`, on arm64; a host trap
+on wasm), so portable code must not rely on it there. That is a program
+built with `--div-check=off`, an entry compiled inside a REPL or
+debugger session (a fault there is caught and the entry rolled back),
+and GPU kernel code. A `--freestanding` object keeps the check but has
+no runtime to print the message: a zero divisor stops on `ud2` unless
+the object defines `__w_div_trap()` above the code that divides.
 
 ## Reserved identifiers and prelude names
 
@@ -360,9 +483,9 @@ and a use in an expression.
 | Built-in constants | `true`, `false`, `__word_size__`, `__target_isa__` | A local or global declaration compiles, but every use still reads the built-in value. A function by this name compiles and the program crashes. |
 | Statement and type words | `if` `while` `for` `in` `return` `break` `continue` `pass` `switch` `defer` `goto` `debugger` `const` `yield` `raw_asm` `var` `string` `byte` `char` `int` `uint` `bool` `void` `float` `float16` `bfloat16` `float32` `float64` `int8`..`int64` `uint8`..`uint64` `function` `constant` `pointer`, and every struct, union, enum or alias name in scope | Accepted as variable, function and field names, but `name = ...` cannot start a statement, because the line is parsed as that statement or declaration. Avoid them. |
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
-| Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
+| Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` `wrap_add` `wrap_sub` `wrap_mul` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` `requires` `ensures` | Usable as ordinary names. `requires` and `ensures` open a [contract clause](#contracts) only while no symbol or type of that name is in scope. `result` is an ordinary name everywhere except inside an `ensures` clause. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container

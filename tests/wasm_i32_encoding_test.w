@@ -13,8 +13,7 @@ int main():
 	code_size = 128
 	code = cast(char*, malloc(code_size))
 	codepos = 0
-	int high_bit = 0x7fffffff
-	high_bit = high_bit + 1
+	int high_bit = 1 << 31
 	wasm_i32_const(high_bit)
 	assert_equal(6, codepos)
 	assert_equal(0x41, code[0] & 255)

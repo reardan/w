@@ -662,6 +662,7 @@ int http_send_request(ConnectionContext* c, http_req* req, URL* u, char* method,
 /* Response head parsing */
 
 # "HTTP/1.<d> <3 digits>[ reason]". Returns 1/0.
+@must_use("0 means the text did not parse and the output was not filled")
 int http_parse_status_line(char* line, int* out_status, int* out_minor):
 	if (starts_with(line, c"HTTP/1.") == 0): return 0
 	int d = line[7] & 255
@@ -801,6 +802,7 @@ int http_read_head(ConnectionContext* c, http_response* resp, int* out_minor):
 
 
 # Content-Length value: digits only, capped. Returns the length or -1.
+@must_use("the value is the result; -1 means the text was malformed")
 int http_parse_content_length(char* value):
 	if (value[0] == 0): return (-1)
 	int result = 0
@@ -959,6 +961,7 @@ int http_stream_read_close(http_stream* s, char* out, int cap):
 # Chunk-size line: hex digits, then optional spaces and an optional
 # ";extensions" tail which is ignored. Returns the size, or -1 when
 # malformed or over http_max_chunk_size().
+@must_use("the value is the result; -1 means the text was malformed")
 int http_parse_chunk_size(char* line):
 	int value = 0
 	int digits = 0

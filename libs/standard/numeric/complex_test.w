@@ -20,7 +20,7 @@ float64 f64(int hi, int lo):
 
 int ulp_key(float64 f):
 	int b = float64_bits(f)
-	if (b < 0): return 0 - (b & ((1 << 63) - 1))
+	if (b < 0): return 0 - (b & ~(1 << 63))
 	return b
 
 

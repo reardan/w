@@ -81,6 +81,9 @@ int relational_expr():
 			rt_call_end(s)
 			pop_to(base_stack)
 			type = type_value(bool_type)
+			# a membership test is a runtime call, not an operator
+			continue
 
 		else:
 			return type
+		lint_note_operator()

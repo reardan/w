@@ -603,6 +603,17 @@ void diag_span(char* file, int line, int column, char* token):
 	diag_end_column = end_column
 
 
+# Optional "explain" field of a --json record: when nonzero,
+# hook(code, message) returns the repo-relative path of the file that
+# explains the diagnostic (docs/diagnostics/W0005.md), or 0 when none
+# has been written. compiler_main sets it to compiler/explain.w's
+# explain_path_for; this module stays dependency-free, and an embedder
+# with its own main simply emits no such field.
+int diag_explain_hook
+
+type __diag_explain_callback = fn(char*, char*) -> char*
+
+
 void diag_write_related():
 	diag_write_json_string(c"related")
 	diag_write_cstr(c": [")
@@ -645,7 +656,8 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", arch)
 	diag_write_cstr(c", ")
-	diag_write_json_field(c"code", diag_code_for(message))
+	char* code = diag_code_for(message)
+	diag_write_json_field(c"code", code)
 	diag_span(file, line, column, token)
 	diag_write_cstr(c", ")
 	diag_write_json_int_field(c"end_line", diag_end_line)
@@ -654,6 +666,11 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 	if (diag_help_text != 0):
 		diag_write_cstr(c", ")
 		diag_write_json_field(c"help", diag_help_text)
+	if (diag_explain_hook != 0):
+		char* explain = (cast(__diag_explain_callback*, diag_explain_hook))(code, message)
+		if (explain != 0):
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"explain", explain)
 	diag_write_cstr(c", ")
 	diag_write_related()
 	diag_write_cstr(c"}\x0a")
@@ -1127,3 +1144,33 @@ void diag_code_table():
 	diag_code_row(c"W0437", c"script profile: runtime function '@' is not visible to addon code")
 	diag_code_row(c"W0438", c"script profile: debugger statements are not allowed")
 	diag_code_row(c"W0439", c"script profile: '@' is declared in a module outside this addon's import roots")
+	diag_code_row(c"W0460", c"test function '@' is defined outside a '_test.w' or fixture file [test-outside-test-file]")
+	# Contract clauses (grammar/contract.w, docs/projects/contracts.md)
+	diag_code_row(c"W0480", c"'@' clause must come before the first statement of the function body")
+	diag_code_row(c"W0481", c"'result' is not available in a 'requires' clause: it names the value an 'ensures' clause checks")
+	diag_code_row(c"W0482", c"function '@' returns nothing: 'result' is not available in its 'ensures' clause")
+	diag_code_row(c"W0483", c"'result' in an 'ensures' clause is ambiguous: function '@' has a parameter named 'result'")
+	diag_code_row(c"W0484", c"'@' clause must be an integer, bool or pointer expression, got '@'")
+	diag_code_row(c"W0485", c"contract clauses are not allowed on asm function '@'")
+	diag_code_row(c"W0486", c"contract clauses belong at the head of a function body: an extern declaration or a prototype cannot carry them")
+	diag_code_row(c"W0487", c"contract clauses are not allowed on a GPU kernel")
+	diag_code_row(c"W0488", c"contract clauses are not allowed on a generator function")
+	diag_code_row(c"W0489", c"'@' clause needs an expression")
+	diag_code_row(c"W0490", c"'@' clause needs a line of its own at the head of an indented or braced function body")
+	diag_code_row(c"W0491", c"unexpected '@' after the expression of a '@' clause")
+	diag_code_row(c"W0492", c"'@' clause continues past its last line; indent continuation lines deeper than the clause")
+	# effect marks (compiler/effects.w, docs/projects/effect_marks.md)
+	diag_code_row(c"W0500", c"function '@' is marked @no_io but @")
+	diag_code_row(c"W0501", c"function '@' is marked @no_alloc but @")
+	diag_code_row(c"W0502", c"function '@' is marked @pure but @")
+	diag_code_row(c"W0503", c"effect marks ('@no_io', '@no_alloc', '@pure', '@assume_pure') apply to a function, not to @")
+	# unused-result and @must_use (compiler/lint.w, docs/projects/unused_result.md)
+	diag_code_row(c"W0520", c"result of '@' is discarded; it returns @ [unused-result]")
+	diag_code_row(c"W0521", c"result of '@' is discarded; '@' is marked @must_use@ [unused-result]")
+	diag_code_row(c"W0522", c"result of this call is discarded; it returns @ [unused-result]")
+	diag_code_row(c"W0523", c"'@must_use' on '@', which returns no value")
+	diag_code_row(c"W0524", c"'@must_use' on '@', which is not a function")
+	diag_code_row(c"W0525", c"integer overflow in a constant expression under --overflow=trap; use wrap_add(), wrap_sub() or wrap_mul() where wraparound is intended")
+	diag_code_row(c"W0526", c"'@wrapping' must precede a function definition")
+	# --lint's unused-value (compiler/lint.w, docs/projects/unused_result.md)
+	diag_code_row(c"W0527", c"the value of this expression is computed and dropped [unused-value]")

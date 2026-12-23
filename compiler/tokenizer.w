@@ -19,6 +19,31 @@ int statement_line_tab
 int line_number
 int column_number
 int bounds_mode
+# --div-check=on|off (K3, docs/projects/division_check.md): 1 when integer
+# '/' and '%' check their divisor (code_generator/x86.w, div_guard)
+int div_check_mode
+# --contracts=on|off (K1, docs/projects/contracts.md): 1 when 'requires'
+# and 'ensures' clauses are compiled into checks (grammar/contract.w);
+# 0 skips their tokens like a comment's
+int contracts_mode
+# 'w symbols --json': the symbol record being printed (contract_notes_json)
+int contract_note_symbol
+# --stats: clause checks compiled ('ensures' counts once per exit)
+int contract_checks_emitted
+# --overflow=wrap|trap (K2, docs/projects/overflow_trap.md): 1 under trap,
+# when signed '+ - *', a narrowing store, a shift count and INT_MIN / -1
+# stop the program instead of wrapping. overflow_wrap_fn is 1 while the
+# code being compiled belongs to a function marked '@wrapping' or
+# '# overflow: wrap' (the comment directly after its header's ':'), which
+# keeps wrapping; overflow_def_serial is the token serial of that ':',
+# so the comment skip below can tell a definition-line mark from any
+# other comment.
+int overflow_mode
+int overflow_wrap_fn
+int overflow_def_serial
+# '@wrapping' was parsed for the function definition that follows
+# (grammar/object_attributes.w); function_definition takes it.
+int attribute_wrapping
 
 # Namespaces (compiler/namespace.w, docs/projects/namespaces.md): the
 # number of declared namespaces (0 in every program without one, which
@@ -94,6 +119,24 @@ int inline_depth
 int inline_capture_active
 int inline_real_calls
 int inline_noreturn_calls
+# Set around a call that never returns and is reached only on a trap
+# path (the division check's __w_div_trap, K3): the loop-owned registers
+# need neither their homes written before it nor a reload after it, so
+# regalloc_call_spill / _reload (compiler/regalloc_scan.w) emit nothing.
+int call_noreturn_cold
+# The code position after the last overflow check's trap call (K2): the
+# check's bytes are overflow_note_start..overflow_note_end and guard
+# the operator that ends at overflow_note_start, so a fold that would
+# have rewritten that operator can take the check back and emit it
+# again (code_generator/x86.w, overflow_note_take).
+int overflow_note_start
+int overflow_note_end
+int overflow_note_kind
+int overflow_note_simple
+# Set by the grammar for the alu_add, alu_sub, alu_imul, neg_eax or
+# shift emitter it calls next: a signed integer operation (a shift: any)
+# that is checked (grammar/binary_op.w, overflow_arm).
+int overflow_armed
 int inline_loop_count
 int inline_hazard_count
 # Sequences that write ecx/edx on x86 (code_generator/x86.w, the shift,
@@ -861,6 +904,21 @@ int newline_starts_statement():
 	return token_newline && (statement_line_tab > 0) && (tab_level < statement_line_tab)
 
 
+# The comment after a function header's ':' (K2): nextc is the byte
+# after its '#'. '# overflow: wrap', with anything after it, marks the
+# function wrapping under --overflow=trap, as '@wrapping' does; the
+# seed, which rejects unknown attributes, reads it as a comment. Leaves
+# nextc inside the comment for the caller's skip.
+void overflow_comment_scan():
+	char* word = c"overflow: wrap"
+	while (nextc == ' '): nextc = get_character()
+	int i = 0
+	while ((word[i] != 0) && (nextc == word[i])):
+		nextc = get_character()
+		i = i + 1
+	if (word[i] == 0): overflow_wrap_fn = 1
+
+
 void get_token():
 	token_serial = token_serial + 1
 	if (token_size == 0):
@@ -1013,7 +1071,9 @@ void get_token():
 			# Line Comments
 			else if (nextc == '#'):
 				takechar()
-				nextc = get_character()
+				# K2: '# overflow: wrap' directly after a function header's ':'
+				if ((token_newline == 0) && (token_serial == overflow_def_serial + 1)): overflow_comment_scan()
+				else: nextc = get_character()
 				while ((nextc != 10) && (nextc != -1)): nextc = get_character()
 
 				# nextc = get_character()

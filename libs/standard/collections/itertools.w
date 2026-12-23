@@ -225,6 +225,7 @@ void product_into[T](list[list[T]] pools, int repeat, list[list[T]] out):
 	sizes.free()
 
 
+@no_io
 void pairwise_into[T](list[T] xs, list[list[T]] out):
 	int i = 0
 	while (i + 1 < xs.length):
@@ -235,8 +236,9 @@ void pairwise_into[T](list[T] xs, list[list[T]] out):
 		i = i + 1
 
 
+@no_io
 void batched_into[T](list[T] xs, int n, list[list[T]] out):
-	asserts(c"batched: n must be at least one", n >= 1)
+	requires n >= 1
 	int i = 0
 	while (i < xs.length):
 		list[T] batch = new list[T]

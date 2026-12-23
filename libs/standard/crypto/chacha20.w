@@ -22,7 +22,7 @@ import lib.bytes
 import lib.mem
 
 
-int chacha20_mask32():
+int chacha20_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -40,7 +40,7 @@ int chacha20_rotl(int x, int n):
 
 # One quarter round on state words a, b, c, d (indices are compile-time
 # constants at every call site, never data).
-void chacha20_quarter(int* x, int a, int b, int c, int d):
+void chacha20_quarter(int* x, int a, int b, int c, int d): # overflow: wrap (32-bit modular arithmetic)
 	int mask = chacha20_mask32()
 	x[a] = (x[a] + x[b]) & mask
 	x[d] = chacha20_rotl(x[d] ^ x[a], 16)
@@ -68,7 +68,7 @@ void chacha20_init_state(int* s, char* key, int counter, char* nonce):
 
 # Run 20 rounds over a copy of state s (using w as scratch), add the
 # original state back in, and serialize the 64-byte keystream block.
-void chacha20_core(int* s, int* w, char* out):
+void chacha20_core(int* s, int* w, char* out): # overflow: wrap (32-bit modular arithmetic)
 	int mask = chacha20_mask32()
 	mem_copy(w, s, 16)
 	int i = 0

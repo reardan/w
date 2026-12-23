@@ -663,6 +663,9 @@ int ivopt_inside_index(int i):
 
 int ivopt_scan_loop(int start, int end, int tabs):
 	if (ivopt_disabled): return 0
+	# K2: off under --overflow=trap, until the pass can show that its
+	# rewritten arithmetic overflows only where the original did
+	if (overflow_mode): return 0
 	iv_tables_ensure()
 	char* text = 0
 	int n = inline_source_copy(start, end, &text)

@@ -119,9 +119,9 @@ void test_open_fail_closed():
 	ct[0] = ct[0] ^ 1
 	cp_check_open_fails(key, nonce, aad, aad_len, ct, n, tag)
 	ct[0] = ct[0] ^ 1
-	ct[n - 1] = ct[n - 1] ^ 128
+	ct[n - 1] = cast(char, ct[n - 1] ^ 128)
 	cp_check_open_fails(key, nonce, aad, aad_len, ct, n, tag)
-	ct[n - 1] = ct[n - 1] ^ 128
+	ct[n - 1] = cast(char, ct[n - 1] ^ 128)
 
 	# tampered AAD
 	aad[0] = aad[0] ^ 1
@@ -130,9 +130,9 @@ void test_open_fail_closed():
 
 	# tampered tag: each byte flipped in turn
 	for i in range(16):
-		tag[i] = tag[i] ^ 255
+		tag[i] = cast(char, tag[i] ^ 255)
 		cp_check_open_fails(key, nonce, aad, aad_len, ct, n, tag)
-		tag[i] = tag[i] ^ 255
+		tag[i] = cast(char, tag[i] ^ 255)
 
 	# truncated ciphertext (tag no longer matches the shorter data)
 	cp_check_open_fails(key, nonce, aad, aad_len, ct, n - 1, tag)

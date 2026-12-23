@@ -45,7 +45,8 @@ import lib.byte_buf
 # FNV-1a, 32-bit: offset basis 0x811c9dc5, prime 16777619. A fixed
 # function of the bytes on every target, for persisted/stable use. The
 # result is a masked 32-bit word.
-int bytes_hash_stable(char* data, int length):
+@pure
+int bytes_hash_stable(char* data, int length): # overflow: wrap (32-bit modular arithmetic)
 	int mask = bytes_mask32()
 	int h = ((0x811c << 16) | 0x9dc5) & mask
 	for i in range(length):
@@ -61,7 +62,7 @@ struct bytes_halfsip:
 	int v3
 
 
-void bytes_halfsip_round(bytes_halfsip* s):
+void bytes_halfsip_round(bytes_halfsip* s): # overflow: wrap (32-bit modular arithmetic)
 	int mask = bytes_mask32()
 	s.v0 = (s.v0 + s.v1) & mask
 	s.v1 = rotl(s.v1, 5) ^ s.v0
@@ -85,6 +86,7 @@ void bytes_halfsip_absorb(bytes_halfsip* s, int m):
 # HalfSipHash-2-4 with a 32-bit output. k0/k1 are the key's two
 # little-endian 32-bit words (masked words: only their low 32 bits are
 # used). The result is a masked 32-bit word.
+@pure
 int bytes_hash_seeded(int k0, int k1, char* data, int length):
 	int mask = bytes_mask32()
 	bytes_halfsip s
@@ -169,6 +171,7 @@ int byte_map_hash(byte_map* m, char* key, int length):
 
 
 # The entry for key, or 0. Borrowed (see OWNERSHIP).
+@pure
 byte_map_entry* byte_map_find(byte_map* m, char* key, int length):
 	if (length < 0): return cast(byte_map_entry*, 0)
 	int h = byte_map_hash(m, key, length)

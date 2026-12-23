@@ -14,6 +14,16 @@ char* fmt_test_path():
 	return fmt_test_path_cache
 
 
+# The runner picks the path once, so every test (each its own process
+# under isolation) uses one file, and removes it at the end.
+void testing_file_setup():
+	fmt_test_path()
+
+
+void testing_file_teardown():
+	unlink(fmt_test_path_cache)
+
+
 void test_printf_smoke():
 	printf(c"printf smoke test\n")
 	printf2(c"%d plus %d", 1, 2)

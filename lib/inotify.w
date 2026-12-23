@@ -180,6 +180,7 @@ int inotify_event_record_size(char* buf, int offset):
 # returned; iterate from offset 0 while the returned offset is below
 # buf_end. Returns -1 when no whole record starts at offset (offset at
 # or past buf_end, or a truncated/malformed record).
+@must_use("-1 when no whole record starts at offset")
 int inotify_event_parse(char* buf, int buf_end, int offset, inotify_event* out):
 	if (offset < 0 || offset + INOTIFY_EVENT_HEADER_SIZE > buf_end): return -1
 	int name_field_length = load_int32(&buf[offset + 12])

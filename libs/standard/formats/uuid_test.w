@@ -27,7 +27,7 @@ void expect_parse(char* text, char* want):
 # hi:lo as one 64-bit word (x64 only; literals are 32-bit).
 int wide(int hi, int lo):
 	int sh = 32
-	int mask32 = ((1 << 30) - 1) * 4 + 3
+	int mask32 = ~(-1 << sh)
 	return (hi << sh) | (lo & mask32)
 
 
@@ -148,7 +148,7 @@ void test_fields_v1():
 	# RFC 4122, time 133692293110139930, clock_seq 15642, node 0x112444be1e.
 	uuid u
 	uuid_parse(c"a8098c1a-f86e-11da-bd1a-00112444be1e", &u)
-	int mask32 = ((1 << 30) - 1) * 4 + 3
+	int mask32 = wrap_add(wrap_mul((1 << 30) - 1, 4), 3)
 	if (__word_size__ == 8): assert_equal(wide(0, cast(int, 0xa8098c1a)), uuid_time_low(&u))
 	assert_equal_hex(cast(int, 0xa8098c1a) & mask32, uuid_time_low(&u) & mask32)
 	assert_equal(63598, uuid_time_mid(&u))

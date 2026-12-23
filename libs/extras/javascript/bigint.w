@@ -95,7 +95,7 @@ js_value* js_bigint_parse(js_runtime* rt, js_text* text):
 		if (bits < 0 && bits != (1 << 63)):
 			js_bigint_error(rt, c"RangeError", c"BigInt exceeds bounded 64-bit range")
 			return rt.undefined_value
-		return js_runtime_bigint_i64(rt, 0 - bits)
+		return js_runtime_bigint_i64(rt, wrap_sub(0, bits))
 	return js_runtime_bigint_u64(rt, bits)
 
 
@@ -131,8 +131,8 @@ js_value* js_bigint_negate(js_runtime* rt, js_value* value):
 	if (value.bigint_unsigned && bits != (1 << 63)):
 		js_bigint_error(rt, c"RangeError", c"BigInt exceeds bounded 64-bit range")
 		return rt.undefined_value
-	if (value.bigint_unsigned || bits >= 0): return js_runtime_bigint_i64(rt, 0 - bits)
-	return js_runtime_bigint_u64(rt, 0 - bits)
+	if (value.bigint_unsigned || bits >= 0): return js_runtime_bigint_i64(rt, wrap_sub(0, bits))
+	return js_runtime_bigint_u64(rt, wrap_sub(0, bits))
 
 
 # Unsigned magnitude operations use integer bits throughout. In particular the
@@ -146,7 +146,7 @@ int js_bigint_negative(js_value* value):
 
 
 int js_bigint_magnitude(js_value* value):
-	if (js_bigint_negative(value)): return 0 - value.bigint_bits
+	if (js_bigint_negative(value)): return wrap_sub(0, value.bigint_bits)
 	return value.bigint_bits
 
 
@@ -158,7 +158,7 @@ js_value* js_bigint_range_error(js_runtime* rt):
 js_value* js_bigint_from_magnitude(js_runtime* rt, int bits, int negative):
 	if (negative):
 		if (js_bigint_unsigned_less(1 << 63, bits)): return js_bigint_range_error(rt)
-		return js_runtime_bigint_i64(rt, 0 - bits)
+		return js_runtime_bigint_i64(rt, wrap_sub(0, bits))
 	return js_runtime_bigint_u64(rt, bits)
 
 
@@ -225,7 +225,7 @@ js_value* js_bigint_binary(js_runtime* rt, char* op, js_value* a, js_value* b):
 char* js_bigint_text(js_value* value):
 	int bits = value.bigint_bits
 	int negative = bits < 0 && value.bigint_unsigned == 0
-	if (negative): bits = 0 - bits
+	if (negative): bits = wrap_sub(0, bits)
 	char[32] digits
 	int count = 0
 	int mask = (1 << 32) - 1

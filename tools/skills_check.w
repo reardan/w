@@ -18,7 +18,7 @@ run with a doc:line: message, so docs and the binary cannot drift.
 
 Anchors — a line is about the compiler when it contains one of:
 	"wv2", "w check", "w deps", "w symbols", "w defhash", "w reduce", "w inspect",
-	"w --debug", "w --version", "w --help"
+	"w explain", "w --debug", "w --version", "w --help"
 (other tools' lines — wbuild, wtest, wdbg, git — are not scanned, so
 their flags are not falsely required of the compiler's help).
 
@@ -95,6 +95,7 @@ int skills_line_is_compiler(char* line):
 	if (index_of(line, c"w defhash") >= 0): return 1
 	if (index_of(line, c"w reduce") >= 0): return 1
 	if (index_of(line, c"w inspect") >= 0): return 1
+	if (index_of(line, c"w explain") >= 0): return 1
 	if (index_of(line, c"w --debug") >= 0): return 1
 	if (index_of(line, c"w --version") >= 0): return 1
 	if (index_of(line, c"w --help") >= 0): return 1
@@ -161,7 +162,7 @@ void skills_scan_doc(char* doc):
 # doc line happens to mention the flag. Grow this list with the flag
 # surface (compiler/compiler.w's help_* functions).
 void skills_check_core():
-	char* core = c"-o -v -h --help --version --strict --quiet --stats --stats-selfcheck --verbose --bounds --pac --ptx --json --imports --bool-ops --closure --import-root --debug x64 arm64 arm64_darwin win64 wasm check deps symbols defhash reduce inspect --timeout-ms --max-tests --sections --symbols --disasm"
+	char* core = c"-o -v -h --help --version --strict --quiet --stats --stats-selfcheck --verbose --bounds --pac --ptx --json --imports --bool-ops --closure --import-root --debug x64 arm64 arm64_darwin win64 wasm check deps symbols defhash reduce inspect explain --timeout-ms --max-tests --sections --symbols --disasm --list --contracts"
 	int i = 0
 	while (core[i] != 0):
 		int start = i
@@ -197,7 +198,7 @@ int main(int argc, int argv):
 		return 1
 	println(c"skills_check: OK")
 	return 0
-# wbuild: target=skills_test tag=tests dep=wv2 dep=skills_check data=AGENTS.md data=README.md data=.cursor/skills/w-arm64-qemu/SKILL.md data=.cursor/skills/w-c-import-debug/SKILL.md data=.cursor/skills/w-check-diagnostics/SKILL.md data=.cursor/skills/w-debug-wdbg/SKILL.md data=.cursor/skills/w-repl-explore/SKILL.md data=.cursor/skills/w-seed-update/SKILL.md data=.cursor/skills/w-select-tests/SKILL.md
+# wbuild: target=skills_test tag=tests dep=wv2 dep=skills_check data=AGENTS.md data=README.md data=.cursor/skills/w-arm64-qemu/SKILL.md data=.cursor/skills/w-c-import-debug/SKILL.md data=.cursor/skills/w-check-diagnostics/SKILL.md data=.cursor/skills/w-contracts-effects/SKILL.md data=.cursor/skills/w-debug-wdbg/SKILL.md data=.cursor/skills/w-repl-explore/SKILL.md data=.cursor/skills/w-safe-mode/SKILL.md data=.cursor/skills/w-seed-update/SKILL.md data=.cursor/skills/w-select-tests/SKILL.md
 # wbuild: step="bin/wv2 --help" stdout_file=bin/skills_help_w.txt expect_stdout="usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm]" expect_stdout="-h, --help"
 # wbuild: step="bin/wv2 check --help" stdout_file=bin/skills_help_check.txt
 # wbuild: step="bin/wv2 deps --help" stdout_file=bin/skills_help_deps.txt
@@ -205,6 +206,7 @@ int main(int argc, int argv):
 # wbuild: step="bin/wv2 defhash --help" stdout_file=bin/skills_help_defhash.txt
 # wbuild: step="bin/wv2 reduce --help" stdout_file=bin/skills_help_reduce.txt expect_stdout="usage: w reduce"
 # wbuild: step="bin/wv2 inspect --help" stdout_file=bin/skills_help_inspect.txt expect_stdout="usage: w inspect"
-# wbuild: step="cat bin/skills_help_w.txt bin/skills_help_check.txt bin/skills_help_deps.txt bin/skills_help_symbols.txt bin/skills_help_defhash.txt bin/skills_help_reduce.txt bin/skills_help_inspect.txt" stdout_file=bin/skills_help.txt
+# wbuild: step="bin/wv2 explain --help" stdout_file=bin/skills_help_explain.txt expect_stdout="usage: w explain"
+# wbuild: step="cat bin/skills_help_w.txt bin/skills_help_check.txt bin/skills_help_deps.txt bin/skills_help_symbols.txt bin/skills_help_defhash.txt bin/skills_help_reduce.txt bin/skills_help_inspect.txt bin/skills_help_explain.txt" stdout_file=bin/skills_help.txt
 # wbuild: step="bin/wv2 check -h" expect_stdout="usage: w check [--json]"
-# wbuild: step="bin/skills_check bin/skills_help.txt AGENTS.md README.md .cursor/skills/w-arm64-qemu/SKILL.md .cursor/skills/w-c-import-debug/SKILL.md .cursor/skills/w-check-diagnostics/SKILL.md .cursor/skills/w-debug-wdbg/SKILL.md .cursor/skills/w-repl-explore/SKILL.md .cursor/skills/w-seed-update/SKILL.md .cursor/skills/w-select-tests/SKILL.md" expect_stdout="skills_check: OK"
+# wbuild: step="bin/skills_check bin/skills_help.txt AGENTS.md README.md .cursor/skills/w-arm64-qemu/SKILL.md .cursor/skills/w-c-import-debug/SKILL.md .cursor/skills/w-check-diagnostics/SKILL.md .cursor/skills/w-contracts-effects/SKILL.md .cursor/skills/w-debug-wdbg/SKILL.md .cursor/skills/w-repl-explore/SKILL.md .cursor/skills/w-safe-mode/SKILL.md .cursor/skills/w-seed-update/SKILL.md .cursor/skills/w-select-tests/SKILL.md" expect_stdout="skills_check: OK"

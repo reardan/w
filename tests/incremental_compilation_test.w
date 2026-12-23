@@ -9,15 +9,22 @@ type incremental_test_callback = fn(int) -> int
 int incremental_test_ready
 
 
-# One REPL engine per process; each scenario is its own incremental session.
-# emit selects --ast-emit-retained lowering for the session (S2.4).
+# One REPL engine per process, brought up once before the first test:
+# with a process per test every child inherits it instead of paying for
+# its own, and a test that only asks the engine a question
+# (test_incremental_admission) finds the type table it needs.
+void testing_file_setup():
+	ast_expressions_mode = 2
+	ast_required_mode = 1
+	ast_retain_mode = 1
+	repl_init()
+	incremental_test_ready = 1
+
+
+# Each scenario is its own incremental session on that engine. emit
+# selects --ast-emit-retained lowering for the session (S2.4).
 void incremental_test_begin(int emit):
-	if (incremental_test_ready == 0):
-		ast_expressions_mode = 2
-		ast_required_mode = 1
-		ast_retain_mode = 1
-		repl_init()
-		incremental_test_ready = 1
+	asserts(c"testing_file_setup brought the REPL engine up", incremental_test_ready)
 	ast_emit_retained_mode = emit
 	incremental_init()
 

@@ -915,7 +915,7 @@ void rs_ident_put(int c):
 	rs_ident_len = rs_ident_len + 1
 
 
-void rs_take_ident_slow():
+void rs_take_ident_slow(): # overflow: wrap (identifier hash)
 	int n = 0
 	int h = 0
 	int c = rs_c
@@ -951,7 +951,7 @@ void rs_take_ident_slow():
 # The run holds the whole identifier (rs_p is past its first byte, rs_c)
 # unless it ends inside it, which only the end of the file or a window
 # can do: then the general path.
-void rs_take_ident():
+void rs_take_ident(): # overflow: wrap (identifier hash)
 	int h = rs_c
 	char* p = rs_p
 	char* end = rs_end
@@ -994,7 +994,7 @@ int rs_weight():
 # The candidate index: a 256-bucket chained table on a cheap string
 # hash. One lookup per identifier in every scanned body makes this the
 # scan's hot spot, and a siphash map here costs more than the lexing.
-int rs_hash_str(char* s):
+int rs_hash_str(char* s): # overflow: wrap (string hash)
 	int h = 0
 	int i = 0
 	while (s[i] != 0):
@@ -1372,12 +1372,83 @@ int rs_intrinsic_name(char* name):
 	elif (strcmp(name, c"mul_hi") == 0): hit = 1
 	elif (strcmp(name, c"mul_wide") == 0): hit = 1
 	elif (strcmp(name, c"add_carry") == 0): hit = 1
+	elif (strcmp(name, c"wrap_add") == 0): hit = 1
+	elif (strcmp(name, c"wrap_sub") == 0): hit = 1
+	elif (strcmp(name, c"wrap_mul") == 0): hit = 1
 	if (hit == 0): return 0
 	return sym_probe(name) < 0
 
 
+# K1 (grammar/contract.w): a clause line at the head of the body. With
+# the checks compiled in, the keyword is a keyword and the expression
+# after it is scanned like any other (an 'ensures' is compiled at the
+# exits, where the same names are read). Under --contracts=off the
+# whole clause is skipped, as the parser skips it: to the end of the
+# line, and over the lines indented deeper than it. Returns 1 when the
+# identifier just taken was a clause keyword.
+int rs_head
+int contract_scan_clause(char* name, int next);
+
+int rs_clause():
+	rs_skip_blanks()
+	if (contract_scan_clause(rs_ident, rs_c) == 0): return 0
+	if (contracts_mode):
+		rs_prev_kind = 1
+		rs_prev_keyword = 1
+		rs_type_pos = 1
+		return 1
+	int tabs = rs_tabs
+	int depth = 0
+	while (rs_c != -1):
+		if (rs_c == 10):
+			rs_newline()
+			# the next line's first token, past blank and comment lines
+			int scanning = 1
+			while (scanning):
+				scanning = 0
+				if (rs_class[rs_c] & rs_cl_blank):
+					rs_skip_blanks()
+					scanning = 1
+				else if (rs_c == '#'):
+					rs_skip_line_comment()
+					scanning = 1
+				else if (rs_c == 10):
+					rs_newline()
+					scanning = 1
+			if (rs_tabs <= tabs):
+				# rs_scan_body takes the line from its first token
+				rs_prev_kind = 0
+				rs_line_reset()
+				return 1
+			continue
+		if (rs_c == '#'): rs_skip_line_comment()
+		else if ((rs_c == '"') || (rs_c == 39)): rs_skip_quoted(rs_c)
+		else if (rs_c == '/'):
+			rs_next()
+			if (rs_c == '*'): rs_skip_block_comment()
+		else:
+			if ((rs_c == '(') || (rs_c == '[') || (rs_c == '{')): depth = depth + 1
+			if ((rs_c == ')') || (rs_c == ']')): depth = depth - 1
+			if ((rs_c == ';') && (depth == 0)):
+				rs_next()
+				rs_prev_kind = 0
+				return 1
+			if (rs_c == '}'):
+				if (depth == 0):
+					rs_prev_kind = 0
+					return 1
+				depth = depth - 1
+			rs_next()
+	return 1
+
+
 void rs_identifier():
 	char* name = rs_ident
+	if (rs_head):
+		if (rs_at_start && ((name[0] == 'r') || (name[0] == 'e'))):
+			if (rs_clause()): return;
+		# a deeper line continues the clause above it
+		if (rs_at_start && (rs_tabs <= rs_start_tabs)): rs_head = 0
 	int type_context = (rs_prev_kind == 3) || (rs_prev_kind == 4) || ((rs_prev_kind == 1) && (rs_prev_keyword == 0))
 	int address_taken = rs_prev_kind == 5
 	int written = rs_incdec   # '++name' / '--name'
@@ -1656,6 +1727,7 @@ void rs_scan_body(int brace_body):
 	rs_fn_has_call = 0
 	rs_fn_real_call = 0
 	rs_field_owner = -1
+	rs_head = 1
 	int first = 1
 	while ((rs_done == 0) && (rs_abort == 0) && (rs_c != -1)):
 		if ((rs_mode == 0) && rs_has_loop): return;
@@ -1734,6 +1806,7 @@ void rs_scan_body(int brace_body):
 				elif (owner >= 0): rs_field_use(owner)
 			else: rs_identifier()
 			continue
+		if (rs_at_start && (rs_tabs <= rs_start_tabs)): rs_head = 0
 		rs_type_pos = 0
 		rs_incdec = 0
 		rs_deref_pending = 0
@@ -2564,11 +2637,13 @@ int rl_declare_pending(int t, char* name, int type):
 # them in their homes, and fetch them back afterwards.
 void regalloc_call_spill():
 	if (rl_sym == 0): return;
+	if (call_noreturn_cold): return;
 	for i in range(rl_sym.length):
 		if (rl_entry_live(i) && (rl_kind[i] != 'H')): mov_ebp_disp_reg(rl_reg[i], rl_home_disp(i))
 
 void regalloc_call_reload():
 	if (rl_sym == 0): return;
+	if (call_noreturn_cold): return;
 	for i in range(rl_sym.length):
 		if (rl_entry_live(i)): mov_reg_ebp_disp(rl_reg[i], rl_home_disp(i))
 	ivopt_call_reload()

@@ -423,7 +423,7 @@ int struct_int_fits(int size, int is_signed, int neg, int hi, int lo):
 		if (is_signed): return neg || (hi & (1 << 31)) == 0
 		return neg == 0
 	if (is_signed):
-		int low_bits = (1 << (size * 8 - 1)) - 1
+		int low_bits = ~(-1 << (size * 8 - 1))
 		if (neg):
 			return hi == mask && ((lo | low_bits) & mask) == mask
 		return hi == 0 && (lo & ~low_bits & mask) == 0

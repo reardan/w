@@ -117,6 +117,9 @@ struct generic_def_record:
 	# 1 for a generic enum with payload variants (grammar/sum_type.w):
 	# instances parse its variant lines instead of struct fields
 	int sum_type
+	# K2: a generic function declared '@wrapping'; every instance keeps
+	# wraparound arithmetic under --overflow=trap
+	int wrapping
 
 
 list[generic_def_record] generic_defs
@@ -198,6 +201,7 @@ int generic_def_add(char* name, int kind, char* file_path, int offset, int line,
 	rec.column = column
 	rec.param_count = param_count
 	rec.param_names = param_names
+	rec.wrapping = 0
 	rec.signature_ast = 0
 	rec.source = -1
 	if (ast_retain_mode): rec.source = retained_source_find(file_path)
@@ -952,6 +956,11 @@ int generic_scanned_type
 int generic_scan_warnings
 
 
+# The definition generic_register_definition registered last, for the
+# attributes that preceded it (grammar/object_attributes.w)
+int generic_registered_def
+
+
 void generic_register_definition(int first_offset, int first_line, int first_column, generic_type_ast* result):
 	char* fname = strclone(token)
 	get_token()
@@ -960,7 +969,10 @@ void generic_register_definition(int first_offset, int first_line, int first_col
 	if (peek(c"(") == 0):
 		error3(c"'(' expected after the type parameter list of generic '", fname, c"'")
 	int def = generic_def_add(fname, 0, strclone(filename), first_offset, first_line - 1, first_column - 1, n, params)
+	generic_registered_def = def
 	generic_defs[def].signature_ast = generic_signature_ast_capture_result(result)
+	generic_defs[def].wrapping = attribute_wrapping
+	attribute_wrapping = 0
 	# S2.3: a header whose lexing printed nothing may be walked instead
 	# of re-parsed (a re-parse would print it again)
 	# A constrained header is reparsed under its concrete substitution so
@@ -1157,6 +1169,7 @@ int generic_inst_signature(int inst):
 # the cursor-protocol calls for_statement.w emits for generic
 # containers.
 void generic_inst_emit_callee(int inst):
+	if (effects_active): effects_note_generic(generic_inst_def(inst), generic_def_name(generic_inst_def(inst)))
 	generic_inst_set_chain(inst, addr_chain_link(generic_inst_chain(inst)))
 
 
@@ -1164,6 +1177,7 @@ void generic_inst_emit_callee(int inst):
 # whose displacement cell joins the instantiation's rel32 chain, patched
 # with the mov-imm chain once the body is compiled.
 void generic_inst_emit_call(int inst):
+	if (effects_active): effects_note_generic(generic_inst_def(inst), generic_def_name(generic_inst_def(inst)))
 	generic_insts[inst].rel_chain = call_direct_link(generic_insts[inst].rel_chain)
 
 
@@ -1658,6 +1672,7 @@ int generic_call_infer_expr(int def):
 	safe_foreign_owner_result(return_type)
 	last_call_return_type = return_type
 	last_call_end = codepos
+	lint_note_call(generic_inst_mangled(inst), -1, return_type)
 	return type_value(return_type)
 
 
@@ -1738,6 +1753,8 @@ void generic_instantiate_function(int inst):
 	expect(c"]")
 	expect(c"(")
 	profile_use_definition_start = generic_def_offset(def)   # P2: --profile-use
+	effects_generic_instantiate(def)   # the definition's marks (compiler/effects.w)
+	attribute_wrapping = generic_defs[def].wrapping
 	function_definition(current_symbol)
 	if (table[current_symbol + 1] != 'D'):
 		error3(c"generic function '", generic_def_name(def), c"' has no body")
@@ -1814,6 +1831,7 @@ int generic_forward_call_expr():
 	rec.args = args
 	rec.arg_count = arg_count
 	rec.chain = addr_chain_link(0)
+	effects_note_named(name, effect_name_generic, effect_base)
 	rec.call_file = call_file
 	rec.call_line = call_line
 	generic_forwards.push(rec)

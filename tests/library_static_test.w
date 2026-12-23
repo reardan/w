@@ -52,7 +52,7 @@ void static_run(char* name, int expected):
 	free(path)
 
 
-void test_static_setup():
+void testing_file_setup():
 	static_test_dir = tool_scratch(c"library_static_")
 	assert_equal(0, mkdir(static_test_dir, 493))
 	static_write(c"leaf.w", c"int value = 39\nexport int leaf():\n\tvalue += 1\n\treturn value\n")
@@ -204,6 +204,6 @@ void test_native_exports_reject_unsupported_signatures():
 	free(out)
 
 
-void test_static_cleanup():
+void testing_file_teardown():
 	dir_remove_all(static_test_dir)
 	free(static_test_dir)

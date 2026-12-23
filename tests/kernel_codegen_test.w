@@ -120,7 +120,7 @@ char* kc_read(char* path, int* size_out):
 	return bytes
 
 
-void test_kernel_codegen_setup():
+void testing_file_setup():
 	kc_dir = tool_scratch(c"kernel_codegen_")
 	assert_equal(0, mkdir(kc_dir, 493))
 
@@ -284,6 +284,8 @@ void test_kernel_codegen_red_zone_control():
 # steps over that address (desynchronized by the data), objdump is
 # restarted there.
 
+# wraps: the hex digits of a 64-bit address accumulate in the word
+@wrapping
 int kc_hex(char* s, int* end):
 	int v = 0
 	int i = 0
@@ -873,6 +875,6 @@ void test_kernel_codegen_validator():
 	kc_reject(c"thunk-extern returns and indirect branches require --emit=obj --freestanding --c-abi", c"x64", c"--emit=obj", c"--freestanding", c"--kernel-codegen", c"--function-return=thunk-extern", c"tests/kernel_codegen/validator.w", c"-o", object)
 
 
-void test_kernel_codegen_cleanup():
+void testing_file_teardown():
 	dir_remove_all(kc_dir)
 	free(kc_dir)

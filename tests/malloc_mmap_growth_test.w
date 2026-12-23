@@ -25,7 +25,7 @@ int lcg_state
 
 
 int lcg_next():
-	lcg_state = (lcg_state * 1103515245 + 12345) & 0x7fffffff
+	lcg_state = wrap_add(wrap_mul(lcg_state, 1103515245), 12345) & 0x7fffffff
 	return lcg_state
 
 

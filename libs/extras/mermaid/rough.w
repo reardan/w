@@ -51,13 +51,30 @@ int mm_rough_seed(int configured, int index):
 
 # Next uniform value in [0, 65536).
 int mm_rough_next(mm_rough* r):
-	r.seed = (48271 * r.seed) & 2147483647
+	r.seed = wrap_mul(48271, r.seed) & 2147483647
 	return r.seed >> 15
+
+# a * x / 2^shift through the 64-bit product, truncated toward zero. The
+# plain product of a 16-bit factor and a coordinate in hundredths leaves
+# a 32-bit word on any stroke longer than a few hundred pixels.
+int mm_rough_scale(int a, int x, int shift):
+	int negative = 0
+	if (a < 0):
+		a = 0 - a
+		negative = 1
+	if (x < 0):
+		x = 0 - x
+		negative = 1 - negative
+	int hi = 0
+	int lo = mul_wide(a, x, &hi)
+	int value = (hi << (__word_size__ * 8 - shift)) + shr(lo, shift)
+	if (negative): return 0 - value
+	return value
 
 # rough.js _offsetOpt: roughness * gain * uniform(-x, x); gain in hundredths.
 int mm_rough_offset(mm_rough* r, int x, int gain):
 	int u = mm_rough_next(r)
-	int value = (u * 2 - 65536) * x / 65536
+	int value = mm_rough_scale(u * 2 - 65536, x, 16)
 	value = value * MM_ROUGH_ROUGHNESS / 100
 	return value * gain / 100
 
@@ -94,7 +111,7 @@ void mm_rough_pass(mm_rough* r, list[int] out, int x1, int y1, int x2, int y2, i
 	else if (length >= 200): gain = 123 - length / 6
 	# maxRandomnessOffset 2px, shrunk to a tenth of short lines.
 	int offset = 20
-	if (length * length < 400): offset = length
+	if (length < 20): offset = length
 	int half = offset / 2
 	int diverge = 13107 + mm_rough_next(r) * 13107 / 65536
 	int bow_x = mm_rough_offset(r, dy / 100, gain)
@@ -103,10 +120,10 @@ void mm_rough_pass(mm_rough* r, list[int] out, int x1, int y1, int x2, int y2, i
 	if (overlay): jitter = half
 	int sx = x1 + mm_rough_offset(r, jitter, gain)
 	int sy = y1 + mm_rough_offset(r, jitter, gain)
-	int c1x = bow_x + x1 + dx / 4 * diverge / 16384 + mm_rough_offset(r, jitter, gain)
-	int c1y = bow_y + y1 + dy / 4 * diverge / 16384 + mm_rough_offset(r, jitter, gain)
-	int c2x = bow_x + x1 + dx / 2 * diverge / 16384 + mm_rough_offset(r, jitter, gain)
-	int c2y = bow_y + y1 + dy / 2 * diverge / 16384 + mm_rough_offset(r, jitter, gain)
+	int c1x = bow_x + x1 + mm_rough_scale(diverge, dx / 4, 14) + mm_rough_offset(r, jitter, gain)
+	int c1y = bow_y + y1 + mm_rough_scale(diverge, dy / 4, 14) + mm_rough_offset(r, jitter, gain)
+	int c2x = bow_x + x1 + mm_rough_scale(diverge, dx / 2, 14) + mm_rough_offset(r, jitter, gain)
+	int c2y = bow_y + y1 + mm_rough_scale(diverge, dy / 2, 14) + mm_rough_offset(r, jitter, gain)
 	int ex = x2 + mm_rough_offset(r, jitter, gain)
 	int ey = y2 + mm_rough_offset(r, jitter, gain)
 	mm_rough_curve(out, sx, sy, c1x, c1y, c2x, c2y, ex, ey)

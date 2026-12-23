@@ -30,7 +30,7 @@ import lib.memory
 
 
 # 0xFFFFFFFF without a bit-31 literal: -1 on 32-bit ints, 4294967295 on x64.
-int crc32c_mask32():
+int crc32c_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

@@ -157,3 +157,13 @@ void test_mnist_load_labels_missing_file():
 	ndi labels
 	int rc = mnist_load_labels(c"bin/mnist_test_labels_missing_11aa.idx", &labels)
 	assert_equal(MNIST_ERR_OPEN, rc)
+
+
+# mnist_flatten_images states 'requires images.rank == 3' (lib/mnist.w).
+void mnist_flatten_a_matrix():
+	ndf images = ndf_new2(2, 2)
+	mnist_flatten_images(&images)
+
+
+void test_flatten_of_wrong_rank_fails_its_contract():
+	expect_trap(mnist_flatten_a_matrix, c"requires failed: images.rank == 3\n  in mnist_flatten_images (")

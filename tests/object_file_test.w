@@ -78,7 +78,7 @@ char* object_read(char* path, int* size_out):
 	return bytes
 
 
-void test_object_setup():
+void testing_file_setup():
 	object_dir = tool_scratch(c"object_file_")
 	assert_equal(0, mkdir(object_dir, 493))
 
@@ -312,6 +312,56 @@ void test_object_freestanding_bounds_trap():
 	free(object)
 
 
+# A failed division check (K3, --div-check=on) has no helper either: the
+# same ud2, where the bare idiv would raise SIGFPE (status 136). The
+# divisor -1 still takes its guard, so LONG_MIN / -1 wraps and
+# LONG_MIN % -1 is 0. An object that defines __w_div_trap above its
+# divisions gets a call to it instead of the ud2.
+void test_object_freestanding_div_trap():
+	object_write(c"divide.w", c"export int quotient(int a, int b):\n\treturn a / b\nexport int remainder(int a, int b):\n\treturn a % b\n")
+	char* object = object_path(c"divide.o")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", object_path(c"divide.w"), c"-o", object)
+	object_write(c"divide.c", c"#include <limits.h>\nlong quotient(long, long);\nlong remainder(long, long);\nint main(int argc, char** argv) {\n\tif (quotient(LONG_MIN, -argc) != LONG_MIN) return 3;\n\tif (remainder(LONG_MIN, -argc) != 0) return 4;\n\tif (quotient(100, argc + 6) != 14) return 5;\n\treturn (int)quotient(100, argc - 1);\n}\n")
+	char* exe = object_path(c"divide_host")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"divide.c")), strjoin(c" ", object))))
+	char* status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=132")
+	free(status)
+	object_write(c"divide_own.w", c"extern void c_div_trap()\nvoid __w_div_trap():\n\tc_div_trap()\nexport int quotient(int a, int b):\n\treturn a / b\n")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", object_path(c"divide_own.w"), c"-o", object)
+	object_write(c"divide_own.c", c"#include <stdlib.h>\nlong quotient(long, long);\nvoid c_div_trap(void) { exit(41); }\nint main(int argc, char** argv) { return (int)quotient(100, argc - 1); }\n")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"divide_own.c")), strjoin(c" ", object))))
+	status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=41")
+	free(status)
+	free(exe)
+	free(object)
+
+
+# A failed overflow check (K2, --overflow=trap) in a freestanding object
+# stops on the same ud2; an object that defines the check's helper above
+# the arithmetic gets a call to it instead.
+void test_object_freestanding_overflow_trap():
+	object_write(c"overflow.w", c"export int total(int a, int b):\n\treturn a + b\n")
+	char* object = object_path(c"overflow.o")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", c"--overflow=trap", object_path(c"overflow.w"), c"-o", object)
+	object_write(c"overflow.c", c"#include <limits.h>\nlong total(long, long);\nint main(int argc, char** argv) {\n\tif (total(40, argc + 1) != 42) return 3;\n\treturn (int)total(LONG_MAX, argc);\n}\n")
+	char* exe = object_path(c"overflow_host")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"overflow.c")), strjoin(c" ", object))))
+	char* status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=132")
+	free(status)
+	object_write(c"overflow_own.w", c"extern void c_overflow_trap()\nvoid __w_overflow_trap_add():\n\tc_overflow_trap()\nexport int total(int a, int b):\n\treturn a + b\n")
+	object_compile(c"x64", c"--emit=obj", c"--freestanding", c"--overflow=trap", object_path(c"overflow_own.w"), c"-o", object)
+	object_write(c"overflow_own.c", c"#include <limits.h>\n#include <stdlib.h>\nlong total(long, long);\nvoid c_overflow_trap(void) { exit(43); }\nint main(int argc, char** argv) { return (int)total(LONG_MAX, argc); }\n")
+	free(object_shell(strjoin(strjoin(strjoin(strjoin(c"cc -o ", exe), c" "), object_path(c"overflow_own.c")), strjoin(c" ", object))))
+	status = object_shell(strjoin(exe, c"; echo status=$?"))
+	assert_contains(status, c"status=43")
+	free(status)
+	free(exe)
+	free(object)
+
+
 # Address initializers (grammar/program.w) name a global variable, a
 # function or a c"..." literal and need a word to hold the address.
 void test_global_address_initializer_rejections():
@@ -359,6 +409,6 @@ void test_brace_initializer_rejections():
 	free(out)
 
 
-void test_object_cleanup():
+void testing_file_teardown():
 	dir_remove_all(object_dir)
 	free(object_dir)

@@ -42,5 +42,6 @@ int bitwise_or_expr():
 		chain_is_bool = left_is_bool && right_is_bool
 		chain_is_pure = left_is_pure && right_is_pure
 		alu_or()
+		lint_note_operator()
 
 	return type

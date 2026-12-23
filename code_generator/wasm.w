@@ -440,9 +440,18 @@ void wasm_be_pop(int n):
 
 ########################### accumulator operations ############################
 
+# The constant note (K3): $ax holds wasm_const_note_value while codepos
+# is still wasm_const_note_end, which is all a division's divisor check
+# reads (code_generator/x86.w, div_const_known). Every write of $ax
+# emits bytes, so the note goes stale by itself.
+int wasm_const_note_end
+int wasm_const_note_value
+
 void wasm_mov_eax_int(int v):
 	wasm_i32_const(v)
 	wasm_set_ax()
+	wasm_const_note_end = codepos
+	wasm_const_note_value = v
 
 void wasm_mov_eax_ebx():
 	wasm_get_bx()
@@ -481,6 +490,34 @@ void wasm_pop_op_ax(int opcode):
 	wasm_op(opcode)
 	wasm_set_ax()
 
+# K2: the dividend in $cx is the minimum, the divisor -1
+void wasm_idiv_minimum_trap();
+int overflow_on();                   /* code_generator/x86.w */
+
+
+# Signed division whose divisor may be -1 (K3): i32.div_s traps on
+# INT_MIN / -1, where W defines the wrapped quotient INT_MIN, so
+# $ax = ($ax == -1) ? 0 - $cx : $cx / $ax. The then arm is the one
+# place the policy lives on wasm, as div_minus_one_x86 is on x86.
+void wasm_idiv_guarded():
+	wasm_pop_ecx()
+	wasm_cand_drop_all()
+	wasm_get_ax()
+	wasm_i32_const(0 - 1)
+	wasm_op(0x46)   # i32.eq
+	wasm_op(0x04)   # if (result i32)
+	wasm_op(0x7f)
+	if (overflow_on()): wasm_idiv_minimum_trap()
+	wasm_i32_const(0)
+	wasm_reg_get(3)
+	wasm_op(0x6b)   # i32.sub
+	wasm_op(0x05)   # else
+	wasm_reg_get(3)
+	wasm_get_ax()
+	wasm_op(0x6d)   # i32.div_s
+	wasm_op(0x0b)   # end
+	wasm_set_ax()
+
 void wasm_add_ebx_int(int v):
 	wasm_get_bx()
 	wasm_i32_const(v)
@@ -495,6 +532,130 @@ void wasm_neg_eax():
 
 void wasm_not_eax():
 	wasm_ax_op_const(0x73, 0 - 1)   # i32.xor -1
+
+########################### overflow checks (K2) ############################
+# --overflow=trap on wasm (code_generator/x86.w, "overflow checks"): no
+# flags to read, so each check computes its predicate on the operand
+# stack and calls the trap helper inside an 'if'. The word is 32 bits.
+void overflow_trap_call(int kind);   /* grammar/postfix_expr.w */
+
+# The i32 on the operand stack is nonzero when the check failed.
+void wasm_overflow_trap_if(int kind):
+	wasm_cand_drop_all()
+	wasm_op(0x04)   # if
+	wasm_op(0x40)
+	overflow_trap_call(kind)
+	wasm_op(0x0b)   # end
+	wasm_cand_drop_all()
+
+void wasm_minimum_const():
+	wasm_i32_const(0 - 2147483647 - 1)
+
+# $ax = $bx + $ax (kind 1), $bx - $ax (2) or $bx * $ax (3), signed. A
+# sum overflows when both operands differ in sign from it, a difference
+# when the operands differ in sign and the result differs from the left
+# one; a product is computed in 64 bits and must equal its own low half.
+void wasm_overflow_alu(int kind):
+	if (kind == 3):
+		wasm_get_bx()
+		wasm_op(0xac)   # i64.extend_i32_s
+		wasm_get_ax()
+		wasm_op(0xac)
+		wasm_op(0x7e)   # i64.mul
+		wasm_reg_set(4)
+		wasm_reg_get(4)
+		wasm_op(0xa7)   # i32.wrap_i64
+		wasm_set_ax()
+		wasm_reg_get(4)
+		wasm_get_ax()
+		wasm_op(0xac)
+		wasm_op(0x52)   # i64.ne
+		wasm_overflow_trap_if(3)
+		return
+	int opcode = 0x6a   # i32.add
+	if (kind == 2): opcode = 0x6b   # i32.sub
+	wasm_get_bx()
+	wasm_get_bx()
+	wasm_get_ax()
+	wasm_op(opcode)
+	wasm_op(0x73)   # i32.xor: left ^ result
+	wasm_get_ax()
+	if (kind == 1):
+		wasm_get_bx()
+		wasm_get_ax()
+		wasm_op(opcode)
+	else: wasm_get_bx()
+	wasm_op(0x73)   # right ^ result (add), right ^ left (sub)
+	wasm_op(0x71)   # i32.and
+	wasm_i32_const(0)
+	wasm_op(0x48)   # i32.lt_s
+	wasm_overflow_trap_if(kind)
+	wasm_bx_op_ax(opcode)
+
+void wasm_overflow_neg():
+	# A constant in the int32 range (so that a 64-bit host decides as a
+	# 32-bit one does) other than the minimum negates exactly: load the
+	# result, which keeps it a noted constant for the store after it
+	int v = wasm_const_note_value
+	if ((wasm_const_note_end != 0) && (wasm_const_note_end == codepos) && (v > 0 - 2147483647 - 1) && (((v >> 31) == 0) || ((v >> 31) == 0 - 1))):
+		wasm_mov_eax_int(0 - v)
+		return
+	wasm_get_ax()
+	wasm_minimum_const()
+	wasm_op(0x46)   # i32.eq
+	wasm_overflow_trap_if(4)
+	wasm_neg_eax()
+
+# code_generator/x86.w, overflow_narrow_check: size is 1 or 2 here.
+void wasm_overflow_narrow(int size, int mode):
+	int bits = size * 8
+	wasm_get_ax()
+	if (mode == 1):
+		wasm_i32_const((1 << bits) - 1)
+		wasm_op(0x4b)   # i32.gt_u
+	elif (mode == 2):
+		wasm_i32_const(128)
+		wasm_op(0x6a)   # i32.add
+		wasm_i32_const(383)
+		wasm_op(0x4b)
+	else:
+		wasm_i32_const(32 - bits)
+		wasm_op(0x74)   # i32.shl
+		wasm_i32_const(32 - bits)
+		wasm_op(0x75)   # i32.shr_s
+		wasm_get_ax()
+		wasm_op(0x47)   # i32.ne
+	wasm_overflow_trap_if(5)
+
+void wasm_overflow_shift(int limit):
+	if ((wasm_const_note_end != 0) && (wasm_const_note_end == codepos) && (wasm_const_note_value >= 0) && (wasm_const_note_value <= limit)): return
+	wasm_get_ax()
+	wasm_i32_const(limit)
+	wasm_op(0x4b)   # i32.gt_u
+	wasm_overflow_trap_if(6)
+
+void wasm_idiv_minimum_trap():
+	wasm_reg_get(3)
+	wasm_minimum_const()
+	wasm_op(0x46)   # i32.eq
+	wasm_overflow_trap_if(7)
+
+# pop lhs into $cx, then $ax = $cx % $ax, trapping for INT_MIN % -1
+void wasm_imod_trapping():
+	wasm_pop_ecx()
+	wasm_get_ax()
+	wasm_i32_const(0 - 1)
+	wasm_op(0x46)   # i32.eq
+	wasm_reg_get(3)
+	wasm_minimum_const()
+	wasm_op(0x46)
+	wasm_op(0x71)   # i32.and
+	wasm_overflow_trap_if(7)
+	wasm_reg_get(3)
+	wasm_get_ax()
+	wasm_op(0x6f)   # i32.rem_s
+	wasm_set_ax()
+
 
 ############################# loads and stores ################################
 

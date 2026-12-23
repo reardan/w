@@ -19,6 +19,14 @@ void rollback_session():
 	rollback_ready = 1
 
 
+# One REPL engine for the file, brought up before the first test: with a
+# process per test every child inherits it instead of running repl_init
+# again (the engine start is most of this file's time). Each test still
+# calls rollback_session, which is then a no-op.
+void testing_file_setup():
+	rollback_session()
+
+
 int rollback_eval(char* text):
 	repl_result r = repl_eval(text)
 	assert_equal(1, r.status)
@@ -71,7 +79,9 @@ void test_redefinition_refreshes_json_descriptor():
 
 void test_reset_restores_layout_constants_and_descriptor():
 	rollback_session()
-	rollback_eval(c"struct rb_cfg:\n\tint volume\n\nrb_cfg* rb_c = new rb_cfg(50)\n")
+	# Its own import: without it this test passes only after the test
+	# above has loaded structures.json into the process.
+	rollback_eval(c"import structures.json\nstruct rb_cfg:\n\tint volume\n\nrb_cfg* rb_c = new rb_cfg(50)\n")
 	rollback_eval(c"enum rb_mode:\n\trb_on = 1\n")
 	assert_strings_equal(c"{\"volume\":50}", rollback_text(c"json_stringify(to_json(rb_c))"))
 	repl_genesis_checkpoint()

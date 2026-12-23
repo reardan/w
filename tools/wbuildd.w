@@ -21,6 +21,13 @@ One binary is both the daemon and its thin client:
   changed  ...  == bin/wtest changed ...  (stdin path list included)
   build    ...  == bin/wexec ...          (targets, --keep-going, -j, -f)
 
+  watch TARGET...        run the targets, then again on each save of a
+                         file their cache keys read
+  watch --changed        on each save, run what bin/wtest changed selects
+                         for the saved files
+  watch --check FILE...  on each save in FILE's import closure, print
+                         'check --json FILE' and a terminator record
+
 The query commands print exactly the one-shot command's stdout,
 stderr and exit status. They try the daemon first and fall back to
 exec'ing the one-shot command whenever no daemon answers (no socket,
@@ -60,7 +67,8 @@ Daemon side. A single-threaded lib/event_loop.w loop multiplexes
   - the unix-socket listener (lib/net.w socket_listen_unix_path),
     speaking JSON-RPC 2.0 over lib/framing.w Content-Length frames via
     lib/json_rpc.w (methods: check, deps, symbols, defhash,
-    test_changed, affected, status, shutdown);
+    test_changed, affected, status, shutdown, and the long-lived build
+    and watch);
   - one lib/inotify.w fd watching every directory of the tree (dot
     directories such as .git skipped; inotify is not recursive, so the
     walk adds one watch per directory and new directories are added as
@@ -88,8 +96,10 @@ Warm state, and how each piece is invalidated:
   (or, for a new path P, read bin/P, the compiler's fallback search
   root that P would now shadow); every cached closure resolved each
   import at its first candidate, so nothing else can move. A C header
-  (.h/.c) edited, bin/wv2 itself rebuilt or an inotify queue overflow
-  still drops the whole memo. Requests whose closure cannot be pinned
+  (.h/.c) edited, a file in docs/diagnostics/ changed (the "explain"
+  field of a check --json record says which explanations exist),
+  bin/wv2 itself rebuilt or an inotify queue overflow still drops the
+  whole memo. Requests whose closure cannot be pinned
   down (more than one root, an absolute, '..' or dot-directory path, a
   root whose deps run fails) are simply never cached, so they always
   run the compiler: correct, just not warm.
@@ -138,6 +148,11 @@ Warm state, and how each piece is invalidated:
   event touched that path after the fork. The warm manifest is dropped
   by any event outside bin/ (manifest generation reads sources,
   directives, sidecars and build.base.json there, never bin/).
+
+Watch mode ('watch', above) keeps a client's request open and reruns
+its targets, or re-checks its files, when inotify reports a save that
+concerns them; the loop, its debounce and the rule for which saves count
+are in the "watch mode" section below and in docs/projects/wbuildd.md.
 
 Staleness (§2.2): compiler rebuilds are seen by inotify (bin/wv2,
 bin/wtest) and clear the memo; when the daemon's own binary in bin/
@@ -298,6 +313,7 @@ struct wbd_conn:
 	int open
 	int watching
 	int building
+	void* watch              # the wbd_watch this client subscribed with, else 0
 
 
 struct wbd_build:
@@ -313,6 +329,60 @@ list[wbd_conn*] wbd_conns
 int wbd_builds_active
 int wbd_builds_done
 int wbd_hashes_merged
+
+
+/* ---- watch state (the "watch mode" section further down) ---- */
+
+const int wbd_watch_targets = 0     # watch TARGET...
+const int wbd_watch_changed = 1     # watch --changed
+const int wbd_watch_check = 2       # watch --check FILE...
+
+
+# One FILE of a 'watch --check'.
+struct wbd_watch_file:
+	char* path
+	map[char*, int] closure  # the files its last complete check read
+	int loose                # closure unknown (the check failed): any source save re-checks
+	int dirty
+
+
+# One subscribed client. A watch is never freed, only detached (conn 0):
+# a handful exist over a daemon's life, and the timer, report and event
+# paths can then hold the pointer across a drain that ends it.
+struct wbd_watch:
+	wbd_conn* conn           # 0 once the watch has ended
+	int mode
+	list[char*] args         # targets: bin/wexec's arguments; changed: its flags; check: bin/wv2 check's
+	char** envp
+	int mask
+	int debounce_ms
+	char* manifest_path      # the '-f' manifest, else 0
+	int no_cache
+	map[char*, int] inputs   # targets: the files the last run's cache keys read
+	int planned              # ... once a run has reported them
+	int loose                # ... and they are not the whole story: every save outside bin/ runs
+	list[wbd_watch_file*] files
+	list[char*] saved        # paths saved since the last run started
+	map[char*, int] saved_set
+	int dirty_run            # a save reached the closure: run
+	int dirty_probe          # a save that may have changed the closure: ask a probe
+	map[char*, char*] keys   # ... and each target's key, for a probe to compare
+	int timer                # the debounce timer, 0 = none
+	int burst                # saves are pending since burst_ms
+	int burst_ms
+	int pid                  # the run or probe child, 0 = none
+	int probing
+	int report_fd
+	string_builder* report
+	int fork_seq
+	int started_ms
+	int runs
+
+
+list[wbd_watch*] wbd_watches
+int wbd_watch_runs
+int wbd_watch_probes
+int wbd_idle_timer            # the --idle-timeout-ms interval, 0 while a watch pauses it
 
 # Invalidation sequence numbers: every inotify event that drops warm
 # build state bumps wbd_seq, so a build child's report (computed after
@@ -352,6 +422,7 @@ void wbd_watch_tree(char* rel):
 
 void wbd_on_inotify(int fd, int revents, void* ctx);
 void wbd_begin_stop();
+void wbd_watch_end_idle();
 
 
 /* ---- warm build state (see the header comment's "build:" notes) ---- */
@@ -694,6 +765,10 @@ int wbd_in_bin(char* dir):
 
 
 void wbd_defhash_rehash(char* path);
+void wbd_watch_note_file(char* path, char* name, int mask, int bin);
+void wbd_watch_note_dir(char* dir, int bin);
+void wbd_watch_note_all();
+void wbd_watch_note_compiler();
 
 
 void wbd_handle_event(inotify_event* ev):
@@ -703,6 +778,7 @@ void wbd_handle_event(inotify_event* ev):
 		wbd_hashes_clear()
 		wbd_manifest_drop()
 		wbd_prewarm_schedule(1500)
+		wbd_watch_note_all()
 		return
 	char* dir = wbd_watch_dirs.get(ev.wd, 0)
 	if (dir == 0): return
@@ -713,6 +789,7 @@ void wbd_handle_event(inotify_event* ev):
 			wbd_invalidate_under(dir)
 			wbd_hashes_forget_under(dir)
 			if (wbd_in_bin(dir) == 0): wbd_manifest_drop()
+			wbd_watch_note_dir(dir, wbd_in_bin(dir))
 		return
 	int changing = IN_CREATE | IN_DELETE | IN_MOVED_FROM() | IN_MOVED_TO()
 	if (ev.mask & IN_ISDIR):
@@ -725,6 +802,10 @@ void wbd_handle_event(inotify_event* ev):
 			wbd_hashes_forget_under(sub)
 			if (wbd_in_bin(dir) == 0): wbd_manifest_drop()
 			wbd_invalidate_under(sub)
+			# docs/diagnostics/ appearing or vanishing changes every
+			# record's "explain" field (see below).
+			if ((strcmp(sub, c"docs") == 0) || (strcmp(sub, c"docs/diagnostics") == 0)): wbd_clear_all(c"diagnostic explanations changed")
+			wbd_watch_note_dir(sub, wbd_in_bin(dir))
 		if (ev.mask & IN_CREATE): wbd_watch_tree(sub)
 		if (ev.mask & (IN_MOVED_FROM() | IN_MOVED_TO())): wbd_rewatch_pending = 1
 		free(sub)
@@ -733,6 +814,7 @@ void wbd_handle_event(inotify_event* ev):
 	int bin = wbd_in_bin(dir)
 	char* event_path = wbd_join(dir, ev.name)
 	wbd_hash_forget(event_path)
+	wbd_watch_note_file(event_path, ev.name, ev.mask, bin)
 	free(event_path)
 	if (bin == 0): wbd_manifest_drop()
 	if (ends_with(ev.name, c".w")):
@@ -759,6 +841,7 @@ void wbd_handle_event(inotify_event* ev):
 			if ((strcmp(ev.name, c"wv2") == 0) || (strcmp(ev.name, c"wtest") == 0)):
 				wbd_clear_all(c"bin/wv2 or bin/wtest replaced")
 				wbd_prewarm_schedule(1500)
+				wbd_watch_note_compiler()
 			if (wbd_self_name != 0):
 				if (strcmp(ev.name, wbd_self_name) == 0):
 					if (ev.mask & (IN_MOVED_TO() | IN_CREATE | IN_CLOSE_WRITE)): wbd_stale = 1
@@ -768,8 +851,11 @@ void wbd_handle_event(inotify_event* ev):
 			if (strcmp(ev.name, c"wexec") == 0):
 				if (ev.mask & (IN_MOVED_TO() | IN_CREATE | IN_CLOSE_WRITE)): wbd_stale = 1
 		return
-	# C-import headers are the compiler's only non-.w inputs.
+	# C-import headers are the compiler's only non-.w source inputs.
 	if (ends_with(ev.name, c".h") || ends_with(ev.name, c".c")): wbd_clear_all(c"C header or source changed")
+	# The "explain" field of a check --json record depends on which
+	# explanations exist (compiler/explain.w).
+	if (strcmp(dir, c"docs/diagnostics") == 0): wbd_clear_all(c"diagnostic explanation changed")
 	if (strcmp(ev.name, c"build.base.json") == 0): wbd_prewarm_schedule(1500)
 
 
@@ -810,6 +896,7 @@ void wbd_touch():
 # test uses so a failed run cannot leave a daemon behind.
 void wbd_idle_check(int id, void* ctx):
 	if (wbd_prewarm_running() || (wbd_builds_active > 0) || wbd_stopping): return
+	# (A registered watch pauses this timer altogether: wbd_idle_pause.)
 	if (time_monotonic_ms() - wbd_last_activity_ms > wbd_idle_timeout_ms):
 		wbd_err(c"wbuildd: idle timeout; exiting\n")
 		wbd_begin_stop()
@@ -1503,14 +1590,9 @@ char* wbd_refresh_state():
 json_value* wbd_serve_miss(char* sub, list[char*] args, char* key, char* deps_key, list[char*] deps_args);
 
 
-# check / deps / symbols: memoized 'bin/wv2 <sub> <args...>'.
-json_value* wbd_serve_wv2(char* sub, json_value* params):
-	wbd_requests = wbd_requests + 1
-	wbd_touch()
-	wbd_drain_events()
-	char* why = 0
-	list[char*] args = wbd_request_args(params, &why)
-	if (args == 0): return wbd_error_result(why)
+# The memoized answer of 'bin/wv2 <sub> <args...>' (a request's, or a
+# 'watch --check' batch's): pending events must have been drained.
+json_value* wbd_answer_wv2(char* sub, list[char*] args):
 	for char* a in args:
 		# Anything that writes files or runs programs is not a query.
 		if (starts_with(a, c"-o") || starts_with(a, c"--ptx") || starts_with(a, c"--debug")):
@@ -1532,6 +1614,17 @@ json_value* wbd_serve_wv2(char* sub, json_value* params):
 	if (deps_key != 0): free(deps_key)
 	wbd_free_list(deps_args)
 	return answer
+
+
+# check / deps / symbols: memoized 'bin/wv2 <sub> <args...>'.
+json_value* wbd_serve_wv2(char* sub, json_value* params):
+	wbd_requests = wbd_requests + 1
+	wbd_touch()
+	wbd_drain_events()
+	char* why = 0
+	list[char*] args = wbd_request_args(params, &why)
+	if (args == 0): return wbd_error_result(why)
+	return wbd_answer_wv2(sub, args)
 
 
 # Runs the request, and alongside it the deps query its closure needs
@@ -1714,6 +1807,9 @@ json_value* wbd_handle_status(json_value* params, void* ctx):
 	json_object_set(result, c"defhash_indexed", json_int(wbd_defhash_indexed()))
 	json_object_set(result, c"defhash_rehashes", json_int(wbd_defhash_rehashes))
 	json_object_set(result, c"defhash_index_served", json_int(wbd_defhash_served))
+	json_object_set(result, c"watches", json_int(wbd_watches.length))
+	json_object_set(result, c"watch_runs", json_int(wbd_watch_runs))
+	json_object_set(result, c"watch_probes", json_int(wbd_watch_probes))
 	return result
 
 
@@ -1771,6 +1867,10 @@ void wbd_begin_stop():
 			close(wbd_listen_fd)
 			wbd_listen_fd = -1
 			unlink(wbd_socket_path)
+	# A watch ends with the daemon (its client reconnects when the cause
+	# is a replaced binary); one with a run in flight ends when that run
+	# reports, like a build.
+	wbd_watch_end_idle()
 	if (wbd_builds_active == 0): event_loop_stop(wbd_loop)
 
 
@@ -1818,6 +1918,8 @@ int wbd_conn_fill(wbd_conn* c):
 
 
 void wbd_start_build(wbd_conn* c, json_value* message);
+void wbd_start_watch(wbd_conn* c, json_value* message);
+void wbd_watch_hangup(wbd_conn* c);
 
 
 # One framed message: 'build' is answered asynchronously (when its
@@ -1828,6 +1930,11 @@ void wbd_dispatch(wbd_conn* c, char* body):
 		json_value* method = json_object_get(message, c"method")
 		if ((method != 0) && (method.type == json_type_string()) && (strcmp(method.string_value, c"build") == 0) && json_object_has(message, c"id")):
 			wbd_start_build(c, message)
+			json_free(message)
+			return
+		char* name = jfield_string(message, c"method")
+		if ((name != 0) && (strcmp(name, c"watch") == 0) && json_object_has(message, c"id")):
+			wbd_start_watch(c, message)
 			json_free(message)
 			return
 	if (message != 0): json_free(message)
@@ -1848,7 +1955,9 @@ void wbd_on_conn_readable(int fd, int revents, void* ctx):
 			wbd_dispatch(c, body)
 			free(body)
 	if (c.open && (c.reader.error || (count <= 0))):
-		if (c.building):
+		# A watch ends when its client goes away.
+		if (c.watch != 0): wbd_watch_hangup(c)
+		else if (c.building):
 			# The client hung up (or broke framing) mid-build: stop
 			# reading, keep the descriptor so the answer can still be
 			# attempted, and let the build finish.
@@ -1874,6 +1983,7 @@ void wbd_on_listener(int fd, int revents, void* ctx):
 	c.open = 1
 	c.watching = 1
 	c.building = 0
+	c.watch = 0
 	wbd_conns.push(c)
 	event_loop_add_fd(wbd_loop, client, poll_in, wbd_on_conn_readable, cast(void*, c))
 
@@ -1957,6 +2067,29 @@ char* wbd_child_manifest(list[char*] args):
 	return text
 
 
+# What an executor child learned, for the daemon to keep: the content
+# hashes it computed and, when it generated one, the default manifest.
+json_value* wbd_child_report(char* manifest_text):
+	json_value* report = json_object()
+	json_value* hashes = json_object()
+	if (deps_file_hashes != 0):
+		for char* path, char* digest in deps_file_hashes:
+			if (wbd_hash_path_ok(path)): json_object_set(hashes, path, json_string(digest))
+	json_object_set(report, c"hashes", hashes)
+	if (manifest_text != 0):
+		json_object_set(report, c"manifest", json_string(manifest_text))
+		json_object_set(report, c"manifest_label", json_string(wexec_warm_manifest_label))
+		json_object_set(report, c"manifest_stderr", json_string(wbd_manifest_stderr))
+	return report
+
+
+void wbd_child_exit(json_value* report, int report_fd, int status):
+	char* text = json_stringify(report)
+	write_all(report_fd, text, strlen(text))
+	close(report_fd)
+	exit(status)
+
+
 # The forked build child: becomes 'bin/wexec ARGS' in the client's
 # stdio, environment and umask, runs the in-process executor, reports
 # what it learned to the daemon, and exits with the executor's status.
@@ -1974,19 +2107,7 @@ void wbd_build_child(int* fds, list[char*] args, char** envp, int mask, int repo
 	char* manifest_text = wbd_child_manifest(args)
 	char** argv = wbd_argv_from(c"bin/wexec", 0, args)
 	int status = wexec_main(args.length + 1, cast(int, argv))
-	json_value* report = json_object()
-	json_value* hashes = json_object()
-	for char* path, char* digest in deps_file_hashes:
-		if (wbd_hash_path_ok(path)): json_object_set(hashes, path, json_string(digest))
-	json_object_set(report, c"hashes", hashes)
-	if (manifest_text != 0):
-		json_object_set(report, c"manifest", json_string(manifest_text))
-		json_object_set(report, c"manifest_label", json_string(wexec_warm_manifest_label))
-		json_object_set(report, c"manifest_stderr", json_string(wbd_manifest_stderr))
-	char* text = json_stringify(report)
-	write_all(report_fd, text, strlen(text))
-	close(report_fd)
-	exit(status)
+	wbd_child_exit(wbd_child_report(manifest_text), report_fd, status)
 
 
 void wbd_build_reply(wbd_conn* c, json_value* id, json_value* result):
@@ -2090,13 +2211,13 @@ char* wbd_json_text(json_value* v):
 
 # Keeps what the child learned, minus anything an inotify event
 # overtook after the fork.
-void wbd_merge_report(wbd_build* b, json_value* report):
+void wbd_merge_report(int fork_seq, json_value* report):
 	if ((report == 0) || (report.type != json_type_object())): return
 	json_value* hashes = json_object_get(report, c"hashes")
-	if ((hashes != 0) && (hashes.type == json_type_object()) && (wbd_clear_seq <= b.fork_seq)):
+	if ((hashes != 0) && (hashes.type == json_type_object()) && (wbd_clear_seq <= fork_seq)):
 		for char* path, json_value* digest in hashes.object_values:
 			if ((digest.type != json_type_string()) || (wbd_hash_path_ok(path) == 0)): continue
-			if (wbd_touched_since(path, b.fork_seq)): continue
+			if (wbd_touched_since(path, fork_seq)): continue
 			if (path in deps_file_hashes): continue
 			deps_file_hashes[strclone(path)] = strclone(wbd_json_text(digest))
 			wbd_hash_sig[strclone(path)] = wbd_file_sig(path)
@@ -2107,7 +2228,7 @@ void wbd_merge_report(wbd_build* b, json_value* report):
 	if ((manifest == 0) || (label == 0) || (err == 0)): return
 	if ((manifest.type != json_type_string()) || (label.type != json_type_string()) || (err.type != json_type_string())):
 		return
-	if ((wbd_manifest_seq > b.fork_seq) || (wexec_warm_manifest != 0)): return
+	if ((wbd_manifest_seq > fork_seq) || (wexec_warm_manifest != 0)): return
 	json_value* parsed = json_parse(manifest.string_value)
 	if (parsed == 0): return
 	wexec_warm_manifest = parsed
@@ -2131,7 +2252,7 @@ void wbd_on_build_report(int fd, int revents, void* ctx):
 	# Events the build itself caused (its outputs) are applied first.
 	wbd_drain_events()
 	json_value* report = json_parse(b.report.data)
-	wbd_merge_report(b, report)
+	wbd_merge_report(b.fork_seq, report)
 	if (report != 0): json_free(report)
 	string_free(b.report)
 	wbd_builds_active = wbd_builds_active - 1
@@ -2147,6 +2268,842 @@ void wbd_on_build_report(int fd, int revents, void* ctx):
 	wbd_conn_close(b.conn)
 	wbd_touch()
 	if (wbd_stopping): wbd_begin_stop()
+
+
+/* ---- watch mode (docs/projects/wbuildd.md, "Watch mode") ----
+
+A client's 'watch' request stays open: the daemon keeps a wbd_watch for
+it and answers with notifications until the client goes away (or the
+daemon stops). The loop lives here rather than in the client because
+everything it needs is already resident: the inotify watches (so no
+second watch set over the same tree), the event that drops a warm hash
+or the warm manifest (so a run forks from exactly the state that event
+left), and the build RPC's forked executor. The client only prints.
+
+Three modes:
+
+  targets  'watch TARGET...' runs 'bin/wexec ARGS' in the client's stdio
+           (the build RPC's child), once at the start and again when a
+           save concerns it. The child reports what its cache keys read
+           (wexec_key_inputs) and the keys themselves. A save of one of
+           those files runs again. Any other save outside bin/ forks a
+           silent probe that regenerates the manifest as a build would
+           and recomputes the keys: a key that differs from the last
+           run's (a new file under an input directory, a new target in
+           an umbrella, an edited definition) runs again, equal keys do
+           nothing. While the inputs are not known -- a target without
+           a cache key, a failed run that did not reach every target or
+           whose root no longer compiles, --no-cache -- every save
+           outside bin/ runs again.
+  changed  'watch --changed' collects the paths saved outside bin/ and
+           runs the targets 'bin/wtest changed --available' selects for
+           them, the selection './wbuild test_changed' makes for a diff.
+  check    'watch --check FILE...' answers 'check --json FILE' through
+           the memo (wbd_answer_wv2) at the start and after each save of
+           a file in FILE's import closure, one notification per batch.
+
+Debounce: a relevant event starts a timer; the run starts once
+debounce_ms (100 by default) pass without another one, and at the latest
+ten times that after the first. One child per watch at a time: events
+that arrive while it runs only set the dirty flags, and when it has
+reported the timer is armed again, so a save during a run costs exactly
+one more run and the last save is never lost.
+
+Ignored: dot directories (never watched), editor swap and backup files
+('.name', 'name~'), and bin/ -- except a file a cache key or an import
+closure names, such as a scratch source. An idle watch costs nothing:
+the daemon sits in its event loop's poll (the --idle-timeout-ms
+interval is paused while a watch is registered) and the client in its
+own. */
+
+int wbd_watch_none():
+	return 0
+
+
+int wbd_watch_probe():
+	return 1
+
+
+int wbd_watch_run():
+	return 2
+
+
+# A registered watch keeps the daemon alive, so the idle check's
+# interval (the only periodic timer of an idle daemon) is not needed.
+void wbd_idle_pause():
+	if (wbd_idle_timer != 0):
+		event_loop_cancel_timer(wbd_loop, wbd_idle_timer)
+		wbd_idle_timer = 0
+
+
+void wbd_idle_resume():
+	wbd_touch()
+	if ((wbd_idle_timeout_ms > 0) && (wbd_idle_timer == 0) && (wbd_stopping == 0)):
+		wbd_idle_timer = event_loop_add_interval(wbd_loop, 1000, wbd_idle_check, 0)
+
+
+# Takes ownership of params.
+void wbd_watch_notify(wbd_watch* w, char* method, json_value* params):
+	if (w.conn == 0):
+		json_free(params)
+		return
+	# (jsonrpc_write_notification frees params.)
+	jsonrpc_write_notification(w.conn.fd, method, params)
+
+
+# Takes the watch out of service and closes its client. A child in
+# flight is told to stop; wbd_on_watch_report still reaps it.
+void wbd_watch_detach(wbd_watch* w):
+	wbd_conn* c = w.conn
+	w.conn = 0
+	if (w.timer != 0):
+		event_loop_cancel_timer(wbd_loop, w.timer)
+		w.timer = 0
+	if (w.pid > 0): kill(w.pid, sigterm)
+	list[wbd_watch*] kept = new list[wbd_watch*]
+	for wbd_watch* other in wbd_watches:
+		if (other != w): kept.push(other)
+	wbd_watches = kept
+	if (c != 0):
+		c.watch = 0
+		wbd_conn_close(c)
+	if (wbd_watches.length == 0): wbd_idle_resume()
+
+
+# Tells the client the watch is over (restart: it should connect again).
+void wbd_watch_end(wbd_watch* w, char* reason, int restart):
+	if (w.conn == 0): return
+	json_value* params = json_object()
+	json_object_set(params, c"reason", json_string(reason))
+	json_object_set(params, c"restart", json_bool(restart))
+	wbd_watch_notify(w, c"watch_end", params)
+	wbd_watch_detach(w)
+
+
+void wbd_watch_end_stopping(wbd_watch* w):
+	if (wbd_stale): wbd_watch_end(w, c"the daemon's binary was replaced", 1)
+	else: wbd_watch_end(w, c"the daemon stopped", 0)
+
+
+# The daemon is stopping: every watch without a run in flight ends now.
+void wbd_watch_end_idle():
+	# (wbd_watch_detach replaces wbd_watches; this pass walks the old list.)
+	list[wbd_watch*] all = wbd_watches
+	for wbd_watch* w in all:
+		if ((w.conn != 0) && ((w.pid == 0) || w.probing)): wbd_watch_end_stopping(w)
+
+
+# The client hung up (Ctrl-C, or it died).
+void wbd_watch_hangup(wbd_conn* c):
+	wbd_watch_detach(cast(wbd_watch*, c.watch))
+
+
+void wbd_watch_fire(int id, void* ctx);
+
+
+# Starts, or pushes back, the debounce timer. Nothing is armed while a
+# child runs: wbd_on_watch_report arms it once the child has reported.
+void wbd_watch_arm(wbd_watch* w):
+	int now = time_monotonic_ms()
+	if (w.burst == 0):
+		w.burst = 1
+		w.burst_ms = now
+	if ((w.conn == 0) || (w.pid != 0) || wbd_stopping): return
+	if (w.timer != 0): event_loop_cancel_timer(wbd_loop, w.timer)
+	int delay = w.burst_ms + w.debounce_ms * 10 - now
+	if (delay > w.debounce_ms): delay = w.debounce_ms
+	if (delay < 0): delay = 0
+	w.timer = event_loop_add_timer(wbd_loop, delay, wbd_watch_fire, cast(void*, w))
+
+
+void wbd_watch_saved_clear(wbd_watch* w):
+	for char* p in w.saved: free(p)
+	w.saved = new list[char*]
+	w.saved_set = new map[char*, int]
+
+
+void wbd_watch_mark(wbd_watch* w, int what, char* path):
+	if (what == wbd_watch_none()): return
+	if (what == wbd_watch_run()): w.dirty_run = 1
+	else: w.dirty_probe = 1
+	if ((path != 0) && ((path in w.saved_set) == 0) && (w.saved.length < 4096)):
+		char* own = strclone(path)
+		w.saved_set[own] = 1
+		w.saved.push(own)
+	wbd_watch_arm(w)
+
+
+# An editor's swap and backup files are never a save a watch reacts to,
+# unless a closure names one.
+int wbd_watch_scratch_name(char* name):
+	return (name[0] == '.') || ends_with(name, c"~")
+
+
+# What a save outside every known input means to a 'watch TARGET...':
+# while the inputs are not known it runs; otherwise a probe asks the
+# cache keys.
+int wbd_watch_unknown_save(wbd_watch* w):
+	if (w.loose || (w.planned == 0)): return wbd_watch_run()
+	return wbd_watch_probe()
+
+
+# A file event (wbd_handle_event): path is repo-relative, name its
+# basename, bin whether it is under bin/.
+void wbd_watch_note_file(char* path, char* name, int mask, int bin):
+	for wbd_watch* w in wbd_watches:
+		int what = wbd_watch_none()
+		int source = ends_with(name, c".w")
+		if (w.mode == wbd_watch_check):
+			int header = ends_with(name, c".h") || ends_with(name, c".c")
+			# A module appearing at P shadows an import that resolved to
+			# bin/P (the compiler's fallback root, see wbd_handle_event).
+			char* shadow = 0
+			if (mask & (IN_CREATE | IN_MOVED_TO())): shadow = strjoin(c"bin/", path)
+			for wbd_watch_file* f in w.files:
+				int hit = header || (f.loose && source)
+				if ((hit == 0) && (path in f.closure)): hit = 1
+				if ((hit == 0) && (shadow != 0)):
+					if (shadow in f.closure): hit = 1
+				if (hit):
+					f.dirty = 1
+					what = wbd_watch_run()
+			if (shadow != 0): free(shadow)
+		else if (w.mode == wbd_watch_changed):
+			if ((bin == 0) && (wbd_watch_scratch_name(name) == 0)): what = wbd_watch_run()
+		else:
+			if (path in w.inputs): what = wbd_watch_run()
+			else if ((w.manifest_path != 0) && (strcmp(path, w.manifest_path) == 0)):
+				what = wbd_watch_unknown_save(w)
+			else if ((bin == 0) && (wbd_watch_scratch_name(name) == 0)): what = wbd_watch_unknown_save(w)
+		wbd_watch_mark(w, what, path)
+
+
+int wbd_watch_any_under(map[char*, int] paths, char* prefix, char* shadow):
+	for char* path, int present in paths:
+		if (starts_with(path, prefix) || starts_with(path, shadow)): return 1
+	return 0
+
+
+# A directory was created, deleted or moved: any path under it may have
+# appeared or vanished without an event of its own.
+void wbd_watch_note_dir(char* dir, int bin):
+	if (wbd_watches.length == 0): return
+	char* prefix = strjoin(dir, c"/")
+	char* shadow = strjoin(c"bin/", prefix)
+	for wbd_watch* w in wbd_watches:
+		int what = wbd_watch_none()
+		if (w.mode == wbd_watch_check):
+			for wbd_watch_file* f in w.files:
+				if (f.loose || wbd_watch_any_under(f.closure, prefix, shadow)):
+					f.dirty = 1
+					what = wbd_watch_run()
+		else if (w.mode == wbd_watch_targets):
+			if (wbd_watch_any_under(w.inputs, prefix, prefix)): what = wbd_watch_run()
+			else if (bin == 0): what = wbd_watch_unknown_save(w)
+		wbd_watch_mark(w, what, 0)
+	free(prefix)
+	free(shadow)
+
+
+# The inotify queue overflowed: any file may have been saved.
+void wbd_watch_note_all():
+	for wbd_watch* w in wbd_watches:
+		if (w.mode == wbd_watch_changed): continue
+		for wbd_watch_file* f in w.files: f.dirty = 1
+		wbd_watch_mark(w, wbd_watch_run(), 0)
+
+
+# bin/wv2 was replaced: every diagnostic may differ.
+void wbd_watch_note_compiler():
+	for wbd_watch* w in wbd_watches:
+		if (w.mode != wbd_watch_check): continue
+		for wbd_watch_file* f in w.files: f.dirty = 1
+		wbd_watch_mark(w, wbd_watch_run(), 0)
+
+
+/* ---- watch children (forked like a build's) ---- */
+
+int wbd_target_has_steps(json_value* target):
+	json_value* steps = jfield_array(target, c"steps")
+	if (steps == 0): return 0
+	return json_array_length(steps) > 0
+
+
+# Does one of the target's compile roots fail 'bin/wv2 deps'? Its cache
+# key then covers the declared inputs only, not what the root imports.
+int wbd_target_root_failed(json_value* target):
+	if ((jfield_array(target, c"inputs") == 0) || (wexec_deps_usable() == 0)): return 0
+	list[char*] archs = new list[char*]
+	list[char*] roots = new list[char*]
+	wexec_deps_collect_roots(target, archs, roots)
+	int failed = 0
+	for i in range(roots.length):
+		deps_entry* entry = wexec_deps_lookup(archs[i], roots[i])
+		if (entry.failed): failed = 1
+	archs.free()
+	roots.free()
+	return failed
+
+
+# After a watch's run, in the child: what the daemon needs to tell which
+# later saves concern the watch. "files" are the paths the cache keys
+# read (wexec_key_inputs), minus what cannot be watched (outside the
+# tree, under a dot directory) and what the closure's own targets
+# produce (their inputs are in the list instead); "keys" the key of
+# every target that has one; "force" a target with steps and no key
+# (wexec runs it every time and nothing says what it reads); "unknown" a
+# failed run that left a target unreached or a root that does not
+# compile, so the list is not the whole closure.
+json_value* wbd_child_plan(int failed):
+	json_value* plan = json_object()
+	int ok = (wexec_targets != 0) && (wexec_closure != 0)
+	if (ok): ok = wexec_closure.length > 0
+	json_object_set(plan, c"ok", json_bool(ok))
+	if (ok == 0): return plan
+	int force = 0
+	int unknown = 0
+	map[char*, int] produced = new map[char*, int]
+	json_value* keys = json_object()
+	for char* name in wexec_closure:
+		json_value* target = wexec_targets.get(name, 0)
+		if (target == 0): continue
+		json_value* outputs = jfield_array(target, c"outputs")
+		if (outputs != 0):
+			for i in range(json_array_length(outputs)):
+				json_value* output = json_array_get(outputs, i)
+				if (output.type == json_type_string()): produced[output.string_value] = 1
+		char* key = wexec_keys.get(name, 0)
+		if (key != 0): json_object_set(keys, name, json_string(key))
+		if (wexec_started.get(name, 0) == 0):
+			if (wexec_finished.get(name, 0) == 0): unknown = 1
+		else:
+			if ((key == 0) && wbd_target_has_steps(target)): force = 1
+			if (failed && wbd_target_root_failed(target)): unknown = 1
+	json_value* files = json_array()
+	for char* path, int present in wexec_key_inputs:
+		char* plain = wbd_strip_dot(path)
+		if ((wbd_hash_path_ok(plain) == 0) || (plain in produced) || wexec_is_generated_output(plain)): continue
+		json_array_push(files, json_string(plain))
+	json_object_set(plan, c"files", files)
+	json_object_set(plan, c"keys", keys)
+	json_object_set(plan, c"force", json_bool(force))
+	json_object_set(plan, c"unknown", json_bool(failed && unknown))
+	return plan
+
+
+# In a probe child: would 'bin/wexec ARGS' compute a cache key that
+# differs from the ones the watch's last run reported? Whatever cannot
+# be decided (a manifest that no longer loads, an unknown target, a
+# target with steps and no key) answers yes, and the run that follows
+# shows why. Mirrors wexec_main up to the point where it would execute.
+int wbd_probe_would_run(wbd_watch* w):
+	deps_cache_path = c"bin/.wexec_deps_cache"
+	deps_cache_sha = 1
+	char* manifest_path = 0
+	list[char*] requested = new list[char*]
+	int i = 0
+	while (i < w.args.length):
+		char* a = w.args[i]
+		if ((strcmp(a, c"-f") == 0) && (i + 1 < w.args.length)):
+			i = i + 1
+			manifest_path = w.args[i]
+			wexec_stamp_manifest = manifest_path
+		else if (strcmp(a, c"-j") == 0): i = i + 1
+		else if (a[0] != '-'): requested.push(a)
+		i = i + 1
+	if (wexec_load_manifest(manifest_path)): return 1
+	# bin/wexec's direct-file rule: '<file>.w' or '<selector> <file>.w'.
+	char* direct_arch = 0
+	char* direct_path = 0
+	if ((requested.length == 1) && ends_with(requested[0], c".w")):
+		direct_arch = c"x86"
+		direct_path = requested[0]
+	else if ((requested.length == 2) && wexec_selector_word(requested[0]) && ends_with(requested[1], c".w")):
+		direct_arch = requested[0]
+		direct_path = requested[1]
+	if (direct_path != 0):
+		char* resolved = wexec_resolve_direct_file(direct_arch, direct_path)
+		if (resolved == 0): return 1
+		requested = new list[char*]
+		requested.push(resolved)
+	if (requested.length == 0): return 1
+	if (wexec_targets.get(c"generated", 0) != 0):
+		if (wexec_collect_closure(c"generated")): return 1
+	for char* name in requested:
+		if (wexec_collect_closure(name)): return 1
+	int would_run = 0
+	for char* name in wexec_closure:
+		if (would_run): break
+		json_value* target = wexec_targets[name]
+		char* key = wexec_cache_key(name, target)
+		if (key == 0):
+			if (wbd_target_has_steps(target)): would_run = 1
+			continue
+		wexec_keys[name] = key
+		char* before = w.keys.get(name, 0)
+		if (before == 0): would_run = 1
+		else if (strcmp(before, key) != 0): would_run = 1
+	# Closures this pass recomputed are the following run's too.
+	if (deps_dirty): deps_cache_save()
+	return would_run
+
+
+# In a 'watch --changed' run child: the targets 'bin/wtest changed
+# --available' selects for the saved paths (its stderr goes to the
+# client's), appended to the watch's own bin/wexec flags. 0 with *status
+# set when the selection failed; an empty selection is flags only.
+list[char*] wbd_child_select(wbd_watch* w, list[char*] saved, int* status, int* selected):
+	list[char*] tool = new list[char*]
+	tool.push(c"--available")
+	if (w.manifest_path != 0):
+		tool.push(c"-f")
+		tool.push(w.manifest_path)
+	char** argv = wbd_argv_from(c"bin/wtest", c"changed", tool)
+	spawn_options* opts = spawn_options_new()
+	opts.stdin_mode = process_pipe
+	opts.stdout_mode = process_pipe
+	process* p = process_spawn(c"bin/wtest", argv, opts)
+	if (p == 0):
+		wbd_err(c"wbuildd watch: cannot run bin/wtest (build it with ./wbuild wtest)\n")
+		*status = 127
+		return 0
+	# The path list goes in on stdin, as 'git diff --name-only | bin/wtest
+	# changed' sends it: bin/wtest reads all of it before it prints.
+	string_builder* paths = string_new()
+	for char* path in saved:
+		string_append(paths, path)
+		string_append_char(paths, 10)
+	write_all(p.stdin_fd, paths.data, paths.length)
+	process_close_stdin(p)
+	string_free(paths)
+	char* text = wbd_read_fd_text(p.stdout_fd)
+	int code = process_wait(p)
+	if (code != 0):
+		wbd_err(c"wbuildd watch: bin/wtest changed failed\n")
+		*status = code
+		return 0
+	list[char*] args = wbd_clone_list(w.args)
+	int count = 0
+	for char* line in split(text, 10):
+		if (line[0] != 0):
+			args.push(line)
+			count = count + 1
+	*selected = count
+	return args
+
+
+# The forked child of a watch: a run ('bin/wexec ARGS' in the client's
+# stdio, environment and umask, as wbd_build_child) or a silent probe.
+void wbd_watch_child(wbd_watch* w, int probing, list[char*] saved, int report_fd):
+	wbd_sigpipe_default()
+	if (probing):
+		# O_RDWR
+		int quiet = open(c"/dev/null", 2, 0)
+		dup2(quiet, 0)
+		dup2(quiet, 1)
+		dup2(quiet, 2)
+	else:
+		dup2(w.conn.fds[0], 0)
+		dup2(w.conn.fds[1], 1)
+		dup2(w.conn.fds[2], 2)
+	for fd in range(3, 1024):
+		if (fd != report_fd): close(fd)
+	if (w.mask >= 0): wbd_umask(w.mask)
+	environ_ptr = cast(int, w.envp)
+	if (probing):
+		char* probe_manifest = wbd_child_manifest(w.args)
+		int would_run = wbd_probe_would_run(w)
+		json_value* probed = wbd_child_report(probe_manifest)
+		json_object_set(probed, c"would_run", json_bool(would_run))
+		wbd_child_exit(probed, report_fd, 0)
+	list[char*] args = w.args
+	int status = 0
+	int selected = -1
+	if (w.mode == wbd_watch_changed):
+		selected = 0
+		args = wbd_child_select(w, saved, &status, &selected)
+	char* manifest_text = 0
+	wexec_key_inputs = new map[char*, int]
+	if ((args != 0) && (selected != 0)):
+		manifest_text = wbd_child_manifest(args)
+		char** argv = wbd_argv_from(c"bin/wexec", 0, args)
+		status = wexec_main(args.length + 1, cast(int, argv))
+	json_value* report = wbd_child_report(manifest_text)
+	json_value* run = json_object()
+	int total = 0
+	if (wexec_closure != 0): total = wexec_closure.length
+	json_object_set(run, c"total", json_int(total))
+	json_object_set(run, c"completed", json_int(wexec_completed))
+	json_object_set(run, c"cached", json_int(wexec_cached))
+	json_object_set(run, c"aggregates", json_int(wexec_aggregates))
+	json_object_set(run, c"selected", json_int(selected))
+	json_object_set(report, c"run", run)
+	if (w.mode == wbd_watch_targets): json_object_set(report, c"plan", wbd_child_plan(status != 0))
+	wbd_child_exit(report, report_fd, status)
+
+
+void wbd_on_watch_report(int fd, int revents, void* ctx);
+
+
+# Forks the watch's next child: a run, or (probing) a probe.
+void wbd_watch_fork(wbd_watch* w, int probing):
+	if (w.timer != 0):
+		event_loop_cancel_timer(wbd_loop, w.timer)
+		w.timer = 0
+	int now = time_monotonic_ms()
+	int latency = 0
+	if (w.burst): latency = now - w.burst_ms
+	w.dirty_probe = 0
+	if (probing == 0):
+		w.dirty_run = 0
+		w.burst = 0
+	wbd_hashes_revalidate()
+	int report_read = 0
+	int report_write = 0
+	if (process_make_pipe(&report_read, &report_write) != 0):
+		wbd_watch_end(w, c"cannot create the report pipe", 0)
+		return
+	wbd_set_cloexec(report_read)
+	wbd_set_cloexec(report_write)
+	wbd_seq = wbd_seq + 1
+	int fork_seq = wbd_seq
+	int pid = fork()
+	if (pid == 0): wbd_watch_child(w, probing, w.saved, report_write)
+	close(report_write)
+	if (pid < 0):
+		close(report_read)
+		wbd_watch_end(w, c"fork failed", 0)
+		return
+	w.pid = pid
+	w.probing = probing
+	w.report_fd = report_read
+	w.report = string_new()
+	w.fork_seq = fork_seq
+	w.started_ms = now
+	wbd_builds_active = wbd_builds_active + 1
+	event_loop_add_fd(wbd_loop, report_read, poll_in, wbd_on_watch_report, cast(void*, w))
+	if (probing):
+		wbd_watch_probes = wbd_watch_probes + 1
+		return
+	w.runs = w.runs + 1
+	wbd_watch_runs = wbd_watch_runs + 1
+	# The client learns the run started, which process to forward its
+	# signals to, and what was saved.
+	json_value* started = json_object()
+	json_object_set(started, c"run", json_int(w.runs))
+	json_object_set(started, c"pid", json_int(pid))
+	json_object_set(started, c"latency_ms", json_int(latency))
+	json_value* names = json_array()
+	for i in range(w.saved.length):
+		if (i < 8): json_array_push(names, json_string(w.saved[i]))
+	json_object_set(started, c"saved", names)
+	json_object_set(started, c"saved_count", json_int(w.saved.length))
+	wbd_watch_saved_clear(w)
+	wbd_watch_notify(w, c"watch_run", started)
+
+
+void wbd_watch_check_run(wbd_watch* w);
+
+
+# The debounce timer: the burst is over.
+void wbd_watch_fire(int id, void* ctx):
+	wbd_watch* w = cast(wbd_watch*, ctx)
+	w.timer = 0
+	if ((w.conn == 0) || (w.pid != 0)): return
+	# An event still queued belongs to this burst: without this the run
+	# would start one save behind. (Draining can re-arm the timer; the
+	# start below cancels it again.)
+	wbd_drain_events()
+	if ((w.conn == 0) || (w.pid != 0) || wbd_stopping): return
+	if (w.mode == wbd_watch_check): wbd_watch_check_run(w)
+	else if (w.dirty_run): wbd_watch_fork(w, 0)
+	else if (w.dirty_probe): wbd_watch_fork(w, 1)
+
+
+# Keeps what a run's child said about its inputs.
+void wbd_watch_take_plan(wbd_watch* w, json_value* plan, int status):
+	# A failed run may not have reached every target, so what earlier
+	# runs learned still stands until one passes.
+	if ((status == 0) || (w.planned == 0)): w.inputs = new map[char*, int]
+	json_value* files = jfield_array(plan, c"files")
+	if (files != 0):
+		for i in range(json_array_length(files)):
+			json_value* file = json_array_get(files, i)
+			if (file.type == json_type_string()):
+				if ((file.string_value in w.inputs) == 0): w.inputs[strclone(file.string_value)] = 1
+	w.keys = new map[char*, char*]
+	json_value* keys = json_object_get(plan, c"keys")
+	if ((keys != 0) && (keys.type == json_type_object())):
+		for char* name, json_value* key in keys.object_values:
+			if (key.type == json_type_string()): w.keys[strclone(name)] = strclone(wbd_json_text(key))
+	w.loose = w.no_cache || jfield_flag(plan, c"force") || jfield_flag(plan, c"unknown")
+	w.planned = 1
+
+
+void wbd_watch_ran(wbd_watch* w, json_value* report, int status, int elapsed_ms):
+	json_value* done = json_object()
+	json_object_set(done, c"run", json_int(w.runs))
+	json_object_set(done, c"status", json_int(status))
+	json_object_set(done, c"elapsed_ms", json_int(elapsed_ms))
+	json_value* plan = 0
+	json_value* run = 0
+	if ((report != 0) && (report.type == json_type_object())):
+		plan = json_object_get(report, c"plan")
+		run = json_object_get(report, c"run")
+	if ((run != 0) && (run.type == json_type_object())):
+		json_object_set(done, c"total", json_int(jfield_int(run, c"total", -1)))
+		json_object_set(done, c"completed", json_int(jfield_int(run, c"completed", 0)))
+		json_object_set(done, c"cached", json_int(jfield_int(run, c"cached", 0)))
+		json_object_set(done, c"aggregates", json_int(jfield_int(run, c"aggregates", 0)))
+		json_object_set(done, c"selected", json_int(jfield_int(run, c"selected", -1)))
+	if ((plan != 0) && (plan.type == json_type_object()) && jfield_flag(plan, c"ok")):
+		wbd_watch_take_plan(w, plan, status)
+	wbd_watch_notify(w, c"watch_done", done)
+
+
+void wbd_on_watch_report(int fd, int revents, void* ctx):
+	wbd_watch* w = cast(wbd_watch*, ctx)
+	char* buf = cast(char*, malloc(65536))
+	int n = read(fd, buf, 65536)
+	if (n > 0): string_append_bytes(w.report, buf, n)
+	free(buf)
+	if ((n > 0) || (n == -11) || (n == -4)): return
+	# EOF: the child is exiting. Events it caused itself are applied
+	# first; with w.pid still set they only mark the watch dirty.
+	event_loop_remove_fd(wbd_loop, fd)
+	close(fd)
+	wbd_drain_events()
+	int raw = 0
+	wait4(w.pid, &raw, 0, 0)
+	int status = process_decode_status(raw)
+	int probing = w.probing
+	w.pid = 0
+	json_value* report = json_parse(w.report.data)
+	wbd_merge_report(w.fork_seq, report)
+	string_free(w.report)
+	w.report = 0
+	wbd_builds_active = wbd_builds_active - 1
+	if (wbd_builds_active == 0):
+		wbd_touched = new map[char*, int]
+		wbd_touched_dirs = new list[char*]
+		wbd_touched_dir_seqs = new list[int]
+	wbd_touch()
+	int now = time_monotonic_ms()
+	if ((w.conn != 0) && probing):
+		# No answer (the probe died) counts as yes.
+		int would_run = 1
+		if ((report != 0) && (report.type == json_type_object())):
+			if (json_object_has(report, c"would_run")): would_run = jfield_flag(report, c"would_run")
+		if (would_run && (wbd_stopping == 0)): wbd_watch_fork(w, 0)
+		else if ((w.dirty_run == 0) && (w.dirty_probe == 0)):
+			# Nothing a cache key reads changed.
+			wbd_watch_saved_clear(w)
+			w.burst = 0
+	else if (w.conn != 0): wbd_watch_ran(w, report, status, now - w.started_ms)
+	if (report != 0): json_free(report)
+	if (wbd_stopping):
+		if (w.conn != 0): wbd_watch_end_stopping(w)
+		wbd_begin_stop()
+		return
+	# Saves that arrived while the child ran: once more, after a quiet
+	# period that starts now.
+	if ((w.conn != 0) && (w.pid == 0) && (w.dirty_run || w.dirty_probe)):
+		w.burst_ms = now
+		wbd_watch_arm(w)
+
+
+/* ---- watch --check ---- */
+
+void wbd_watch_severities(char* text, int* errors, int* warnings):
+	for char* line in split(text, 10):
+		if (line[0] != '{'): continue
+		json_value* record = json_parse(line)
+		if (record == 0): continue
+		char* severity = 0
+		if (record.type == json_type_object()): severity = jfield_string(record, c"severity")
+		if (severity != 0):
+			if (strcmp(severity, c"error") == 0): *errors = *errors + 1
+			else if (strcmp(severity, c"warning") == 0): *warnings = *warnings + 1
+		json_free(record)
+
+
+# One batch: 'check --json FILE' through the memo, and FILE's closure
+# for the next save.
+void wbd_watch_check_file(wbd_watch* w, wbd_watch_file* f, int latency_ms):
+	int started = time_monotonic_ms()
+	list[char*] args = new list[char*]
+	args.push(c"--json")
+	for char* a in w.args: args.push(a)
+	args.push(f.path)
+	json_value* answer = wbd_answer_wv2(c"check", args)
+	# The closure is the memoized deps answer the check ran beside. None
+	# (FILE does not compile, or reads a file outside the tree) keeps the
+	# last known one and re-checks on any source save.
+	list[char*] deps_args = 0
+	char* deps_key = wbd_deps_key(args, &deps_args)
+	wbd_entry* known = 0
+	if (deps_key != 0):
+		known = wbd_lookup(deps_key)
+		free(deps_key)
+	wbd_free_list(deps_args)
+	args.free()
+	if (known != 0):
+		f.closure = new map[char*, int]
+		for char* p in known.closure: f.closure[strclone(p)] = 1
+		f.loose = 0
+	else: f.loose = 1
+	f.closure[f.path] = 1
+	w.runs = w.runs + 1
+	wbd_watch_runs = wbd_watch_runs + 1
+	json_value* batch = json_object()
+	json_object_set(batch, c"file", json_string(f.path))
+	json_object_set(batch, c"run", json_int(w.runs))
+	int errors = 0
+	int warnings = 0
+	json_value* error = json_object_get(answer, c"error")
+	if (error != 0):
+		# The check itself could not be run (a flag the daemon refuses,
+		# bin/wv2 missing or timed out).
+		string_builder* note = string_new()
+		string_append(note, c"wbuildd watch: ")
+		if (error.type == json_type_string()): string_append(note, wbd_json_text(error))
+		string_append_char(note, 10)
+		json_object_set(batch, c"stdout", json_string(c""))
+		json_object_set(batch, c"stderr", json_string(note.data))
+		json_object_set(batch, c"status", json_int(-1))
+		json_object_set(batch, c"cached", json_bool(0))
+		string_free(note)
+	else:
+		char* out = wbd_json_text(json_object_get(answer, c"stdout"))
+		wbd_watch_severities(out, &errors, &warnings)
+		json_object_set(batch, c"stdout", json_string(out))
+		json_object_set(batch, c"stderr", json_string(wbd_json_text(json_object_get(answer, c"stderr"))))
+		json_object_set(batch, c"status", json_int(jfield_int(answer, c"status", -1)))
+		json_object_set(batch, c"cached", json_bool(jfield_flag(answer, c"cached")))
+	json_object_set(batch, c"errors", json_int(errors))
+	json_object_set(batch, c"warnings", json_int(warnings))
+	json_object_set(batch, c"elapsed_ms", json_int(time_monotonic_ms() - started))
+	json_object_set(batch, c"latency_ms", json_int(latency_ms))
+	json_free(answer)
+	wbd_watch_notify(w, c"watch_check", batch)
+
+
+# Checks every FILE a save reached. The compiler runs inside this call,
+# as it does for a check request (the daemon is single-threaded); saves
+# that arrive meanwhile are seen by the loop afterwards and start the
+# next batch.
+void wbd_watch_check_run(wbd_watch* w):
+	if (w.timer != 0):
+		event_loop_cancel_timer(wbd_loop, w.timer)
+		w.timer = 0
+	int latency = 0
+	if (w.burst): latency = time_monotonic_ms() - w.burst_ms
+	w.burst = 0
+	w.dirty_run = 0
+	w.dirty_probe = 0
+	wbd_watch_saved_clear(w)
+	for wbd_watch_file* f in w.files:
+		if (w.conn == 0): return
+		if (f.dirty == 0): continue
+		f.dirty = 0
+		wbd_watch_check_file(w, f, latency)
+
+
+/* ---- the watch request ---- */
+
+void wbd_start_watch(wbd_conn* c, json_value* message):
+	wbd_requests = wbd_requests + 1
+	wbd_touch()
+	wbd_drain_events()
+	json_value* id = json_object_get(message, c"id")
+	json_value* params = json_object_get(message, c"params")
+	char* why = 0
+	list[char*] args = wbd_request_args(params, &why)
+	if (args == 0):
+		wbd_build_refuse(c, id, why)
+		return
+	if (wbd_stopping):
+		wbd_build_refuse(c, id, c"daemon is stopping")
+		return
+	if (c.building || (c.watch != 0) || (c.fds.length != 3)):
+		wbd_build_refuse(c, id, c"a watch needs the client's stdin, stdout and stderr descriptors")
+		return
+	int mode = -1
+	char* mode_name = jfield_string(params, c"mode")
+	if (mode_name != 0):
+		if (strcmp(mode_name, c"targets") == 0): mode = wbd_watch_targets
+		else if (strcmp(mode_name, c"changed") == 0): mode = wbd_watch_changed
+		else if (strcmp(mode_name, c"check") == 0): mode = wbd_watch_check
+	json_value* env = jfield_array(params, c"env")
+	json_value* files = jfield_array(params, c"files")
+	if ((mode < 0) || (env == 0) || ((mode == wbd_watch_check) && (files == 0))):
+		wbd_build_refuse(c, id, c"malformed watch request")
+		return
+	# The request is freed when this returns; the watch outlives it.
+	char** envp = strv_new(json_array_length(env))
+	for i in range(json_array_length(env)):
+		json_value* entry = json_array_get(env, i)
+		if (entry.type == json_type_string()): strv_set(envp, i, strclone(wbd_json_text(entry)))
+		else: strv_set(envp, i, c"")
+	wbd_watch* w = new wbd_watch()
+	w.conn = c
+	w.mode = mode
+	w.args = wbd_clone_list(args)
+	w.envp = envp
+	w.mask = -1
+	json_value* umask_value = json_object_get(params, c"umask")
+	if ((umask_value != 0) && (umask_value.type == json_type_int())): w.mask = umask_value.int_value
+	w.debounce_ms = jfield_int(params, c"debounce_ms", 100)
+	if (w.debounce_ms < 0): w.debounce_ms = 0
+	if (w.debounce_ms > 60000): w.debounce_ms = 60000
+	w.manifest_path = 0
+	w.no_cache = 0
+	for i in range(w.args.length):
+		if ((strcmp(w.args[i], c"-f") == 0) && (i + 1 < w.args.length)): w.manifest_path = wbd_strip_dot(w.args[i + 1])
+		if (strcmp(w.args[i], c"--no-cache") == 0): w.no_cache = 1
+	w.inputs = new map[char*, int]
+	w.keys = new map[char*, char*]
+	w.planned = 0
+	w.loose = w.no_cache
+	w.files = new list[wbd_watch_file*]
+	w.saved = new list[char*]
+	w.saved_set = new map[char*, int]
+	w.dirty_run = 0
+	w.dirty_probe = 0
+	w.timer = 0
+	w.burst = 0
+	w.burst_ms = 0
+	w.pid = 0
+	w.probing = 0
+	w.report_fd = -1
+	w.report = 0
+	w.fork_seq = 0
+	w.started_ms = 0
+	# A client that connects again (its daemon was replaced) keeps counting.
+	w.runs = jfield_int(params, c"runs", 0)
+	if (w.runs < 0): w.runs = 0
+	if (mode == wbd_watch_check):
+		for i in range(json_array_length(files)):
+			json_value* file = json_array_get(files, i)
+			if (file.type != json_type_string()): continue
+			wbd_watch_file* f = new wbd_watch_file()
+			f.path = strclone(wbd_strip_dot(wbd_json_text(file)))
+			f.closure = new map[char*, int]
+			f.closure[f.path] = 1
+			f.loose = 1
+			f.dirty = 1
+			w.files.push(f)
+	c.watch = cast(void*, w)
+	wbd_watches.push(w)
+	wbd_idle_pause()
+	json_value* started = json_object()
+	json_object_set(started, c"mode", json_string(mode_name))
+	json_object_set(started, c"debounce_ms", json_int(w.debounce_ms))
+	wbd_watch_notify(w, c"watch_started", started)
+	# 'watch TARGET...' runs once right away and 'watch --check' prints
+	# each FILE's first batch; 'watch --changed' waits for a save.
+	if (mode == wbd_watch_targets): wbd_watch_fork(w, 0)
+	else if (mode == wbd_watch_check): wbd_watch_check_run(w)
 
 
 # SIGPIPE -> SIG_IGN, so a client that disconnects mid-answer costs an
@@ -2210,6 +3167,7 @@ int wbd_serve(wbd_serve_options* o):
 	wbd_hashes_clear()
 	wbd_graph_reset()
 	wbd_refresh_queue = new list[wbd_refresh*]
+	wbd_watches = new list[wbd_watch*]
 	wbd_refresh_enabled = o.refresh
 	wbd_prewarm_enabled = o.prewarm
 	wbd_prewarm_manifest = o.prewarm_manifest
@@ -2243,7 +3201,7 @@ int wbd_serve(wbd_serve_options* o):
 	wbd_prewarm_schedule(0)
 	wbd_idle_timeout_ms = o.idle_timeout_ms
 	wbd_touch()
-	if (wbd_idle_timeout_ms > 0): event_loop_add_interval(wbd_loop, 1000, wbd_idle_check, 0)
+	wbd_idle_resume()
 	string_builder* banner = string_new()
 	string_append(banner, c"wbuildd: serving ")
 	string_append(banner, wbd_root)
@@ -2730,6 +3688,389 @@ int wbd_build_main(list[char*] args):
 	return wbd_unreachable(c"malformed response", tool, 0, args, 0)
 
 
+/* ---- the watch client ----
+
+'bin/wbuildd watch ...' sends one 'watch' request (with this process's
+stdin, stdout and stderr, as a build does) and then prints what the
+daemon reports: a run's own output arrives straight from the run's
+child, so the client adds only a 'run N' note on stderr when a run
+starts and one status line on stdout when it ends; a 'watch --check'
+batch arrives as text and is followed by its terminator record. The
+client blocks in poll on the socket and a self-pipe its signal handler
+writes to, so an idle watch uses no CPU and a signal is never missed
+between the check and the wait. */
+
+struct wbd_watch_options:
+	int mode
+	list[char*] args     # bin/wexec's arguments (targets, changed) or bin/wv2 check's flags
+	list[char*] files    # watch --check: the FILEs
+	int debounce_ms
+	int once_after       # test aid: exit after this many runs (0 = until stopped)
+
+
+int wbd_watch_signal       # the signal that asked the watch to stop, 0 = none
+int wbd_watch_signals      # how many arrived: a second one does not wait for the run
+int wbd_watch_run_pid      # the run in flight, for forwarding it
+int wbd_watch_wake_fd      # the self-pipe's write end
+int wbd_watch_seen         # runs (or check batches) printed so far
+
+
+# Async-signal context: word writes and plain syscalls only.
+void wbd_watch_on_signal(int sig):
+	wbd_watch_signal = sig
+	wbd_watch_signals = wbd_watch_signals + 1
+	if (wbd_watch_run_pid > 0): kill(wbd_watch_run_pid, sig)
+	write(wbd_watch_wake_fd, c"!", 1)
+
+
+void wbd_watch_usage():
+	wbd_err(c"usage: wbuildd watch [-f M] [-j N] [--keep-going] [--no-cache] [--ordered-output] TARGET...\n")
+	wbd_err(c"       wbuildd watch --changed [-f M] [-j N] [--keep-going] [--ordered-output]\n")
+	wbd_err(c"       wbuildd watch --check [ARCH] [--lint ...] FILE.w...\n")
+	wbd_err(c"  each form also takes --debounce-ms N (default 100)\n")
+	wbd_err(c"  runs once, then again on each save that concerns it; Ctrl-C ends it (the daemon stays)\n")
+
+
+# The command line after 'watch', or 0 after printing the usage.
+wbd_watch_options* wbd_watch_parse(list[char*] rest):
+	wbd_watch_options* o = new wbd_watch_options()
+	o.mode = wbd_watch_targets
+	o.args = new list[char*]
+	o.files = new list[char*]
+	o.debounce_ms = 100
+	o.once_after = 0
+	int named = 0
+	int ok = 1
+	int i = 0
+	# The mode comes first, so that it decides how the rest is read.
+	while (i < rest.length):
+		if (strcmp(rest[i], c"--changed") == 0): o.mode = wbd_watch_changed
+		else if (strcmp(rest[i], c"--check") == 0): o.mode = wbd_watch_check
+		i = i + 1
+	i = 0
+	while (ok && (i < rest.length)):
+		char* a = rest[i]
+		if ((strcmp(a, c"--changed") == 0) || (strcmp(a, c"--check") == 0)): ok = 1
+		else if (starts_with(a, c"--once-after=")): o.once_after = atoi(a + 13)
+		else if (starts_with(a, c"--debounce-ms=")): o.debounce_ms = atoi(a + 14)
+		else if ((strcmp(a, c"--debounce-ms") == 0) && (i + 1 < rest.length)):
+			i = i + 1
+			o.debounce_ms = atoi(rest[i])
+		else if (o.mode == wbd_watch_check):
+			# Everything else is bin/wv2 check's: an arch word, a flag, a FILE.
+			if (ends_with(a, c".w") && (a[0] != '-')): o.files.push(a)
+			else if ((a[0] == '-') || wbd_is_arch_word(a) || (strcmp(a, c"x86") == 0)): o.args.push(a)
+			else: ok = 0
+		else if (((strcmp(a, c"-f") == 0) || (strcmp(a, c"-j") == 0)) && (i + 1 < rest.length)):
+			o.args.push(a)
+			i = i + 1
+			o.args.push(rest[i])
+		else if ((strcmp(a, c"--keep-going") == 0) || (strcmp(a, c"--ordered-output") == 0)): o.args.push(a)
+		else if (starts_with(a, c"-j") && (a[2] != 0)): o.args.push(a)
+		else if ((strcmp(a, c"--no-cache") == 0) && (o.mode == wbd_watch_targets)): o.args.push(a)
+		else if ((a[0] != '-') && (o.mode == wbd_watch_targets)):
+			o.args.push(a)
+			named = named + 1
+		else: ok = 0
+		i = i + 1
+	if ((o.mode == wbd_watch_targets) && (named == 0)): ok = 0
+	if ((o.mode == wbd_watch_check) && (o.files.length == 0)): ok = 0
+	if ((o.debounce_ms < 0) || (o.once_after < 0)): ok = 0
+	if (ok == 0):
+		wbd_watch_usage()
+		return 0
+	return o
+
+
+void wbd_watch_print_run(json_value* params):
+	string_builder* s = string_new()
+	string_append(s, c"wbuildd watch: run ")
+	string_append_int(s, jfield_int(params, c"run", 0))
+	json_value* saved = jfield_array(params, c"saved")
+	int count = jfield_int(params, c"saved_count", 0)
+	if ((saved != 0) && (count > 0)):
+		string_append(s, c": saved ")
+		for i in range(json_array_length(saved)):
+			if (i > 0): string_append(s, c", ")
+			string_append(s, wbd_json_text(json_array_get(saved, i)))
+		if (count > json_array_length(saved)):
+			string_append(s, c" (and ")
+			string_append_int(s, count - json_array_length(saved))
+			string_append(s, c" more)")
+		string_append(s, c"; started after ")
+		string_append_int(s, jfield_int(params, c"latency_ms", 0))
+		string_append(s, c" ms")
+	string_append_char(s, 10)
+	wbd_err(s.data)
+	string_free(s)
+
+
+void wbd_append_count(string_builder* s, int n, char* noun):
+	string_append_int(s, n)
+	string_append_char(s, ' ')
+	string_append(s, noun)
+	if (n != 1): string_append_char(s, 's')
+
+
+# The status line of one run: what ran, whether it passed, how long.
+void wbd_watch_print_done(json_value* params):
+	int status = jfield_int(params, c"status", 1)
+	int total = jfield_int(params, c"total", -1)
+	int completed = jfield_int(params, c"completed", 0)
+	int cached = jfield_int(params, c"cached", 0)
+	int aggregates = jfield_int(params, c"aggregates", 0)
+	int selected = jfield_int(params, c"selected", -1)
+	string_builder* s = string_new()
+	string_append(s, c"wbuildd watch: run ")
+	string_append_int(s, jfield_int(params, c"run", 0))
+	if (status == 0): string_append(s, c": passed, ")
+	else:
+		string_append(s, c": failed (status ")
+		string_append_int(s, status)
+		string_append(s, c"), ")
+	if (selected == 0): string_append(s, c"0 targets (nothing selected), ")
+	else if (total >= 0):
+		if ((status != 0) && (completed < total)):
+			string_append_int(s, completed)
+			string_append(s, c" of ")
+		wbd_append_count(s, total, c"target")
+		if ((status != 0) && (completed < total)): string_append(s, c" finished")
+		# A step-less target (an umbrella) neither runs nor is cached.
+		string_append(s, c" (")
+		string_append_int(s, completed - cached - aggregates)
+		string_append(s, c" ran, ")
+		string_append_int(s, cached)
+		string_append(s, c" cached")
+		if (aggregates > 0):
+			string_append(s, c", ")
+			wbd_append_count(s, aggregates, c"aggregate")
+		string_append(s, c"), ")
+	string_append_int(s, jfield_int(params, c"elapsed_ms", 0))
+	string_append(s, c" ms\n")
+	write_all(1, s.data, s.length)
+	string_free(s)
+
+
+# One 'watch --check' batch: FILE's diagnostics exactly as 'bin/wv2 check
+# --json FILE' prints them, then the terminator record.
+void wbd_watch_print_check(json_value* params):
+	char* out = wbd_json_text(json_object_get(params, c"stdout"))
+	char* err = wbd_json_text(json_object_get(params, c"stderr"))
+	write_all(2, err, strlen(err))
+	json_value* done = json_object()
+	json_object_set(done, c"watch", json_string(c"done"))
+	json_object_set(done, c"file", json_string(wbd_json_text(json_object_get(params, c"file"))))
+	json_object_set(done, c"run", json_int(jfield_int(params, c"run", 0)))
+	json_object_set(done, c"status", json_int(jfield_int(params, c"status", -1)))
+	json_object_set(done, c"errors", json_int(jfield_int(params, c"errors", 0)))
+	json_object_set(done, c"warnings", json_int(jfield_int(params, c"warnings", 0)))
+	json_object_set(done, c"cached", json_bool(jfield_flag(params, c"cached")))
+	json_object_set(done, c"elapsed_ms", json_int(jfield_int(params, c"elapsed_ms", 0)))
+	json_object_set(done, c"latency_ms", json_int(jfield_int(params, c"latency_ms", 0)))
+	char* line = json_stringify(done)
+	# One write for the batch, so a reader never sees half of it.
+	string_builder* s = string_new()
+	string_append(s, out)
+	if ((s.length > 0) && (s.data[s.length - 1] != 10)): string_append_char(s, 10)
+	string_append(s, line)
+	string_append_char(s, 10)
+	write_all(1, s.data, s.length)
+	string_free(s)
+	free(line)
+	json_free(done)
+
+
+int wbd_watch_exit_status():
+	# Ctrl-C is how a watch ends: a clean exit. SIGTERM and SIGHUP keep
+	# the usual 128+signal.
+	if ((wbd_watch_signal == 0) || (wbd_watch_signal == sigint)): return 0
+	return 128 + wbd_watch_signal
+
+
+# One connection's worth of watching. Returns the exit status, or -1 when
+# the daemon went away and the watch should connect again.
+int wbd_watch_session(wbd_watch_options* o, int wake_fd):
+	int fd = wbd_connect_client()
+	if (fd < 0):
+		wbd_err(c"wbuildd watch: no daemon is listening, and none could be started\n")
+		return 2
+	json_value* params = json_object()
+	json_object_set(params, c"protocol", json_int(wbd_protocol))
+	char* cwd = wbd_cwd()
+	json_object_set(params, c"cwd", json_string(cwd))
+	free(cwd)
+	char* mode = c"targets"
+	if (o.mode == wbd_watch_changed): mode = c"changed"
+	if (o.mode == wbd_watch_check): mode = c"check"
+	json_object_set(params, c"mode", json_string(mode))
+	json_value* list_json = json_array()
+	for char* a in o.args: json_array_push(list_json, json_string(a))
+	json_object_set(params, c"args", list_json)
+	json_value* files = json_array()
+	for char* f in o.files: json_array_push(files, json_string(f))
+	json_object_set(params, c"files", files)
+	json_object_set(params, c"debounce_ms", json_int(o.debounce_ms))
+	json_object_set(params, c"runs", json_int(wbd_watch_seen))
+	json_value* env = json_array()
+	char** envp = env_current()
+	int e = 0
+	while (e < env_vector_count(envp)):
+		json_array_push(env, json_string(strv_get(envp, e)))
+		e = e + 1
+	json_object_set(params, c"env", env)
+	int mask = wbd_umask(0)
+	wbd_umask(mask)
+	json_object_set(params, c"umask", json_int(mask))
+	json_value* request = jsonrpc_request_new(1, c"watch", params)
+	char* body = json_stringify(request)
+	json_free(request)
+	string_builder* frame = string_new()
+	string_append(frame, c"Content-Length: ")
+	string_append_int(frame, strlen(body))
+	string_append(frame, c"\r\n\r\n")
+	string_append(frame, body)
+	free(body)
+	int* stdio = cast(int*, malloc(3 * __word_size__))
+	stdio[0] = 0
+	stdio[1] = 1
+	stdio[2] = 2
+	int sent = unix_send_fds(fd, frame.data, frame.length, stdio, 3)
+	if ((sent > 0) && (sent < frame.length)):
+		if (write_all(fd, frame.data + sent, frame.length - sent) < 0): sent = -1
+	free(cast(char*, stdio))
+	string_free(frame)
+	if (sent <= 0):
+		close(fd)
+		wbd_err(c"wbuildd watch: could not send the watch request\n")
+		return 2
+	frame_reader* reader = frame_reader_new(fd)
+	char* fds = cast(char*, malloc(2 * 8))
+	char* scratch = cast(char*, malloc(64))
+	int result = -1
+	int stopping = 0
+	int stop_by_ms = 0
+	int alive = 1
+	while (alive):
+		# A stop request ends the watch at once, unless a run is in
+		# flight: that run was sent the signal (wbd_watch_on_signal), and
+		# the client leaves when it has reported, so its last output is
+		# not cut off -- or after three seconds, or at a second signal.
+		if (wbd_watch_signal != 0):
+			if (stopping == 0):
+				stopping = 1
+				stop_by_ms = time_monotonic_ms() + 3000
+			if ((wbd_watch_run_pid <= 0) || (wbd_watch_signals > 1) || (stop_by_ms - time_monotonic_ms() <= 0)):
+				result = wbd_watch_exit_status()
+				break
+		int length = 0
+		char* text = frame_take_buffered_message(reader, &length)
+		if (text == 0):
+			if (reader.error): break
+			process_pollfd_set(fds, 0, fd, 1)
+			process_pollfd_set(fds, 1, wake_fd, 1)
+			int wait_ms = -1
+			if (stopping): wait_ms = stop_by_ms - time_monotonic_ms()
+			if (stopping && (wait_ms < 0)): wait_ms = 0
+			int ready = poll(cast(int*, fds), 2, wait_ms)
+			if (ready <= 0): continue
+			if (process_pollfd_revents(fds, 1) != 0): read(wake_fd, scratch, 64)
+			if (process_pollfd_revents(fds, 0) != 0):
+				int count = frame_reader_fill(reader)
+				if ((count <= 0) && (count != -4) && (count != -11)): alive = 0
+			continue
+		json_value* message = json_parse(text)
+		free(text)
+		if ((message == 0) || (message.type != json_type_object())): break
+		char* method = jfield_string(message, c"method")
+		json_value* note = json_object_get(message, c"params")
+		if (method == 0):
+			# An answer to the request itself: the daemon refused it (or
+			# is too old to know 'watch').
+			char* why = c"the daemon does not know 'watch' (restart it: bin/wbuildd stop)"
+			json_value* refused = json_object_get(message, c"result")
+			if ((refused != 0) && (refused.type == json_type_object())):
+				if (jfield_string(refused, c"error") != 0): why = jfield_string(refused, c"error")
+			wbd_err2(c"wbuildd watch: ", why)
+			result = 2
+			break
+		if ((note == 0) || (note.type != json_type_object())): break
+		if (strcmp(method, c"watch_started") == 0):
+			wbd_err(c"wbuildd watch: watching (Ctrl-C to stop)\n")
+		else if (strcmp(method, c"watch_run") == 0):
+			wbd_watch_run_pid = jfield_int(note, c"pid", 0)
+			# A signal that arrived before the pid was known.
+			if ((wbd_watch_signal != 0) && (wbd_watch_run_pid > 0)): kill(wbd_watch_run_pid, wbd_watch_signal)
+			wbd_watch_print_run(note)
+		else if ((strcmp(method, c"watch_done") == 0) || (strcmp(method, c"watch_check") == 0)):
+			if (strcmp(method, c"watch_done") == 0):
+				wbd_watch_run_pid = 0
+				wbd_watch_print_done(note)
+			else: wbd_watch_print_check(note)
+			wbd_watch_seen = wbd_watch_seen + 1
+			if (stopping || ((o.once_after > 0) && (wbd_watch_seen >= o.once_after))):
+				result = wbd_watch_exit_status()
+				break
+		else if (strcmp(method, c"watch_end") == 0):
+			char* reason = jfield_string(note, c"reason")
+			if (reason == 0): reason = c"the daemon ended the watch"
+			if (jfield_flag(note, c"restart")):
+				wbd_err2(c"wbuildd watch: ", strjoin(reason, c"; connecting again"))
+				break
+			wbd_err2(c"wbuildd watch: ", reason)
+			result = 1
+			break
+		json_free(message)
+	wbd_watch_run_pid = 0
+	frame_reader_free(reader)
+	close(fd)
+	free(fds)
+	free(scratch)
+	if ((result < 0) && (wbd_watch_signal != 0)): result = wbd_watch_exit_status()
+	return result
+
+
+int wbd_watch_main(list[char*] rest):
+	wbd_watch_options* o = wbd_watch_parse(rest)
+	if (o == 0): return 2
+	# The daemon is Linux-only (inotify, AF_UNIX descriptor passing); the
+	# inotify shim fails without entering the kernel everywhere else.
+	int probe = inotify_init()
+	if (probe < 0):
+		wbd_err(c"wbuildd watch: not supported on this host: it needs the wbuildd daemon, which needs Linux inotify\n")
+		return 2
+	close(probe)
+	if (wbd_no_daemon):
+		wbd_err(c"wbuildd watch: needs the daemon (--no-daemon or WBUILDD=0 is set)\n")
+		return 2
+	for k in range(3):
+		# F_GETFD: all three standard descriptors must exist to be passed.
+		if (sys_fcntl(k, 1, 0) < 0):
+			wbd_err(c"wbuildd watch: a standard descriptor is closed\n")
+			return 2
+	int wake_read = 0
+	int wake_write = 0
+	if (process_make_pipe(&wake_read, &wake_write) != 0):
+		wbd_err(c"wbuildd watch: cannot create a pipe\n")
+		return 2
+	wbd_watch_wake_fd = wake_write
+	wexec_install_termination_handler(cast(int, wbd_watch_on_signal))
+	# The daemon exits when its own binary (or bin/wexec) is rebuilt, which
+	# a watched run can do itself: connect again, to the daemon the next
+	# client starts. Give up when it keeps going away without a run.
+	int empty_sessions = 0
+	while (1):
+		int seen = wbd_watch_seen
+		int result = wbd_watch_session(o, wake_read)
+		if (result >= 0): return result
+		if (wbd_watch_seen == seen): empty_sessions = empty_sessions + 1
+		else: empty_sessions = 0
+		if (empty_sessions >= 3):
+			wbd_err(c"wbuildd watch: lost the daemon\n")
+			return 1
+		process_sleep_ms(200)
+	return 0
+
+
 void wbd_usage():
 	wbd_err(c"usage: wbuildd [--socket PATH] [--no-daemon|--require-daemon] [--no-autostart] <command> [args...]\n")
 	wbd_err(c"  serve|start [--prewarm-manifest M | --no-prewarm] [--no-refresh] [--log FILE] [--idle-timeout-ms N]\n")
@@ -2737,6 +4078,7 @@ void wbd_usage():
 	wbd_err(c"  check|deps|symbols|defhash ARGS  == bin/wv2 <command> ARGS\n")
 	wbd_err(c"  changed ARGS              == bin/wtest changed ARGS\n")
 	wbd_err(c"  build ARGS                == bin/wexec ARGS\n")
+	wbd_err(c"  watch [--changed | --check] ARGS   rerun targets, or re-check files, on each save\n")
 	wbd_err(c"  affected PATH...          memoized requests an edit to PATH re-checks\n")
 
 
@@ -2776,6 +4118,7 @@ int main(int argc, int argv):
 	if (strcmp(command, c"changed") == 0):
 		return wbd_query(c"test_changed", c"bin/wtest", c"changed", rest)
 	if (strcmp(command, c"build") == 0): return wbd_build_main(rest)
+	if (strcmp(command, c"watch") == 0): return wbd_watch_main(rest)
 	if (strcmp(command, c"affected") == 0): return wbd_affected_main(rest)
 	if (strcmp(command, c"status") == 0): return wbd_status_main(rest)
 	if (strcmp(command, c"stop") == 0): return wbd_stop_main()

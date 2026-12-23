@@ -16,7 +16,7 @@ index files reported as distinct, recoverable errors.
 
 The store root and the walk fixture directories are pid-scoped under
 bin/ so the 32- and 64-bit twins (and a parallel wvc_index_e2e run) never
-collide; the final test removes everything this run created.
+collide; testing_file_teardown removes everything this run created.
 */
 import lib.testing
 import lib.dir
@@ -455,7 +455,15 @@ void test_index_refresh_ignore_list_and_dropped_files():
 	cas_close(s)
 
 
-void test_index_cleanup():
+# Both roots are pid-scoped, so they are fixed here, in the runner's
+# process, before it forks a process per test: every test then works
+# under the same two directories, each in a subdirectory of its own.
+void testing_file_setup():
+	vit_root()
+	vit_work()
+
+
+void testing_file_teardown():
 	assert_equal(0, dir_remove_all(vit_work()))
 	assert_equal(0, path_exists(vit_work()))
 	assert_equal(0, dir_remove_all(vit_root()))

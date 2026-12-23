@@ -954,8 +954,10 @@ void orm_ser_apply(orm_validation* v):
 			continue
 		int iv = 0
 		if (p.text != 0):
-			if (fd.kind == ORM_BOOL): sql_parse_bool(p.text, &iv)
-			else: sql_parse_int(p.text, &iv)
+			# The text was checked when the value was queued, so a parse
+			# cannot fail here; iv stays 0 if it somehow does
+			if (fd.kind == ORM_BOOL): _ := sql_parse_bool(p.text, &iv)
+			else: _ := sql_parse_int(p.text, &iv)
 		if (fd.kind == ORM_FK && fd.rel_offset >= 0 && orm_slot_get(row, fd.offset) != iv): orm_slot_set(row, fd.rel_offset, 0)
 		orm_slot_set(row, fd.offset, iv)
 		if (fd.null_offset >= 0): orm_slot_set(row, fd.null_offset, p.text == 0)

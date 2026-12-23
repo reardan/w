@@ -23,6 +23,17 @@ float32 vert(ui_renderer* r, int index, int field):
 	return r.layer_verts[UI_LAYER_BASE][index * 8 + field]
 
 
+# Is v the texture coordinate of atlas row y in an atlas of rows rows? A
+# v that the renderer rescaled to a grown atlas is the product of two
+# rounded float32 values, so it need not equal y / rows bit for bit
+# (it does only for lucky heights): accept a difference far below one
+# texel row.
+int v_is_row(float32 v, int y, int rows):
+	float32 diff = v - cast(float32, y) / cast(float32, rows)
+	if (diff < 0.0): diff = 0.0 - diff
+	return diff < 0.00001
+
+
 # Quads in the base layer (6 vertices each).
 int quads(ui_renderer* r):
 	return r.layer_vert_count[UI_LAYER_BASE] / 6
@@ -260,10 +271,13 @@ void test_atlas_grows_mid_frame():
 		ui_font_glyph(huge, cp)
 		cp = cp + 1
 	asserts(c"atlas grew", ui_font_atlas_rows() > rows)
-	# Until the sync, v still uses the frame's denominator.
-	asserts(c"frame denominator", vert(&r, 0, 3) == cast(float32, x.y) / cast(float32, rows))
+	# Until the sync, v still uses the frame's denominator. That is the
+	# height the frame began with, not the height after the 'x' above:
+	# in a process that has drawn nothing yet, rasterizing 'x' is itself
+	# what first grows the atlas.
+	asserts(c"frame denominator", vert(&r, 0, 3) == cast(float32, x.y) / cast(float32, ui_font_uv_rows()))
 	ui_render_end(&r)
-	asserts(c"rescaled v", vert(&r, 0, 3) == cast(float32, x.y) / cast(float32, ui_font_atlas_rows()))
+	asserts(c"rescaled v", v_is_row(vert(&r, 0, 3), x.y, ui_font_atlas_rows()))
 	assert_equal(ui_font_atlas_rows(), ui_font_uv_rows())
 	ui_render_destroy(&r)
 

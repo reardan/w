@@ -40,17 +40,27 @@
 # wbuild: step="bin/testing_runner_fixture64 --shard=1/3" expect_stdout="Summary: 1 passed, 0 failed, 2 skipped [shard 1/3]" reject_stdout="test_clean_alpha" reject_stdout="test_leaks_one_block"
 # wbuild: step="bin/testing_runner_fixture64 --shard=0/2147483648" expect_fail expect_stderr="--shard requires I/N"
 # wbuild: step="bin/wv2 tests/testing_assertion_fixture.w -o bin/testing_assertion_fixture"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=asserts" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=assert1" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=equal" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=hex" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=strings" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=contains" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=lacks" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=bytes" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
-# wbuild: step="bin/testing_assertion_fixture" env="W_ASSERT_KIND=near" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=asserts" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=assert1" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=equal" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=hex" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=strings" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=contains" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=lacks" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=bytes" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
+# wbuild: step="bin/testing_assertion_fixture --isolate=off" env="W_ASSERT_KIND=near" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stdout="Tests FAILED: assertion in 'test_failure()'." reject_stdout="test_unreachable" reject_stdout="All tests passed!"
 # wbuild: step="bin/wv2 x64 tests/testing_assertion_fixture.w -o bin/testing_assertion_fixture64"
-# wbuild: step="bin/testing_assertion_fixture64" env="W_ASSERT_KIND=equal" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stderr="Assertion failed."
+# wbuild: step="bin/testing_assertion_fixture64 --isolate=off" env="W_ASSERT_KIND=equal" expect_fail expect_stdout="Summary: 1 passed, 1 failed, 0 skipped" expect_stderr="Assertion failed."
+# wbuild: step="bin/wv2 x86 tests/testing_skip_fixture.w -o bin/testing_skip_fixture"
+# wbuild: step="bin/testing_skip_fixture --isolate=off --filter=runs,once,twice" env="W_CI_NO_KVM=1" expect_stdout="Summary: 3 passed, 0 failed, 2 skipped (filter 'runs,once,twice') [skipped by capability: 2]" expect_stdout="All tests passed!"
+# wbuild: step="bin/testing_skip_fixture --isolate=off --filter=runs" env="W_CI_NO_KVM=1" expect_stdout="Summary: 1 passed, 0 failed, 4 skipped (filter 'runs')" reject_stdout="skipped by capability"
+# wbuild: step="bin/testing_skip_fixture --isolate=off --filter=once" env="W_CI_NO_KVM=1" env="W_TEST_LEAKS=1" expect_stdout="Summary: 1 passed, 0 failed, 4 skipped (filter 'once') [leak check] [skipped by capability: 1]"
+# wbuild: step="bin/testing_skip_fixture --isolate --filter=runs,once,twice,exits" env="W_CI_NO_KVM=1" expect_stdout="Test 'test_skips_then_exits()' passed! (it called exit(0) before returning)" expect_stdout="Summary: 4 passed, 0 failed, 1 skipped (filter 'runs,once,twice,exits') [isolated] [skipped by capability: 3]" expect_stdout="All tests passed!"
+# wbuild: step="bin/testing_skip_fixture --isolate=off --filter=plain,runs" env="W_CI_NO_SKIP=1" expect_fail expect_stdout="SKIP: the fixture has no display" expect_stderr="W_CI_NO_SKIP is set: this skip is a failure" reject_stdout="Summary"
+# wbuild: step="bin/testing_skip_fixture --isolate --filter=plain,runs" env="W_CI_NO_SKIP=1" expect_fail expect_stderr="W_CI_NO_SKIP is set: this skip is a failure" expect_stdout="Test 'test_plain_skip()' FAILED: exit status 1." expect_stdout="Summary: 1 passed, 1 failed, 3 skipped (filter 'plain,runs') [isolated]" reject_stdout="skipped by capability"
+# wbuild: step="bin/wv2 x64 tests/testing_skip_fixture.w -o bin/testing_skip_fixture64"
+# wbuild: step="bin/testing_skip_fixture64 --isolate --filter=runs,once,twice,exits" env="W_CI_NO_KVM=1" expect_stdout="Summary: 4 passed, 0 failed, 1 skipped (filter 'runs,once,twice,exits') [isolated] [skipped by capability: 3]"
+# wbuild: step="bin/testing_skip_fixture64 --isolate=off --filter=runs,once,twice" env="W_CI_NO_KVM=1" expect_stdout="[skipped by capability: 2]"
 import lib.testing
 
 
@@ -101,3 +111,25 @@ void test_contains_respects_the_length():
 void test_has_prefix():
 	assert1(testing_has_prefix(c"--filter=x", c"--filter="))
 	assert_equal(0, testing_has_prefix(c"--filte", c"--filter="))
+
+
+int runner_test_skip_hook_calls
+
+
+void runner_test_skip_hook():
+	runner_test_skip_hook_calls = runner_test_skip_hook_calls + 1
+
+
+# lib/ci_skip.w's counter and hook, which the runner reads around each
+# test. The saved hook is the isolated child's own, when there is one.
+void test_capability_skip_note_counts_and_calls_the_hook():
+	capability_skip_callback* saved = capability_skip_hook
+	int before = capability_skip_count
+	capability_skip_hook = runner_test_skip_hook
+	capability_skip_note()
+	capability_skip_note()
+	capability_skip_hook = saved
+	assert_equal(before + 2, capability_skip_count)
+	assert_equal(2, runner_test_skip_hook_calls)
+	# Not a capability skip of this test: leave the count as it was.
+	capability_skip_count = before

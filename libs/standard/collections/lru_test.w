@@ -286,3 +286,26 @@ void test_lru_owned_values_are_freed():
 	assert1(!lru_contains(c, c"b"))
 	assert_strings_equal(c"gamma", cast(char*, lru_peek(c, c"c", 0)))
 	lru_free(c)
+
+
+# A string-key operation on an int-key cache (or the reverse) fails the
+# lookup's 'requires' clause (libs/standard/collections/lru.w).
+void lru_string_get_on_int_cache():
+	lru_cache* c = lru_int_new(4)
+	lru_get(c, c"key", 0)
+
+
+void lru_int_put_on_string_cache():
+	lru_cache* c = lru_new(4)
+	lru_put_int(c, 1, 2)
+
+
+void lru_keys_of_int_cache():
+	lru_cache* c = lru_int_new(4)
+	lru_keys(c)
+
+
+void test_key_kind_mismatch_fails_its_contract():
+	expect_trap(lru_string_get_on_int_cache, c"requires failed: c.int_keys == 0\n  in lru_find (")
+	expect_trap(lru_int_put_on_string_cache, c"requires failed: c.int_keys != 0\n  in lru_find_int (")
+	expect_trap(lru_keys_of_int_cache, c"requires failed: c.int_keys == 0\n  in lru_keys (")

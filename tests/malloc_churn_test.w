@@ -36,7 +36,7 @@ int lcg_state
 # x64, but the 31-bit mask makes both reduce to the product mod 2^31,
 # so every target sees the same sequence (bit 31 stays clear).
 int lcg_next():
-	lcg_state = (lcg_state * 1103515245 + 12345) & 0x7fffffff
+	lcg_state = wrap_add(wrap_mul(lcg_state, 1103515245), 12345) & 0x7fffffff
 	return lcg_state
 
 

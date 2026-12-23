@@ -169,5 +169,5 @@ int mnist_load_labels(char* path, ndi* out):
 # count*(rows*cols)). Writes through either view are visible in the
 # other, matching lib.ndarray's existing wrap/view aliasing rules.
 ndf mnist_flatten_images(ndf* images):
-	asserts(c"mnist_flatten_images: rank must be 3", images.rank == 3)
+	requires images.rank == 3
 	return ndf_wrap2(images.data, images.n0, images.n1 * images.n2)

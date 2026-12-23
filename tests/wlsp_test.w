@@ -6,7 +6,8 @@ JSON-RPC and checks the first-slice methods.
   - didOpen a clean document publishes an empty diagnostics list.
   - didOpen a document with an unknown symbol publishes one error
     diagnostic for that symbol, with a 0-based range.
-  - hover over a declared function returns its kind and type.
+  - hover over a declared function returns its kind and type, and its
+    contract clauses.
   - definition over a use of that function points back at the document's
     own declaration line.
   - shutdown answers null and exit terminates the server.
@@ -28,7 +29,7 @@ import structures.string
 import structures.json
 
 
-char* wlt_clean = c"import lib.lib\x0a\x0aint helper(int x):\x0a\x09return x + 1\x0a\x0aint main():\x0a\x09return helper(2)\x0a"
+char* wlt_clean = c"import lib.lib\x0a\x0aint helper(int x):\x0a\x09requires x >= 0\x0a\x09ensures result > x\x0a\x09return x + 1\x0a\x0aint main():\x0a\x09return helper(2)\x0a"
 char* wlt_bad = c"import lib.lib\x0a\x0aint main():\x0a\x09return nope_sym\x0a"
 
 
@@ -166,8 +167,8 @@ void test_wlsp():
 	assert_equal(3, wlt_num(wlt_get(range0, c"start"), c"line"))
 	json_free(d2)
 
-	# hover over the call 'helper' on source line 7 (LSP line 6), col 8
-	wlt_send(p.stdin_fd, wlt_request(2, c"textDocument/hover", wlt_position_params(clean_uri, 6, 8)))
+	# hover over the call 'helper' on source line 9 (LSP line 8), col 8
+	wlt_send(p.stdin_fd, wlt_request(2, c"textDocument/hover", wlt_position_params(clean_uri, 8, 8)))
 	json_value* h = wlt_recv(r)
 	asserts(c"hover answered", h != 0)
 	json_value* hc = wlt_get(wlt_get(h, c"result"), c"contents")
@@ -175,10 +176,12 @@ void test_wlsp():
 	asserts(c"hover has contents value", hv != 0)
 	assert_contains(hv, c"helper")
 	assert_contains(hv, c"function")
+	# the function's contract clauses, as written
+	assert_contains(hv, c"\x0a\x09requires x >= 0\x0a\x09ensures result > x\x0a")
 	json_free(h)
 
 	# definition of the same 'helper' -> its declaration on LSP line 2
-	wlt_send(p.stdin_fd, wlt_request(3, c"textDocument/definition", wlt_position_params(clean_uri, 6, 8)))
+	wlt_send(p.stdin_fd, wlt_request(3, c"textDocument/definition", wlt_position_params(clean_uri, 8, 8)))
 	json_value* def = wlt_recv(r)
 	asserts(c"definition answered", def != 0)
 	json_value* loc = wlt_get(def, c"result")

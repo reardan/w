@@ -259,8 +259,12 @@ Still open, in rough order of value:
   `--coverage` does not support those targets (it needs a counter
   section and an exit hook per object format), so their lines count
   only through the x86/x64/arm64 Linux compilers that emit them.
-- Mutation testing (a smoke run that flips operators in a few hot
-  grammar files and checks `tests` notices) is not started.
+- Mutation testing is `bin/wmutate` (docs/projects/mutation_testing.md):
+  a curated list of must-break edits that `mutate_test` runs in `tests`,
+  and an automatic mode that flips one operator on sampled covered lines
+  (the covered lines come from `wcoverage lines --format lcov`) and
+  reports the edits no test noticed. The nightly job for the automatic
+  mode is proposed, not merged.
 
 ## Fuzzing
 

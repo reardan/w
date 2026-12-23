@@ -8,6 +8,7 @@
 # only through those two modules, which keep ABI-specific wrappers
 # such as sys_accept and mmap_fd. Everything here is compiled by the seed
 # (lib/__arch__/x86 is in w.w's import graph): seed-era syntax only.
+import lib.exit_hook
 
 /* File IO: */
 
@@ -411,7 +412,9 @@ int sys_inotify_rm_watch(int fd, int wd):
 	return syscall(SYS_INOTIFY_RM_WATCH, fd, wd, 0)
 
 # exit_group: terminates every thread in the process, like libc exit().
+# The exit hook (lib/exit_hook.w) runs first when one is installed.
 void exit(int error_code):
+	exit_hook_run(0)
 	syscall(SYS_EXIT_GROUP, error_code, 0, 0)
 
 # exit: terminates only the calling thread.

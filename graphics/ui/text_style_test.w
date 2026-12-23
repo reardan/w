@@ -21,6 +21,17 @@ float32 vert(ui_renderer* r, int index, int field):
 	return r.layer_verts[UI_LAYER_BASE][index * 8 + field]
 
 
+# Is v the texture coordinate of atlas row y in an atlas of rows rows? A
+# v that the renderer rescaled to a grown atlas is the product of two
+# rounded float32 values, so it need not equal y / rows bit for bit
+# (it does only for lucky heights): accept a difference far below one
+# texel row.
+int v_is_row(float32 v, int y, int rows):
+	float32 diff = v - cast(float32, y) / cast(float32, rows)
+	if (diff < 0.0): diff = 0.0 - diff
+	return diff < 0.00001
+
+
 # Quads in the base layer (6 vertices each).
 int quads(ui_renderer* r):
 	return r.layer_vert_count[UI_LAYER_BASE] / 6
@@ -171,7 +182,7 @@ void test_runtime_strike_draws():
 	ui_glyph g = ui_font_glyph(strike, 'W')
 	asserts(c"bigger than the title strike", g.h > ui_font_glyph(1, 'W').h)
 	ui_render_end(&r)
-	asserts(c"v over the grown atlas", vert(&r, 0, 3) == cast(float32, g.y) / cast(float32, ui_font_atlas_rows()))
+	asserts(c"v over the grown atlas", v_is_row(vert(&r, 0, 3), g.y, ui_font_atlas_rows()))
 	asserts(c"inside the atlas", vert(&r, 2, 3) <= 1.0)
 	ui_render_destroy(&r)
 

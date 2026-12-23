@@ -177,6 +177,7 @@ int uuid_is_nil(uuid* u):
 
 # -1, 0 or 1 as a orders before, equal to, or after b (Python's UUID
 # ordering: by the 128-bit unsigned value).
+@pure
 int uuid_compare(uuid* a, uuid* b):
 	for i in range(16):
 		if (a.b[i] < b.b[i]): return -1
@@ -184,6 +185,7 @@ int uuid_compare(uuid* a, uuid* b):
 	return 0
 
 
+@pure
 int uuid_equal(uuid* a, uuid* b):
 	return uuid_compare(a, b) == 0
 

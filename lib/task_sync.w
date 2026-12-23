@@ -10,9 +10,26 @@ the runtime's error convention: 0 on success, task_err_timed_out(),
 task_err_cancelled(), or the task's deadline. Waiters are served FIFO
 and ownership is handed over directly, so a released lock cannot be
 stolen by a task that was not waiting.
+
+Lock levels (lib/lock_level.w, docs/projects/threads.md "Lock
+levels"): task_mutex_new_level(level) gives a mutex a place in the lock
+order. A task_mutex is held by a task, not a thread, and a task can
+park while holding one, so the record of held levels lives in the task
+(task.held_locks). A task may take a leveled mutex only while every
+leveled task_mutex it already holds has a strictly higher level;
+breaking that traps before the task would park, with both
+acquisitions. A leveled mutex is unlocked by the task that holds it
+(anything else traps), and a task whose body finishes while holding
+one traps. task_mutex_try_lock records the hold without checking the
+order, since it never waits. Code outside any task has no record: a
+leveled mutex it takes and releases itself is not checked. Semaphores
+and events have no holder and no levels. Levels of task_mutexes and of
+lib/thread.w mutexes are two separate orders.
 */
 import lib.lib
 import lib.task
+import lib.lock_level
+import lib.thread_trace
 
 
 /* Mutex. */
@@ -20,12 +37,26 @@ import lib.task
 struct task_mutex:
 	int locked
 	task_wait_queue waiters
+	int level          # place in the lock order, 0 = unleveled
+	task* owner        # leveled only: the task whose record holds it, 0 outside tasks
 
 
 task_mutex* task_mutex_new():
 	task_mutex* m = new task_mutex()
 	m.locked = 0
 	task_wait_queue_init(&m.waiters)
+	m.level = 0
+	m.owner = 0
+	return m
+
+
+# A mutex with a place in the lock order: a task takes its leveled
+# mutexes from the highest level to the lowest. level <= 0 is unleveled.
+task_mutex* task_mutex_new_level(int level):
+	task_mutex* m = task_mutex_new()
+	if (level > 0):
+		lock_level_prepare()
+		m.level = level
 	return m
 
 
@@ -33,16 +64,63 @@ void task_mutex_free(task_mutex* m):
 	free(cast(void*, m))
 
 
+# The running task now holds the leveled mutex m: record it in the
+# task, with the caller's frames. Outside a task there is no record.
+void task_mutex_level_hold(task_mutex* m):
+	task* t = task_active_get()
+	m.owner = t
+	if (cast(int, t) != 0): lock_level_push(&t.held_locks, cast(void*, m), m.level, 0)
+
+
+# The leveled mutex m is being unlocked. Its holder must be the caller:
+# the same task, or code outside any task for a hold taken there.
+void task_mutex_level_drop(task_mutex* m):
+	task* t = task_active_get()
+	task* owner = m.owner
+	m.owner = 0
+	if ((cast(int, t) == 0) && (cast(int, owner) == 0)): return
+	# Any other caller has no record of m, so the release traps.
+	wlock_set* set = 0
+	if ((cast(int, t) != 0) && (t == owner)): set = t.held_locks
+	lock_level_release(set, cast(void*, m), m.level, 1)
+
+
+# Tracing (lib/thread_trace.w): the running task, or code outside any
+# task (id 0), now holds m.
+void task_mutex_trace_locked(task_mutex* m):
+	task* t = task_active_get()
+	int id = 0
+	if (cast(int, t) != 0): id = t.id
+	thread_trace_task_locked(id, cast(int, m))
+
+
+void task_mutex_trace_unlock(task_mutex* m):
+	task* t = task_active_get()
+	int id = 0
+	if (cast(int, t) != 0): id = t.id
+	thread_trace_task_note(thread_trace_task_unlock, id, cast(int, m), 0)
+
+
 # 1 when the lock was free and is now held, 0 otherwise. Never parks.
+# A leveled mutex is recorded but its order is not checked: a try-lock
+# cannot wait, so it cannot deadlock.
+@must_use("the lock is held only when this returns 1")
 int task_mutex_try_lock(task_mutex* m):
 	if (m.locked): return 0
 	m.locked = 1
+	if (m.level != 0): task_mutex_level_hold(m)
+	if (thread_trace_off == 0): task_mutex_trace_locked(m)
 	return 1
 
 
 int task_mutex_lock_timeout(task_mutex* m, int timeout_ms):
+	# Leveled: the order is checked before the free test, so the wrong
+	# order traps whether or not this call would have parked.
+	if ((m.level != 0) && task_in_task()): lock_level_check(task_active_get().held_locks, m.level)
 	if (m.locked == 0):
 		m.locked = 1
+		if (m.level != 0): task_mutex_level_hold(m)
+		if (thread_trace_off == 0): task_mutex_trace_locked(m)
 		return 0
 	task* t = task_current()
 	int err = task_park_check(t)
@@ -50,8 +128,13 @@ int task_mutex_lock_timeout(task_mutex* m, int timeout_ms):
 		return err
 	task_waiter w
 	task_waiter_init(&w, t)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_mutex, cast(int, m))
 	int r = task_park_on(&m.waiters, &w, timeout_ms)
-	if (w.status == task_waiter_completed): return 0
+	if (w.status == task_waiter_completed):
+		# Handed over by the unlocking task: this task holds it now.
+		if (m.level != 0): task_mutex_level_hold(m)
+		if (thread_trace_off == 0): task_mutex_trace_locked(m)
+		return 0
 	return r
 
 
@@ -61,6 +144,8 @@ int task_mutex_lock(task_mutex* m):
 
 # Hand the lock to the longest waiter, or free it.
 void task_mutex_unlock(task_mutex* m):
+	if (m.level != 0): task_mutex_level_drop(m)
+	if (thread_trace_off == 0): task_mutex_trace_unlock(m)
 	task_waiter* w = task_wait_queue_first(&m.waiters)
 	if (cast(int, w) != 0):
 		task_waiter_fire(w, task_waiter_completed, 0)
@@ -86,6 +171,7 @@ void task_semaphore_free(task_semaphore* sem):
 	free(cast(void*, sem))
 
 
+@must_use("a permit is held only when this returns 1")
 int task_semaphore_try_acquire(task_semaphore* sem):
 	if (sem.permits > 0):
 		sem.permits = sem.permits - 1

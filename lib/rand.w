@@ -39,7 +39,7 @@ struct rand_state:
 
 # 0xffffffff as this target represents a masked 32-bit word (identity
 # mask on the 32-bit target, where h * h wraps to 0).
-int rand_mask32():
+int rand_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -55,6 +55,7 @@ int rand_mask31():
 # a fixed nonzero constant, 0x12345678, so rand_init(r, 0) is still
 # valid and deterministic (same fold constant as
 # libs/standard/distributed/prng.w's prng_new).
+@pure
 void rand_init(rand_state* r, int seed):
 	r.state = seed & rand_mask32()
 	if (r.state == 0): r.state = 305419896   # 0x12345678
@@ -64,6 +65,7 @@ void rand_init(rand_state* r, int seed):
 
 # Next value: uniform over [0, 2^31), non-negative and identical on
 # every target.
+@pure
 int rand_next31(rand_state* r):
 	int x = r.state
 	x = (x ^ (x << 13)) & rand_mask32()
@@ -73,7 +75,8 @@ int rand_next31(rand_state* r):
 	return x & rand_mask31()
 
 
-# Unbiased draw over [0, n): fatal assert if n is not positive.
+# Unbiased draw over [0, n). n must be positive (a 'requires' clause),
+# and the range is the function's 'ensures'.
 #
 # Plain "rand_next31(r) % n" is slightly biased whenever n does not
 # divide the 2^31-wide output range evenly, so this rejects draws that
@@ -84,8 +87,11 @@ int rand_next31(rand_state* r):
 # forming the literal 2^31 (bit 31 set would sign-extend differently on
 # a 32-bit host than a 64-bit one): 2^31 mod n == ((2^31 - 1) mod n + 1) mod n,
 # and 2^31 - 1 is rand_mask31(), safe to write directly.
+@pure
 int rand_below(rand_state* r, int n):
-	asserts(c"rand_below: n must be positive", n > 0)
+	requires n > 0
+	ensures result >= 0
+	ensures result < n
 	int rem = (rand_mask31() % n + 1) % n
 	while (1):
 		int v = rand_next31(r)
@@ -97,6 +103,7 @@ int rand_below(rand_state* r, int n):
 # always non-negative) times 2^-24, so every one of the 2^24 possible
 # outputs is exactly representable in a float32 mantissa and the
 # comparatively weak low bits of xorshift32 never enter the result.
+@pure
 float rand_float(rand_state* r):
 	int top24 = rand_next31(r) >> 7
 	return top24 * (1.0 / 16777216.0)
@@ -129,6 +136,7 @@ float rand_float(rand_state* r):
 # from lib/fmath's flog/fsqrt/fsin/fcos (each states its own measured
 # ulp bound in its header); rand_gaussian composes them but adds no
 # further error of its own.
+@pure
 float rand_gaussian(rand_state* r):
 	if (r.gaussian_has_cache):
 		r.gaussian_has_cache = 0
@@ -156,14 +164,15 @@ float rand_gaussian_scaled(rand_state* r, float mean, float stddev):
 
 # Python randrange(start, stop, step): a uniform pick from
 # start, start + step, start + 2*step, ... strictly short of stop (above
-# it for a negative step). Fatal assert when step is 0, when the range
-# is empty, or when it holds more than 2^31 - 1 values (the most
+# it for a negative step). step != 0 is a 'requires' clause; a fatal
+# assert fires when the range is empty, or when it holds more than 2^31 - 1 values (the most
 # rand_below can draw unbiased on every target). Plain
 # randrange(stop) is rand_range(r, 0, stop, 1). The span stop - start is
 # computed in the host word, so on the 32-bit target a span wider than
 # 2^31 - 1 wraps and is reported as empty rather than drawn from.
+@pure
 int rand_range(rand_state* r, int start, int stop, int step):
-	asserts(c"rand_range: step must be nonzero", step != 0)
+	requires step != 0
 	int width = stop - start
 	int n = 0
 	if (step > 0): n = (width + step - 1) / step
@@ -175,6 +184,7 @@ int rand_range(rand_state* r, int start, int stop, int step):
 
 # Uniform float in [a, b) (Python uniform(a, b); like Python, rounding
 # can land exactly on b, and a > b draws from (b, a]).
+@pure
 float rand_uniform(rand_state* r, float a, float b):
 	return a + (b - a) * rand_float(r)
 
@@ -182,10 +192,11 @@ float rand_uniform(rand_state* r, float a, float b):
 # Exponential distribution with rate lambd (mean 1 / lambd), Python
 # expovariate: -ln(1 - u) / lambd with u = rand_float(r). 1 - u is
 # exactly representable and lies in (0, 1], so flog never sees 0. A
-# negative lambd yields values in (-inf, 0], as in Python. Fatal assert
-# when lambd is 0.
+# negative lambd yields values in (-inf, 0], as in Python. lambd != 0 is
+# a 'requires' clause.
+@pure
 float rand_expovariate(rand_state* r, float lambd):
-	asserts(c"rand_expovariate: lambd must be nonzero", lambd != 0.0)
+	requires lambd != 0.0
 	float one = 1.0
 	float u = one - rand_float(r)
 	return (0.0 - flog(u)) / lambd
@@ -195,6 +206,7 @@ float rand_expovariate(rand_state* r, float lambd):
 # orderings is equally likely because each swap index comes from the
 # unbiased rand_below. n <= 1 leaves values untouched. Works for any
 # word-sized element (ints or pointers stored as int).
+@pure
 void rand_shuffle(rand_state* r, int* values, int n):
 	int i = n - 1
 	while (i > 0):

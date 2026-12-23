@@ -1,15 +1,16 @@
 # wbuild: x64
-# wbuild: step="bin/wv2 --no-narrow-regs tests/narrow_regs_test.w -o bin/narrow_regs_nonarrow_test"
+# wbuild: flags=--overflow=wrap
+# wbuild: step="bin/wv2 --no-narrow-regs --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_nonarrow_test"
 # wbuild: step="bin/narrow_regs_nonarrow_test" expect_stdout="narrow_regs_test passed"
-# wbuild: step="bin/wv2 x64 --no-narrow-regs tests/narrow_regs_test.w -o bin/narrow_regs_nonarrow_64_test"
+# wbuild: step="bin/wv2 x64 --no-narrow-regs --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_nonarrow_64_test"
 # wbuild: step="bin/narrow_regs_nonarrow_64_test" expect_stdout="narrow_regs_test passed"
-# wbuild: step="bin/wv2 --no-regs tests/narrow_regs_test.w -o bin/narrow_regs_noregs_test"
+# wbuild: step="bin/wv2 --no-regs --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_noregs_test"
 # wbuild: step="bin/narrow_regs_noregs_test" expect_stdout="narrow_regs_test passed"
-# wbuild: step="bin/wv2 x64 --no-regs tests/narrow_regs_test.w -o bin/narrow_regs_noregs_64_test"
+# wbuild: step="bin/wv2 x64 --no-regs --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_noregs_64_test"
 # wbuild: step="bin/narrow_regs_noregs_64_test" expect_stdout="narrow_regs_test passed"
-# wbuild: step="bin/wv2 --inline tests/narrow_regs_test.w -o bin/narrow_regs_inline_test"
+# wbuild: step="bin/wv2 --inline --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_inline_test"
 # wbuild: step="bin/narrow_regs_inline_test" expect_stdout="narrow_regs_test passed"
-# wbuild: step="bin/wv2 x64 --inline tests/narrow_regs_test.w -o bin/narrow_regs_inline_64_test"
+# wbuild: step="bin/wv2 x64 --inline --overflow=wrap tests/narrow_regs_test.w -o bin/narrow_regs_inline_64_test"
 # wbuild: step="bin/narrow_regs_inline_64_test" expect_stdout="narrow_regs_test passed"
 # Narrow integer promotion (unit A8, docs/projects/codegen_gap_plan.md
 # §2.7; compiler/regalloc_scan.w's regalloc_type_ok and
@@ -31,13 +32,14 @@
 # is built at run time), so the same assertions hold on x86, where the
 # wider context is the 32-bit word, and on x64. The twins build the
 # test with --no-narrow-regs, --no-regs and --inline; regalloc_diff_test
-# sweeps the whole suite the same way.
+# sweeps the whole suite the same way. The subject is the wrap-around
+# of narrow locals, so every build of the file names --overflow=wrap.
 import lib.lib
 import lib.assert
 
 
 # 2^32 - 1 as a word: 4294967295 on x64, -1 on x86 (the product wraps).
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

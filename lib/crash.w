@@ -103,6 +103,7 @@ import lib.signal
 import lib.stack_trace
 import lib.crash_dump
 import lib.env
+import lib.exit_hook
 import debugger.sigcontext
 
 
@@ -240,6 +241,7 @@ void crash_report(int sig, int context):
 	st_write_cstr(c"terminating with the default action for signal ")
 	st_write_dec(sig)
 	st_write_cstr(c" (core dump per RLIMIT_CORE)\n")
+	exit_hook_run(sig)
 	# Returning re-executes the faulting instruction with the default
 	# disposition restored: the process dies of the original signal.
 

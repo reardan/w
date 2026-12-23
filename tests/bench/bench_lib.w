@@ -22,7 +22,7 @@ import lib.lib
 # 0xffffffff built at run time: the literal would sign-extend to -1 on
 # every target (CLAUDE.md). On the 32-bit target this IS -1, so masking
 # with it is a no-op there, which is exactly right.
-int bench_mask32():
+int bench_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

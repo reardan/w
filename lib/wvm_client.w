@@ -123,6 +123,7 @@ int wvm_client_ready(json_value* result):
 	return state != 0 && state.type == json_type_string() && strcmp(state.string_value, c"ready") == 0
 
 
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int wvm_client_open(char* socket_path, json_value* config, int timeout_ms):
 	if (timeout_ms < 1 || timeout_ms > 600000): return 0
 	int deadline = process_monotonic_ms() + timeout_ms

@@ -306,6 +306,8 @@ void test_indirect_candidates_exclude_self_target_dead():
 	swim_free(s)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_suspect_deadline_across_32bit_wrap():
 	swim* s = swim_new(1, 500, 3)
 	swim_join(s, 2, 0)

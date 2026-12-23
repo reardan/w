@@ -590,7 +590,7 @@ char* data_sankey_stress_source():
 	int attempts = 0
 	while (flows < 256 && attempts < 100000):
 		attempts = attempts + 1
-		seed = (seed * 1103515245 + 12345) & 2147483647
+		seed = wrap_add(wrap_mul(seed, 1103515245), 12345) & 2147483647
 		int from_layer = 0
 		int to_layer = 0
 		int from_index = 0

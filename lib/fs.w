@@ -75,6 +75,7 @@ const int FS_DEFAULT_MODE = 420
 /* Opening */
 
 # openat(2): returns the descriptor, or -1 with r describing the error.
+@must_use("the descriptor is -1 on failure, and the caller closes it")
 int fs_openat(int dirfd, char* path, int flags, int mode, io_result* r):
 	int fd = fs_native_openat(dirfd, path, flags, mode)
 	io_result_from_syscall(r, fd)
@@ -83,6 +84,7 @@ int fs_openat(int dirfd, char* path, int flags, int mode, io_result* r):
 	return fd
 
 
+@must_use("the descriptor is -1 on failure, and the caller closes it")
 int fs_open(char* path, int flags, int mode, io_result* r):
 	return fs_openat(FS_AT_FDCWD, path, flags, mode, r)
 
@@ -103,7 +105,7 @@ int fs_result_exists(io_result* r):
 
 # Validates a positional request: a non-negative offset and length whose
 # sum fits a word. Returns IO_OK or fills r with EINVAL.
-int fs_check_range(int offset, int length, io_result* r):
+int fs_check_range(int offset, int length, io_result* r): # overflow: wrap (the wrapped sum is the test)
 	if ((offset < 0) || (length < 0)): return io_result_set(r, 0, IO_IO_ERROR, FS_EINVAL)
 	# Both are non-negative, so a wrapped sum is negative.
 	if ((offset + length) < 0): return io_result_set(r, 0, IO_IO_ERROR, FS_EINVAL)

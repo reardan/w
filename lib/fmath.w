@@ -22,7 +22,7 @@ int float_bits(float f):
 float float_from_bits(int bits):
 	float f
 	int32* p = cast(int32*, &f)
-	*p = bits
+	*p = cast(int32, bits)
 	return f
 
 

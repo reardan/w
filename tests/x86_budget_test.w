@@ -270,6 +270,8 @@ int budget_inline_sites(int n):
 
 
 # --- heavy expressions: the operator pressure keeps the parks ------------------
+# wraps: masked 31-bit mixing: the sums pass a 32-bit word before the mask
+@wrapping
 int budget_pressure(int n):
 	int i = 0
 	int x = 3

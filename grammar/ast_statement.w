@@ -322,6 +322,47 @@ void ast_statement_guard(int target, int outer_condition, int on_true):
 	emit_guard_ast_branch(node)
 
 
+# A contract clause's condition (grammar/contract.w, K1): the tree is
+# built and lowered in place, like a deferred expression's, with no
+# walk, then the branch to target is taken when the clause holds.
+# Returns the promoted type, -1 for a condition chain, -2 when the
+# streaming grammar is the front end.
+int ast_contract_guard(int target):
+	if (ast_expressions_mode < 2): return -2
+	statement_ast local_node
+	statement_ast* node = cast(statement_ast*, retained_parse_record(&local_node, sizeof(statement_ast)))
+	node.kind = ast_stmt_guard
+	node.source_file = file
+	node.line = diag_token_line
+	node.column = diag_token_column
+	node.start_offset = token_start_offset
+	node.target = target
+	node.branch_nonzero = 1
+	node.expression_tree = 0
+	node.expression_root = -1
+	increment_statement_context = 0
+	expression_lhs_readonly = 0
+	expression_ast tree
+	int type = -1
+	int root = ast_expression_prepare_at(&tree, token_start_offset, 1)
+	if (root < 0):
+		cond_discard_arm()
+		type = expression()
+		cond_discard_clear()
+		node.end_offset = token_start_offset
+	else:
+		node.expression_tree = &tree
+		node.expression_root = root
+		node.end_offset = tree.end_offset
+		emit_statement_ast_expression(node)
+		ast_statement_finish_expression(node)
+		type = node.expression_type
+	if (cond_pending): type = -1
+	else: type = promote(type)
+	cond_branch_consume(target, 1)
+	return type
+
+
 # S2.2c: control headers (switch here, for loops in grammar/ast_loop.w)
 # under a walk. A header is parsed before its code is emitted: each
 # emission step is recorded as a phase of the statement's walk and emitted
@@ -585,11 +626,15 @@ int ast_statement_block():
 	if ((walk < 0) && (kind == ast_stmt_indent_block)): print_int_v1(c"starting stack_pos: ", stack_pos)
 	node.function_body = defer_function_body_pending
 	defer_function_body_pending = 0
+	int contract_body = contract_body_pending
+	contract_body_pending = 0
 	if (walk >= 0): retained_walk_drain(walk)
 	# Fall-through bookkeeping mirrors statement_impl's block loops
 	# (grammar/statement.w, grammar/type_check.w)
 	int terminates = 0
 	if (kind == ast_stmt_brace_block):
+		# K1: the clause lines at the head of a function's body
+		if (contract_body): contract_body = contract_body_begin(-1)
 		int after_jump = 0
 		while (accept(c"}") == 0):
 			lint_unreachable_check(after_jump)
@@ -601,9 +646,13 @@ int ast_statement_block():
 		int same_line = 0
 		if (token_newline == 0):
 			same_line = 1
+			if (contract_body): contract_body = contract_body_begin(-2)
 			if (token[0] != 0):
 				statement()
 				terminates = flow_terminates
+		else if (contract_body):
+			if (start_tab_level > block_tab_level): contract_body = contract_body_begin(start_tab_level)
+			else: contract_body = 0
 		if ((same_line == 0) && (start_tab_level > block_tab_level)):
 			int after_jump = 0
 			while (start_tab_level <= tab_level):
@@ -613,9 +662,11 @@ int ast_statement_block():
 				after_jump = lint_last_stmt_jumps
 				if (flow_terminates): terminates = 1
 	node.end_offset = token_start_offset
+	node.ensures_fallthrough = contract_body && (terminates == 0)
 	if (walk >= 0):
 		retained_walk_phase(walk, ast_walk_block_deferred)
 		retained_walk_drain(walk)
+		if (contract_body): contract_body_end()
 		lint_scope_exit(node.binding)
 		table_pos = node.binding
 		ast_body_set_depth(node.stack_depth)
@@ -624,6 +675,7 @@ int ast_statement_block():
 		flow_terminates = terminates
 		return 1
 	emit_block_ast_deferred(node)
+	if (contract_body): contract_body_end()
 	lint_scope_exit(node.binding)
 	dwarf_block_end()
 	table_pos = node.binding

@@ -11,10 +11,14 @@ Imported explicitly by consumers — this file is not in the seed's
 import closure, so it is free to use the bit intrinsics and 0b binary
 literals.
 
-The word-wise combiners (and/or/xor/andnot) require both operands to
-have the same size. serialize writes 4 bytes of little-endian bit
-count followed by each word as 4 little-endian bytes; deserialize
-reconstructs an equal bitset from that buffer.
+Preconditions are 'requires' clauses (docs/projects/contracts.md): a
+bit index must be in [0, size), and the word-wise combiners
+(and/or/xor/andnot) require both operands to have the same size. Apart
+from construction and bitset_free every function is @pure.
+
+serialize writes 4 bytes of little-endian bit count followed by each
+word as 4 little-endian bytes; deserialize reconstructs an equal bitset
+from that buffer.
 */
 import lib.lib
 import lib.assert
@@ -27,13 +31,16 @@ struct bitset:
 
 
 # 0xffffffff as this target represents a masked 32-bit word
-int bitset_mask32():
+int bitset_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
 
+@no_io
+@must_use("the result is the only pointer to the allocation")
 bitset* bitset_new(int size):
-	assert1(size >= 0)
+	requires size >= 0
+	ensures result.size == size
 	bitset* b = new bitset()
 	b.size = size
 	b.words = (size + 31) >> 5
@@ -47,38 +54,44 @@ bitset* bitset_new(int size):
 	return b
 
 
+@no_io
 void bitset_free(bitset* b):
 	free(b.data)
 	free(b)
 
 
+@pure
 void bitset_set(bitset* b, int index):
-	assert1(index >= 0)
-	assert1(index < b.size)
+	requires index >= 0
+	requires index < b.size
 	b.data[index >> 5] = b.data[index >> 5] | (1 << (index & 31))
 
 
+@pure
 void bitset_clear(bitset* b, int index):
-	assert1(index >= 0)
-	assert1(index < b.size)
+	requires index >= 0
+	requires index < b.size
 	b.data[index >> 5] = b.data[index >> 5] & ((1 << (index & 31)) ^ bitset_mask32())
 
 
+@pure
 void bitset_toggle(bitset* b, int index):
-	assert1(index >= 0)
-	assert1(index < b.size)
+	requires index >= 0
+	requires index < b.size
 	b.data[index >> 5] = b.data[index >> 5] ^ (1 << (index & 31))
 
 
+@pure
 int bitset_get(bitset* b, int index):
-	assert1(index >= 0)
-	assert1(index < b.size)
+	requires index >= 0
+	requires index < b.size
 	return shr(b.data[index >> 5], index & 31) & 1
 
 
 # b = b & other, word-wise
+@pure
 void bitset_and(bitset* b, bitset* other):
-	assert1(b.size == other.size)
+	requires b.size == other.size
 	int i = 0
 	while (i < b.words):
 		b.data[i] = b.data[i] & other.data[i]
@@ -86,8 +99,9 @@ void bitset_and(bitset* b, bitset* other):
 
 
 # b = b | other, word-wise
+@pure
 void bitset_or(bitset* b, bitset* other):
-	assert1(b.size == other.size)
+	requires b.size == other.size
 	int i = 0
 	while (i < b.words):
 		b.data[i] = b.data[i] | other.data[i]
@@ -95,8 +109,9 @@ void bitset_or(bitset* b, bitset* other):
 
 
 # b = b ^ other, word-wise
+@pure
 void bitset_xor(bitset* b, bitset* other):
-	assert1(b.size == other.size)
+	requires b.size == other.size
 	int i = 0
 	while (i < b.words):
 		b.data[i] = b.data[i] ^ other.data[i]
@@ -104,8 +119,9 @@ void bitset_xor(bitset* b, bitset* other):
 
 
 # b = b & ~other, word-wise: clears every bit that is set in other
+@pure
 void bitset_andnot(bitset* b, bitset* other):
-	assert1(b.size == other.size)
+	requires b.size == other.size
 	int i = 0
 	while (i < b.words):
 		b.data[i] = b.data[i] & (other.data[i] ^ bitset_mask32())
@@ -113,7 +129,10 @@ void bitset_andnot(bitset* b, bitset* other):
 
 
 # Number of set bits
+@pure
 int bitset_count(bitset* b):
+	ensures result >= 0
+	ensures result <= b.words * 32
 	int total = 0
 	int i = 0
 	while (i < b.words):
@@ -128,7 +147,9 @@ int bitset_count(bitset* b):
 #   while (i >= 0):
 #       ...
 #       i = bitset_next_set_bit(b, i + 1)
+@pure
 int bitset_next_set_bit(bitset* b, int from):
+	ensures result >= -1
 	if (from < 0): from = 0
 	int w = from >> 5
 	int bit = from & 31
@@ -154,10 +175,12 @@ int bitset_read_le32(char* p):
 
 
 # Bytes bitset_serialize writes for b: 4 for the bit count plus 4 per word
+@pure
 int bitset_serialized_size(bitset* b):
 	return 4 + b.words * 4
 
 
+@pure
 void bitset_serialize(bitset* b, char* buffer):
 	bitset_put_le32(buffer, b.size)
 	int i = 0
@@ -166,6 +189,7 @@ void bitset_serialize(bitset* b, char* buffer):
 		i = i + 1
 
 
+@no_io
 bitset* bitset_deserialize(char* buffer):
 	int size = bitset_read_le32(buffer)
 	assert1(size >= 0)

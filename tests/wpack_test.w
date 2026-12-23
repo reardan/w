@@ -150,6 +150,6 @@ void test_wpack_reject_bad_length():
 void test_wpack_reject_corrupt_payload():
 	wpack_blob* c = wpack_sample_container()
 	# Flip a byte inside the zlib stream (past the 24-byte header).
-	c.data[WPACK_HEADER_SIZE + 3] = c.data[WPACK_HEADER_SIZE + 3] ^ 0xff
+	c.data[WPACK_HEADER_SIZE + 3] = cast(char, c.data[WPACK_HEADER_SIZE + 3] ^ 0xff)
 	wpack_expect_error(c, WPACK_ERR_BAD_PAYLOAD_CRC)
 	wpack_blob_free(c)

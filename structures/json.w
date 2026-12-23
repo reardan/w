@@ -504,7 +504,7 @@ json_value* json_parse_number(json_parser* p):
 		# which therefore stops exactly at p.index.
 		float m
 		int32* m_bits = cast(int32*, &m)
-		*m_bits = json_parse_float_bits(p.input + start, 32)
+		*m_bits = cast(int32, json_parse_float_bits(p.input + start, 32))
 		json_value* result = json_float(m)
 		if (__word_size__ == 8):
 			result.float64_bits = json_parse_float_bits(p.input + start, 64)

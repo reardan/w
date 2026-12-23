@@ -62,7 +62,10 @@ void emit_statement_ast_expression(statement_ast* node):
 	if (node.expression_root < 0): return
 	# A guard's condition is in discard position (grammar/cond_branch.w)
 	if ((node.kind == ast_stmt_guard) && cond_branch_on()): ast_cond_discard = 1
+	int discard_start = codepos
+	expression_is_assignment = 0
 	node.expression_type = emit_prepared_expression_ast(node.expression_tree, node.expression_root)
+	if (node.kind == ast_stmt_expression): lint_unused_result_check(discard_start, node.line, node.column)
 	statement_ast_discarded_read(node, node.expression_tree, node.expression_root)
 
 
@@ -98,6 +101,9 @@ void emit_statement_ast_exit(statement_ast* node):
 	else:
 		for_cleanup_emit_returning()
 		defer_emit_returning()
+		# K1: 'ensures' sees the state the deferred statements left,
+		# before the owners it may read are dropped
+		contract_ensures_emit()
 		safe_owner_cleanup_returning()
 		be_return(stack_pos)
 
@@ -123,10 +129,13 @@ void emit_statement_ast_walk(retained_statement_walk* walk, int phase):
 	statement_ast* node = walk.statement
 	if (phase == ast_walk_simple): emit_simple_statement_ast(node)
 	else if (phase == ast_walk_expression):
+		int discard_start = codepos
+		expression_is_assignment = 0
 		int root = retained_walk_lower_expression(walk)
 		node.expression_tree = walk.tree
 		expression_lhs_readonly = walk.tree.readonly
 		node.expression_type = walk.tree.result_type[root]
+		if (node.kind == ast_stmt_expression): lint_unused_result_check(discard_start, node.line, node.column)
 		statement_ast_discarded_read(node, walk.tree, root)
 	else if (phase == ast_walk_expression_end): emit_statement_ast_expression_end(node)
 	else if (phase == ast_walk_value): emit_statement_ast_value(node)
@@ -409,6 +418,7 @@ void emit_if_ast_end(statement_ast* node):
 
 void emit_block_ast_deferred(statement_ast* node):
 	defer_emit_block(node.scope_node, node.function_body)
+	if (node.ensures_fallthrough): contract_ensures_emit()
 	safe_owner_cleanup(node.binding, node.stack_depth, 0)
 	if (node.function_body): safe_owner_cleanup(0, stack_pos, 1)
 

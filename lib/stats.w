@@ -9,8 +9,10 @@ and lib/math.w already owns min/max/abs. Float helpers (fsqrt, fabs,
 bit casts) come from lib.fmath.
 
 Domain errors (empty input, count <= ddof, quantile outside [0, 1]) are
-fatal asserts, matching the __w_list_min precedent: a silent 0.0 would be
-indistinguishable from a real result. NaN inputs are garbage-in/
+preconditions, written as 'requires' clauses (docs/projects/contracts.md)
+and fatal like the __w_list_min precedent: a silent 0.0 would be
+indistinguishable from a real result. Everything except the functions
+that build a list or a map is @pure. NaN inputs are garbage-in/
 garbage-out — NaN relationals evaluate false in every direction on both
 targets, so a NaN never replaces a running min/max and sorts to an
 arbitrary position; callers can pre-filter with fis_nan from lib.fmath.
@@ -37,6 +39,7 @@ struct stats_acc:
 
 # Zero every field; doubles as the reset. Works on stack values:
 # stats_acc a, then a.init().
+@pure
 void stats_acc_init(stats_acc* a):
 	a.count = 0
 	a.mean = 0.0
@@ -47,6 +50,7 @@ void stats_acc_init(stats_acc* a):
 
 # Welford single-pass update: numerically stable running mean and sum of
 # squared deviations (m2), with min/max tracked alongside.
+@pure
 void stats_acc_add(stats_acc* a, float x):
 	if (a.count == 0):
 		a.min = x
@@ -64,6 +68,7 @@ void stats_acc_add(stats_acc* a, float x):
 # Chan parallel combine of b into a (b is unchanged): accumulators built
 # over chunks of a stream merge into the same result as one pass over
 # the whole stream.
+@pure
 void stats_acc_merge(stats_acc* a, stats_acc* b):
 	if (b.count == 0): return
 	if (a.count == 0):
@@ -86,14 +91,16 @@ void stats_acc_merge(stats_acc* a, stats_acc* b):
 
 # Population (ddof = 0) or sample (ddof = 1) variance of the samples
 # added so far; the roundoff clamp keeps tiny negative m2 out.
+@pure
 float stats_acc_variance(stats_acc* a, int ddof = 0):
-	asserts(c"stats: variance requires count > ddof", a.count > ddof)
+	requires a.count > ddof
 	float denom = a.count - ddof
 	float v = a.m2 / denom
 	if (v < 0.0): return 0.0
 	return v
 
 
+@pure
 float stats_acc_stddev(stats_acc* a, int ddof = 0):
 	return fsqrt(stats_acc_variance(a, ddof))
 
@@ -102,6 +109,7 @@ float stats_acc_stddev(stats_acc* a, int ddof = 0):
 # where the next element outweighs the running total). The built-in
 # l.sum() rejects float elements, and a plain loop loses low-order bits
 # once the total outgrows the addends. The empty list sums to 0.0.
+@pure
 float stats_sum(list[float] xs):
 	float total = 0.0
 	float comp = 0.0
@@ -114,14 +122,16 @@ float stats_sum(list[float] xs):
 	return total + comp
 
 
+@pure
 float stats_mean(list[float] xs):
-	asserts(c"stats: mean of empty list", xs.length > 0)
+	requires xs.length > 0
 	float n = xs.length
 	return stats_sum(xs) / n
 
 
+@pure
 float stats_min(list[float] xs):
-	asserts(c"stats: min of empty list", xs.length > 0)
+	requires xs.length > 0
 	float best = xs[0]
 	int i = 1
 	while (i < xs.length):
@@ -130,8 +140,9 @@ float stats_min(list[float] xs):
 	return best
 
 
+@pure
 float stats_max(list[float] xs):
-	asserts(c"stats: max of empty list", xs.length > 0)
+	requires xs.length > 0
 	float best = xs[0]
 	int i = 1
 	while (i < xs.length):
@@ -144,8 +155,9 @@ float stats_max(list[float] xs):
 # of squared deviations minus the compensation term. Immune to the
 # catastrophic cancellation of the naive E[x^2] - mean^2 formula on
 # offset data; the clamp absorbs roundoff driving the result negative.
+@pure
 float stats_variance(list[float] xs, int ddof = 0):
-	asserts(c"stats: variance requires length > ddof", xs.length > ddof)
+	requires xs.length > ddof
 	float m = stats_mean(xs)
 	float s2 = 0.0
 	float comp = 0.0
@@ -160,6 +172,7 @@ float stats_variance(list[float] xs, int ddof = 0):
 	return v
 
 
+@pure
 float stats_stddev(list[float] xs, int ddof = 0):
 	return fsqrt(stats_variance(xs, ddof))
 
@@ -184,6 +197,7 @@ void stats_sift_down(list[float] xs, int start, int n):
 # The built-in l.sort() rejects float elements, and the __w_list_*
 # insertion sorts are O(n^2). Termination depends only on index
 # arithmetic, so incoherent NaN comparisons cannot hang it.
+@pure
 void stats_sort(list[float] xs):
 	int n = xs.length
 	int start = n / 2 - 1
@@ -201,7 +215,9 @@ void stats_sort(list[float] xs):
 
 # Ascending copy; xs is untouched. The caller owns the result (free with
 # list_free[float] from lib.container).
+@no_io
 list[float] stats_sorted(list[float] xs):
+	ensures result.length == xs.length
 	list[float] out = new list[float]
 	int i = 0
 	while (i < xs.length):
@@ -214,9 +230,11 @@ list[float] stats_sorted(list[float] xs):
 # Hyndman-Fan type 7 quantile (the numpy/Python default) over an already
 # sorted list: h = q * (n - 1), linear interpolation between the
 # neighbors of h. Truncation is floor here because h >= 0.
+@pure
 float stats_quantile_sorted(list[float] xs, float q):
-	asserts(c"stats: quantile of empty list", xs.length > 0)
-	asserts(c"stats: quantile q outside [0, 1]", (q >= 0.0) & (q <= 1.0))
+	requires xs.length > 0
+	requires q >= 0.0
+	requires q <= 1.0
 	float nm1 = xs.length - 1
 	float h = q * nm1
 	int lo = h
@@ -246,7 +264,7 @@ float stats_median(list[float] xs):
 # ties to the smallest value (floats stay out of maps because map keys
 # compare by raw bits).
 int stats_mode_int(list[int] xs):
-	asserts(c"stats: mode of empty list", xs.length > 0)
+	requires xs.length > 0
 	map[int, int] counts = new map[int, int]
 	int i = 0
 	while (i < xs.length):
@@ -267,7 +285,7 @@ int stats_mode_int(list[int] xs):
 # strictly longer one). Grouping is float equality on sorted neighbors,
 # which keeps float map keys (raw-bit compared) out of the picture.
 float stats_mode(list[float] xs):
-	asserts(c"stats: mode of empty list", xs.length > 0)
+	requires xs.length > 0
 	list[float] tmp = stats_sorted(xs)
 	float best = tmp[0]
 	int best_run = 1

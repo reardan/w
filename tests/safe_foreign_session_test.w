@@ -42,6 +42,14 @@ char* foreign_session_build(int debugger):
 	return binary
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): four tests drive the REPL, and under isolation each would
+# build it again in its own process. The debugger has one user, which
+# builds it itself.
+void testing_file_setup():
+	foreign_session_build(0)
+
+
 char* foreign_session_import():
 	char* source = file_read_text(c"tests/safe_foreign_contract_module.w")
 	assert1(source != 0)

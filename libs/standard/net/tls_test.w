@@ -177,7 +177,7 @@ char* tlst_build_server_bytes(int tamper_off, int tamper_val, int ct_tamper_off,
 	tlst_keys_from_secret(rfc_shts_hex(), key, iv)
 	int frec_len = 0
 	char* frec = tlst_enc_record(key, iv, 0, 0, flight, flen, 22, &frec_len)
-	if (ct_tamper_off >= 0): frec[ct_tamper_off] = frec[ct_tamper_off] ^ 0xff
+	if (ct_tamper_off >= 0): frec[ct_tamper_off] = cast(char, frec[ct_tamper_off] ^ 0xff)
 
 	int total = 0
 	char* out = tlst_concat(sh_rec, sh_rec_len, frec, frec_len, &total)

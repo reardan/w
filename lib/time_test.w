@@ -227,3 +227,26 @@ void test_time_now_parts_is_monotone_enough():
 	assert_equal(1, lo2 - lo1 <= 1)
 	# Well past 2001-09-09 (1e9 s): rules out a zeroed or garbage timespec.
 	assert_equal(1, lo1 > 1000000000)
+
+
+# time_utc_from_unix states 'requires timestamp >= 0' (lib/time.w).
+int time_bad_timestamp
+
+
+void time_utc_before_the_epoch():
+	date_time dt
+	time_utc_from_unix(time_bad_timestamp, &dt)
+
+
+void test_negative_timestamp_fails_its_contract():
+	time_bad_timestamp = 0 - 1
+	expect_trap(time_utc_before_the_epoch, c"requires failed: timestamp >= 0\n  in time_utc_from_unix (")
+
+
+void test_calendar_range_promises_hold():
+	for month in range(1, 13):
+		int days = time_days_in_month(2024, month)
+		assert1((days >= 28) && (days <= 31))
+	assert_equal(4, time_weekday_from_days(0))
+	assert_equal(3, time_weekday_from_days(0 - 1))
+	assert_equal(0 - 1, time_month_from_abbrev(c"xyz"))

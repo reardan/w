@@ -44,6 +44,14 @@ void analysis_capture(analysis_state* state):
 	state.defer_function_body_pending = defer_function_body_pending
 	state.target_isa = target_isa
 	state.bounds_mode = bounds_mode
+	state.div_check_mode = div_check_mode
+	state.contract_clauses = contract_count()
+	state.contract_frames = contract_frame_count()
+	state.contract_base = contract_base
+	state.contract_scope = contract_scope
+	state.contract_function = contract_function
+	state.contract_body_pending = contract_body_pending
+	state.overflow_mode = overflow_mode
 	state.in_generator_body = in_generator_body
 	state.in_gpu_for_body = in_gpu_for_body
 	state.device_symbol_base = device_symbol_base
@@ -114,6 +122,11 @@ void analysis_restore(analysis_state* state):
 	defer_function_body_pending = state.defer_function_body_pending
 	target_isa = state.target_isa
 	bounds_mode = state.bounds_mode
+	div_check_mode = state.div_check_mode
+	contract_truncate(state.contract_clauses, state.contract_frames, state.contract_base, state.contract_scope, state.contract_function)
+	contract_body_pending = state.contract_body_pending
+	sym_hide_to = 0
+	overflow_mode = state.overflow_mode
 	in_generator_body = state.in_generator_body
 	in_gpu_for_body = state.in_gpu_for_body
 	device_symbol_base = state.device_symbol_base
@@ -139,3 +152,5 @@ void analysis_restore(analysis_state* state):
 void analysis_statement_failed():
 	flow_terminates = 1
 	lint_last_stmt_jumps = 0
+	lint_discard_line = 0
+	lint_value_line = 0

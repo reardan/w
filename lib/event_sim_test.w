@@ -191,7 +191,7 @@ int sim_test_scenario(int seed):
 	log.stop_after = 30
 	assert_equal(0, event_loop_run(loop))
 	int h = 0
-	for i in range(log.ids.length): h = (h * 31 + log.ids[i] * 7 + log.times[i]) & prng_mask31()
+	for i in range(log.ids.length): h = wrap_add(wrap_add(wrap_mul(h, 31), log.ids[i] * 7), log.times[i]) & prng_mask31()
 	prng_free(rng)
 	sim_test_log_free(log)
 	event_loop_free(loop)

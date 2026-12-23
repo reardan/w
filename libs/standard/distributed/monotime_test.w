@@ -23,6 +23,8 @@ void test_deadlines():
 	assert_equal(0, mono_remaining_ms(now + 300, deadline))
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_delta_across_the_32bit_wrap():
 	# On the x86 target monotonic_ms wraps a 32-bit int (~24.8 days).
 	# Build a timestamp just below the wrap point at runtime (no bit-31
@@ -38,6 +40,8 @@ void test_delta_across_the_32bit_wrap():
 	assert_equal(0, mono_before(now, then))
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_deadline_across_the_32bit_wrap():
 	int q = 1 << 30
 	int now = q + q - 5                    # 2^31 - 5

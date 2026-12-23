@@ -29,6 +29,7 @@ char* substring(char* s, int start, int end):
 
 # First index where needle appears in s, or -1. An empty needle
 # matches at 0.
+@pure
 int index_of(char* s, char* needle):
 	int i = 0
 	while (s[i] != 0):
@@ -42,6 +43,7 @@ int index_of(char* s, char* needle):
 
 
 # grep -qF: 1 when needle occurs in s (a null s contains nothing).
+@pure
 int contains(char* s, char* needle):
 	return (s != 0) && (index_of(s, needle) >= 0)
 
@@ -127,6 +129,7 @@ char* replace(char* s, char* needle, char* replacement):
 # names with byte-sized char in and out. ASCII semantics only: bytes of
 # a multi-byte UTF-8 sequence are never ASCII, so they test false and
 # map to themselves. Predicates return 1 or 0.
+@pure
 int isdigit(char c):
 	return (c >= '0') & (c <= '9')
 
@@ -139,6 +142,7 @@ int islower(char c):
 	return (c >= 'a') & (c <= 'z')
 
 
+@pure
 int isalpha(char c):
 	return isupper(c) | islower(c)
 
@@ -148,6 +152,7 @@ int isalnum(char c):
 
 
 # Space, tab, newline, vertical tab, form feed, carriage return.
+@pure
 int isspace(char c):
 	if (c == ' '): return 1
 	return (c >= 9) & (c <= 13)
@@ -295,6 +300,7 @@ char* rstrip(char* s, char* chars = 0):
 
 # Last index where needle appears in s, or -1. An empty needle matches
 # at strlen(s), like Python's s.rfind("").
+@pure
 int rindex_of(char* s, char* needle):
 	int length = strlen(s)
 	int needle_length = strlen(needle)
@@ -325,6 +331,7 @@ int starts_with_at(char* s, char* prefix, int start):
 # Python's s.count(needle): non-overlapping occurrences, scanning left
 # to right. An empty needle counts the gaps between code points
 # (code points + 1), as Python does.
+@pure
 int count(char* s, char* needle):
 	if (needle[0] == 0): return str_codepoints(s) + 1
 	int needle_length = strlen(needle)
@@ -497,6 +504,7 @@ list[char*] splitlines(char* s, int keepends = 0):
 
 # Python's s.isascii(): 1 when every byte is below 0x80 (an empty string
 # is ASCII).
+@pure
 int is_ascii(char* s):
 	int i = 0
 	while (s[i] != 0):

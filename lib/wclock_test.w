@@ -183,3 +183,24 @@ void test_custom_clock():
 	assert_equal(42, t.sec)
 	wclock_free(c)
 	free(base)
+
+
+# The virtual-clock controls state their preconditions as 'requires'
+# clauses (lib/wclock.w).
+int wclock_bad_step
+
+
+void wclock_advance_backwards():
+	wclock* c = wclock_virtual_new(0)
+	wclock_virtual_advance_ms(c, wclock_bad_step)
+
+
+void wclock_advance_a_real_clock():
+	wclock* c = wclock_real_new()
+	wclock_virtual_advance_ns(c, 1)
+
+
+void test_virtual_clock_preconditions_are_contracts():
+	wclock_bad_step = 0 - 5
+	expect_trap(wclock_advance_backwards, c"requires failed: ms >= 0\n  in wclock_virtual_advance_ms (")
+	expect_trap(wclock_advance_a_real_clock, c"requires failed: c.is_virtual\n  in wclock_virtual_advance_ns (")

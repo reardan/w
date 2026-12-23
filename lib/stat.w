@@ -142,6 +142,7 @@ char* file_mode_octal(int mode):
 
 # Parse an octal mode string like "644" or "0644". Returns the value,
 # or -1 for an empty string or any non-octal digit.
+@must_use("a negative value means the text is not an octal mode")
 int file_mode_parse_octal(char* s):
 	if (s == 0): return -1
 	if (s[0] == 0): return -1
@@ -164,6 +165,7 @@ char* file_type_name(file_stat* st):
 	return c"other"
 
 
+@must_use("a negative value is the only sign that the mode was not set")
 int file_chmod(char* path, int mode):
 	return chmod(path, mode)
 

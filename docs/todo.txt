@@ -15,6 +15,85 @@ current state:
 			github releases:
 				tag-triggered workflow publishes verified binaries for every
 				target; bootstrap seeds download per the sha256 pins in ./SEEDS
+			rattle gap plan, wave 1 (docs/projects/rattle_gap_plan.md):
+				test runner: process per test (--isolate, W_TEST_ISOLATE,
+					--test-timeout); expect_trap / expect_exit; capability
+					skips counted in the Summary
+				test gate: W0460 for test_* functions outside _test.w/fixture
+					files; metadata_check rejects non-test modules that reach
+					lib.testing
+				integer division: a zero divisor traps with 'division by zero',
+					a stack trace and exit 1 on every target, and INT_MIN / -1
+					wraps (--div-check=on, default;
+					docs/projects/division_check.md)
+				bin/wbuildd watch (TARGET... / --changed / --check FILE...):
+					rerun or re-check on save; Linux only
+				w explain CODE: per-code explanations in docs/diagnostics/,
+					checked by diagnostics_test
+				bin/seed_chain: rebuilds every pinned seed from its tagged
+					source (docs/release.md "Seed chain"); docs/threat_model.md
+				missing: no process per test on win64 or wasm, and macOS keeps
+					the single-process default; bin/wllvm still models
+					SIGFPE for a zero divisor; 387 codes and 162 safe: messages
+					have no explanation yet (docs/diagnostics/TODO*.txt)
+			rattle gap plan, wave 2 (docs/projects/rattle_gap_plan.md):
+				contracts: requires / ensures clause lines at the head of a
+					function body, checked at entry and every exit, 'result' in
+					ensures; trap with clause text, function, file:line and a
+					stack trace (--contracts=on, default; off is byte-identical
+					to the source with the clause lines emptied;
+					docs/projects/contracts.md). Missing: old(expr), struct
+					invariants, compile-time refutation of literal arguments,
+					clauses in the LLVM back end (tools/wllvm.w skips them)
+				--overflow=trap build mode (x86, x64, arm64, wasm;
+					wrap_add/wrap_sub/wrap_mul, @wrapping, '# overflow: wrap');
+					W0525 constant overflow. Missing: compile-time overflow
+					errors on arm64/wasm; REPL/debugger/wllvm support; checks
+					on the hidden range counter; tests that still wrap on
+					purpose under the flag (docs/projects/overflow_trap.md)
+				effect marks: @no_io, @no_alloc, @pure checked through direct
+					calls; @assume_pure escape; 'w symbols --json' reports
+					effects/marks (docs/projects/effect_marks.md). Missing:
+					marks in seed-compiled sources (after the seed bump), a
+					per-function script-profile gate, stores through pointers
+					to globals
+				unused-result always-on warning + @must_use + '_ := f()'
+					discard; opt-in unused-value lint rule (W0527)
+					(docs/projects/unused_result.md). Missing: marks inside
+					the seed graph (after the seed bump), unary and
+					bare-read forms of unused-value, 'defer f()'
+				mutation testing: bin/wmutate; curated variants in tests
+					(mutate_test, 44 variants), automatic mode by hand.
+					Missing: the nightly workflow (a patch), tests for four
+					untested refusals in compiler/safe.w, a decision on the
+					three edits in tests/mutate/open.txt
+			rattle gap plan, wave 3 (docs/projects/rattle_gap_plan.md):
+				test runner: process per test is the default on Linux
+					(--isolate=off / W_TEST_ISOLATE=0 turn it off); per-file
+					testing_file_setup / testing_file_teardown hooks
+				the tests and tests_x64 suites under --overflow=trap
+					(bin/overflow_suite, three listed stops in
+					tools/overflow_suite_stops.txt). Missing: tests_arm64,
+					tests_wasm, tests_win64, tests_darwin under the flag;
+					wrap_add/wrap_sub/wrap_mul in the x64 expression-register
+					pass (a nested intrinsic costs a push/pop); the
+					induction-variable pass under the flag (matmul_256 +118%);
+					wdbg --attach of a program built with non-default
+					code-generation flags
+				contracts adopted in 20 library files (111 functions); effect
+					marks adopted in 29 (223 marks); map/set construction is
+					alloc only (hash-seed root). Missing: marks on
+					lib/container.w's generics (seed bump), a marked
+					comparator type, slices that do not allocate
+				designed, not built: compile-time field reflection
+					(docs/projects/field_reflection.md; prototype
+					tools/wreflect.w), compile-time function evaluation
+					(docs/projects/compile_time_evaluation.md; prototype
+					tools/wconsteval.w), SIMD kernels (docs/projects/simd.md;
+					prototype tests/simd_proto.w). Working: packed SSE/SSE2
+					mnemonics in asm x64/x86 blocks. Missing: lib/simd.w, NEON
+					in the A64 text assembler, x86 decoder rows for packed
+					SSE2, a DWARF line row per asm block
 			compiler CLI:
 				-o output path
 				usage message instead of segfaulting when no input is passed
@@ -519,6 +598,19 @@ current state:
 			watchpoints are software (statement-granularity single-step
 				scan): large slowdown while any exist
 		threading:
+			lock levels (mutex_init_level, task_mutex_new_level,
+				safe_mutex_new_level): order checked at run time on every
+				acquisition; docs/projects/threads.md "Lock levels"
+			thread and task tracing (lib/thread_trace.w, tools/wtrace.w):
+				W_TRACE_THREADS=FILE records spawn/exit, mutex
+				wait/acquire/unlock, cond wait/signal, join and task
+				spawn/park/resume/finish into per-thread rings, written at
+				exit, on a crash and on SIGQUIT; bin/wtrace prints timelines,
+				longest waits and holds, and deadlock cycles; wexec sends
+				SIGQUIT 500 ms before a timeout kill. Missing:
+				arm64/darwin/win64, a cheaper clock than the clock_gettime
+				system call, semaphores/events/pool mailboxes, Chrome trace
+				export
 			lib/thread.w (spawn/join/parallel_for dispatching to a
 				persistent worker pool, join-time stack reclamation,
 				wmutex/wcond, host atomic_add/atomic_cas intrinsics,

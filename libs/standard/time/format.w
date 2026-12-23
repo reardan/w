@@ -959,6 +959,7 @@ char* datetime_format_rfc3339(datetime dt):
 # Strict RFC 3339 date-time: YYYY-MM-DD, T/t/space, HH:MM:SS, optional
 # fraction (any digits, 9 kept), then Z/z or +HH:MM / -HH:MM (-00:00 is
 # read as UTC). A leap second (:60) is rejected.
+@must_use("0 means the text did not parse and the output was not filled")
 int datetime_parse_rfc3339(char* text, datetime* out):
 	int len = strlen(text)
 	if (len < 20): return 0
@@ -1270,6 +1271,7 @@ int datetime_parse_rfc2822(char* text, datetime* out):
 # An RFC 7231 HTTP-date (IMF-fixdate, RFC 850 or asctime; parsed with
 # datetime_parse_rfc2822's rules) as an aware UTC datetime. A date with
 # no zone (asctime) or "-0000" is taken as UTC.
+@must_use("0 means the text did not parse and the output was not filled")
 int datetime_parse_http(char* text, datetime* out):
 	datetime dt = datetime_new(1970, 1, 1, 0, 0, 0, 0)
 	if (!datetime_parse_rfc2822(text, &dt)): return 0

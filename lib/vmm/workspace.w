@@ -19,6 +19,7 @@ struct vm_workspace:
 int workspace_sequence
 
 
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int workspace_open(int parent, char* name, int flags, int mode):
 	char[24] how
 	save_int64(&how[0], flags | 524288)

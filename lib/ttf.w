@@ -1263,7 +1263,7 @@ int ttf_checksum(char* data, int length):
 		for k in range(4):
 			word = word << 8
 			if (i + k < length): word = word | (data[i + k] & 255)
-		sum = sum + word
+		sum = wrap_add(sum, word)
 	return sum
 
 

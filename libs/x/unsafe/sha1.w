@@ -81,7 +81,7 @@ int sha1_round_k(int i, int* k):
 
 # Compress one 64-byte block into the five-word state (FIPS 180-4
 # section 6.1.2).
-void sha1_block(int* state, char* block):
+void sha1_block(int* state, char* block): # overflow: wrap (32-bit modular arithmetic)
 	int mask = sha256_mask32()
 	int* k = sha1_k_table()
 	int* w = cast(int*, malloc(80 * __word_size__))

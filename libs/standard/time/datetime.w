@@ -94,7 +94,11 @@ int datetime_floor_div(int a, int b):
 
 
 int datetime_floor_mod(int a, int b):
-	return a - datetime_floor_div(a, b) * b
+	# not a - floor_div(a, b) * b: that product passes the word for a
+	# near the minimum, though the difference comes back
+	int r = a % b
+	if ((r != 0) && ((r < 0) != (b < 0))): r = r + b
+	return r
 
 
 # Could a day offset keep some date in range? Bounding it first keeps
@@ -193,6 +197,7 @@ duration duration_abs(duration a):
 	return a
 
 
+@pure
 int duration_compare(duration a, duration b):
 	if (a.days != b.days): return a.days - b.days
 	if (a.seconds != b.seconds): return a.seconds - b.seconds
@@ -231,6 +236,11 @@ int duration_total_seconds_checked(duration a, int* out):
 	if ((a.days == q) && (a.seconds > r)): return 0
 	if (a.days < 0 - q - 1): return 0
 	if ((a.days == 0 - q - 1) && (a.seconds < DATETIME_SECONDS_PER_DAY - r - 1)): return 0
+	# The lowest day's product alone is below the word and only its
+	# seconds bring the sum back: add them to the day above instead
+	if (a.days < 0):
+		*out = (a.days + 1) * DATETIME_SECONDS_PER_DAY + (a.seconds - DATETIME_SECONDS_PER_DAY)
+		return 1
 	*out = a.days * DATETIME_SECONDS_PER_DAY + a.seconds
 	return 1
 
@@ -252,6 +262,7 @@ int duration_total_millis(duration a):
 
 # ---- date ----------------------------------------------------------------------
 
+@pure
 int date_is_valid(int year, int month, int day):
 	if ((year < DATE_MIN_YEAR) || (year > DATE_MAX_YEAR)): return 0
 	if ((month < 1) || (month > 12)): return 0
@@ -260,7 +271,7 @@ int date_is_valid(int year, int month, int day):
 
 
 date date_new(int year, int month, int day):
-	asserts(c"date_new: year, month or day out of range", date_is_valid(year, month, day))
+	requires date_is_valid(year, month, day)
 	date d
 	d.year = year
 	d.month = month
@@ -269,10 +280,12 @@ date date_new(int year, int month, int day):
 
 
 # Proleptic Gregorian ordinal: 0001-01-01 is day 1 (Python's toordinal).
+@pure
 int date_to_ordinal(date d):
 	return time_days_from_civil(d.year, d.month, d.day) + DATE_UNIX_EPOCH_ORDINAL
 
 
+@pure
 int date_ordinal_is_valid(int ordinal):
 	return (ordinal >= 1) && (ordinal <= DATE_MAX_ORDINAL)
 
@@ -280,8 +293,9 @@ int date_ordinal_is_valid(int ordinal):
 # Inverse of date_to_ordinal (Python's date.fromordinal), via Howard
 # Hinnant's civil_from_days, the inverse of time_days_from_civil. The
 # ordinal range keeps every intermediate non-negative.
+@pure
 date date_from_ordinal(int ordinal):
-	asserts(c"date_from_ordinal: ordinal out of range 1..3652059", date_ordinal_is_valid(ordinal))
+	requires date_ordinal_is_valid(ordinal)
 	# Days since 0000-03-01, the start of the 400-year era containing year 1.
 	int z = ordinal + 305
 	int era = z / 146097
@@ -324,6 +338,7 @@ int date_days_in_month(int year, int month):
 
 
 # Negative, zero or positive as a is before, equal to or after b.
+@pure
 int date_compare(date a, date b):
 	if (a.year != b.year): return a.year - b.year
 	if (a.month != b.month): return a.month - b.month
@@ -419,6 +434,7 @@ int date_from_isocalendar(int year, int week, int weekday, date* out):
 
 # ---- time_of_day ---------------------------------------------------------------
 
+@pure
 int time_of_day_is_valid(int hour, int minute, int second, int nanosecond):
 	if ((hour < 0) || (hour > 23)): return 0
 	if ((minute < 0) || (minute > 59)): return 0
@@ -428,7 +444,7 @@ int time_of_day_is_valid(int hour, int minute, int second, int nanosecond):
 
 
 time_of_day time_of_day_new(int hour, int minute, int second, int nanosecond):
-	asserts(c"time_of_day_new: field out of range", time_of_day_is_valid(hour, minute, second, nanosecond))
+	requires time_of_day_is_valid(hour, minute, second, nanosecond)
 	time_of_day t
 	t.hour = hour
 	t.minute = minute
@@ -438,16 +454,19 @@ time_of_day time_of_day_new(int hour, int minute, int second, int nanosecond):
 
 
 # Whole seconds since midnight, 0 .. 86399.
+@pure
 int time_of_day_seconds(time_of_day t):
 	return t.hour * 3600 + t.minute * 60 + t.second
 
 
 # seconds is 0 .. 86399.
 time_of_day time_of_day_from_seconds(int seconds, int nanosecond):
-	asserts(c"time_of_day_from_seconds: out of range", (seconds >= 0) && (seconds < DATETIME_SECONDS_PER_DAY))
+	requires seconds >= 0
+	requires seconds < DATETIME_SECONDS_PER_DAY
 	return time_of_day_new(seconds / 3600, (seconds / 60) % 60, seconds % 60, nanosecond)
 
 
+@pure
 int time_of_day_compare(time_of_day a, time_of_day b):
 	int c = time_of_day_seconds(a) - time_of_day_seconds(b)
 	if (c != 0): return c
@@ -476,6 +495,7 @@ datetime datetime_new(int year, int month, int day, int hour, int minute, int se
 	return datetime_combine(date_new(year, month, day), time_of_day_new(hour, minute, second, nanosecond))
 
 
+@pure
 int datetime_utc_offset_is_valid(int offset_seconds):
 	return (offset_seconds > 0 - DATETIME_SECONDS_PER_DAY) && (offset_seconds < DATETIME_SECONDS_PER_DAY)
 
@@ -483,7 +503,7 @@ int datetime_utc_offset_is_valid(int offset_seconds):
 # The same wall-clock fields labeled with a UTC offset (Python's
 # replace(tzinfo=timezone(timedelta(seconds=offset)))); no conversion.
 datetime datetime_with_offset(datetime dt, int offset_seconds):
-	asserts(c"datetime_with_offset: offset must be strictly within +-24h", datetime_utc_offset_is_valid(offset_seconds))
+	requires datetime_utc_offset_is_valid(offset_seconds)
 	dt.has_offset = 1
 	dt.utc_offset = offset_seconds
 	return dt
@@ -554,19 +574,21 @@ duration datetime_instant(datetime dt):
 # a - b (Python's datetime - datetime). Both naive or both aware: aware
 # operands are compared as UTC instants.
 duration datetime_diff(datetime a, datetime b):
-	asserts(c"datetime_diff: cannot mix naive and aware datetimes", a.has_offset == b.has_offset)
+	requires a.has_offset == b.has_offset
 	return duration_sub(datetime_instant(a), datetime_instant(b))
 
 
 # Ordering: negative, zero or positive. Both naive or both aware (aware
 # datetimes compare as UTC instants, so equal instants with different
 # offsets compare equal, as in Python).
+@pure
 int datetime_compare(datetime a, datetime b):
-	asserts(c"datetime_compare: cannot compare naive and aware datetimes", a.has_offset == b.has_offset)
+	requires a.has_offset == b.has_offset
 	return duration_compare(datetime_instant(a), datetime_instant(b))
 
 
 # Python's ==: naive and aware datetimes are never equal.
+@pure
 int datetime_equal(datetime a, datetime b):
 	if (a.has_offset != b.has_offset): return 0
 	return datetime_compare(a, b) == 0
@@ -575,8 +597,8 @@ int datetime_equal(datetime a, datetime b):
 # The same instant expressed at another UTC offset (Python's
 # astimezone(timezone(timedelta(seconds=offset)))). dt must be aware.
 datetime datetime_to_offset(datetime dt, int offset_seconds):
-	asserts(c"datetime_to_offset: datetime must be aware", dt.has_offset)
-	asserts(c"datetime_to_offset: offset must be strictly within +-24h", datetime_utc_offset_is_valid(offset_seconds))
+	requires dt.has_offset
+	requires datetime_utc_offset_is_valid(offset_seconds)
 	duration at = duration_add(datetime_instant(dt), duration_from_seconds(offset_seconds))
 	return datetime_from_parts(at.days, at.seconds, at.nanoseconds, 1, offset_seconds)
 

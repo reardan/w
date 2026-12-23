@@ -18,7 +18,7 @@ import lib.testing
 
 # 0xffffffff as this target represents a masked 32-bit word: -1 on the
 # 32-bit target (h*h wraps to 0), 4294967294+1 zero-extended on 64-bit.
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -60,7 +60,7 @@ void test_mul_wide():
 	int a = 305419896   # 0x12345678
 	int b = 461845907   # 0x1b873593
 	int lo = mul_wide(a, b, &hi)
-	assert_equal((a * b) & mask32(), lo & mask32())
+	assert_equal(wrap_mul(a, b) & mask32(), lo & mask32())
 	assert_equal(mul_hi(a, b), hi)
 
 

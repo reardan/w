@@ -4,8 +4,9 @@ libs/extras/vcs/pack.w: pack files over the cas.w loose-object store
 (VCS wave-3 remainder, issue #252 "compress-based object packing" --
 see pack.w's header comment for the file format).
 
-Covers, in definition order (lib.testing runs test_* functions in the
-order they are defined):
+Covers, as the steps of two scenario tests at the end of the file (a
+step works on the store the step before it left, so they are one test
+each):
   - populating a store with every object species the pack path must
     preserve: plain blobs (one with embedded NUL bytes), a cas_put_raw
     entry whose id is a NAME rather than a content hash (the
@@ -45,8 +46,8 @@ order they are defined):
     (the reader's hop budget) and fails pack_unpack_all loudly.
 
 The store roots are pid- and word-size-scoped under bin/ so the 32- and
-64-bit twins can run in parallel; the final tests remove everything the
-run created and assert the directories rmdir cleanly, which doubles as
+64-bit twins can run in parallel; each scenario's last step removes
+everything it created and asserts the directories rmdir cleanly, which doubles as
 a check that no temp files leaked from the pack write path.
 */
 import lib.testing
@@ -81,9 +82,9 @@ void vcpt_assert_bytes_equal(char* want, int want_len, char* got, int got_len):
 	assert_bytes_equal(want, got, want_len)
 
 
-# The ids stored by test_pack_populate_store, and each one's loose
+# The ids stored by pack_step_populate_store, and each one's loose
 # on-disk file bytes as recorded BEFORE packing -- the byte-identity
-# baseline test_pack_unpack_round_trip compares against.
+# baseline pack_step_unpack_round_trip compares against.
 list[char*] vcpt_ids
 list[string_builder*] vcpt_loose_bytes
 char* vcpt_blob_id
@@ -161,7 +162,7 @@ int vcpt_loose_exists(wcas* s, char* id):
 	return present
 
 
-void test_pack_populate_store():
+void pack_step_populate_store():
 	wcas* s = vcpt_open()
 	vcpt_ids = new list[char*]
 	vcpt_loose_bytes = new list[string_builder*]
@@ -196,7 +197,7 @@ void test_pack_populate_store():
 	cas_close(s)
 
 
-void test_pack_store_prune_and_read_through():
+void pack_step_store_prune_and_read_through():
 	wcas* s = vcpt_open()
 	pack_attach(s)
 
@@ -277,7 +278,7 @@ void test_pack_store_prune_and_read_through():
 	cas_close(s)
 
 
-void test_pack_put_dedups_against_pack():
+void pack_step_put_dedups_against_pack():
 	wcas* s = vcpt_open()
 	pack_attach(s)
 	# Re-putting bytes whose object only exists packed must dedup (via
@@ -290,7 +291,7 @@ void test_pack_put_dedups_against_pack():
 	cas_close(s)
 
 
-void test_pack_unpack_round_trip():
+void pack_step_unpack_round_trip():
 	wcas* s = vcpt_open()
 	pack_attach(s)
 
@@ -333,7 +334,7 @@ void vcpt_write_file(char* path, char* data, int length):
 	close(fd)
 
 
-void test_pack_corrupt_pack_handling():
+void pack_step_corrupt_pack_handling():
 	wcas* s = vcpt_open()
 	pack_attach(s)
 
@@ -436,7 +437,7 @@ int vcp2_index_of(char* hay, int hay_len, char* needle):
 	return -1
 
 
-void test_pack_v2_deltify_smaller_and_read_through():
+void pack_step_v2_deltify_smaller_and_read_through():
 	wcas* s = vcp2_open()
 	pack_attach(s)
 	vcp2_ids = new list[char*]
@@ -495,7 +496,7 @@ void test_pack_v2_deltify_smaller_and_read_through():
 	cas_close(s)
 
 
-void test_pack_v2_unpack_round_trip_and_determinism():
+void pack_step_v2_unpack_round_trip_and_determinism():
 	wcas* s = vcp2_open()
 	pack_attach(s)
 
@@ -533,7 +534,7 @@ string_builder* vcp2_compat_loose
 # one from the same zlib stream the v1 writer would have emitted -- a
 # loose object's on-disk bytes ARE that stream (same encoder, same
 # level), so the fixture is exact by construction.
-void test_pack_v1_read_compat():
+void pack_step_v1_read_compat():
 	wcas* s = vcp2_open()
 	pack_attach(s)
 
@@ -589,7 +590,7 @@ void test_pack_v1_read_compat():
 # base parses (both ids ARE in the index -- pack_parse cannot see the
 # cycle) but must resolve as "object missing" via the reader's hop
 # budget, and must fail pack_unpack_all loudly.
-void test_pack_v2_cycle_pack_rejected():
+void pack_step_v2_cycle_pack_rejected():
 	wcas* s = vcp2_open()
 	pack_attach(s)
 
@@ -640,7 +641,7 @@ void test_pack_v2_cycle_pack_rejected():
 
 # Removes exactly what the v2 tests created in their own store root and
 # asserts every directory rmdirs cleanly (no leaked temp files).
-void test_pack_v2_cleanup_store():
+void pack_step_v2_cleanup_store():
 	wcas* s = vcp2_open()
 	vcp2_ids.push(vcp2_compat_id)
 	for char* id in vcp2_ids:
@@ -663,11 +664,11 @@ void test_pack_v2_cleanup_store():
 	string_free(vcp2_compat_loose)
 
 
-# Runs last (tests execute in definition order): removes exactly what
-# the run created, then asserts every directory rmdirs cleanly -- which
+# The scenario's last step: removes exactly what the scenario
+# created, then asserts every directory rmdirs cleanly -- which
 # also proves no temp files leaked from either the object or the pack
 # write paths.
-void test_pack_cleanup_store():
+void pack_step_cleanup_store():
 	wcas* s = vcpt_open()
 	assert1(vcpt_ids != 0)
 	for char* id in vcpt_ids:
@@ -687,3 +688,28 @@ void test_pack_cleanup_store():
 	cas_close(s)
 	assert_equal(0, rmdir(vcpt_root()))
 	for string_builder* b in vcpt_loose_bytes: string_free(b)
+
+
+# ---- the two scenarios --------------------------------------------------
+# Each is one test, because each step works on what the step before it
+# left: the populated store, then its pack, then the loose files the
+# unpack restored. The runner gives every test a process of its own, and
+# the store roots are pid-scoped, so steps split over several tests
+# would each see an empty store. A failing step is named by the stack
+# trace of its assertion.
+
+void test_pack_store_scenario():
+	pack_step_populate_store()
+	pack_step_store_prune_and_read_through()
+	pack_step_put_dedups_against_pack()
+	pack_step_unpack_round_trip()
+	pack_step_corrupt_pack_handling()
+	pack_step_cleanup_store()
+
+
+void test_pack_v2_scenario():
+	pack_step_v2_deltify_smaller_and_read_through()
+	pack_step_v2_unpack_round_trip_and_determinism()
+	pack_step_v1_read_compat()
+	pack_step_v2_cycle_pack_rejected()
+	pack_step_v2_cleanup_store()

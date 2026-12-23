@@ -21,7 +21,7 @@ import lib.assert
 # Signed milliseconds from then to now. Correct across the x86 wrap for
 # true distances under ~24.8 days.
 int mono_delta_ms(int now, int then):
-	return now - then
+	return wrap_sub(now, then)
 
 
 # 1 when timestamp a is earlier than timestamp b.
@@ -34,7 +34,7 @@ int mono_before(int a, int b):
 # that is fine, mono_expired/mono_remaining_ms handle it.
 int mono_deadline(int now, int timeout_ms):
 	assert1(timeout_ms >= 0)
-	return now + timeout_ms
+	return wrap_add(now, timeout_ms)
 
 
 # 1 once now has reached or passed the deadline.

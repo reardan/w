@@ -63,7 +63,7 @@ char* layout_line(char* listing, char* name):
 	return c""
 
 
-void test_layout_setup():
+void testing_file_setup():
 	layout_dir = tool_scratch(c"object_layout_")
 	assert_equal(0, mkdir(layout_dir, 493))
 
@@ -131,6 +131,6 @@ void test_layout_links_with_c():
 	free(relocatable)
 
 
-void test_layout_cleanup():
+void testing_file_teardown():
 	dir_remove_all(layout_dir)
 	free(layout_dir)

@@ -233,6 +233,11 @@ void test_ast_symbol_probe_preserves_usage_and_scope_state():
 # Isolated lexer input keeps signature capture tests independent of
 # instantiation and proves that parsing unbound names creates no types.
 generic_signature_ast* ast_test_capture_signature_kind(char* source, int return_shape):
+	# The capture is measured against the type table's size, so a test
+	# that runs alone has to bring the table up itself.
+	if (cast(int, type_records) == 0):
+		word_size = __word_size__
+		push_basic_types()
 	if (token == 0):
 		token_size = 20
 		token = cast(char*, malloc(token_size))

@@ -148,13 +148,13 @@ void st_write_dec(int v):
 	st_scratch_ensure()
 	if (st_scratch == 0): return;
 	char* buf = st_scratch
-	int i = 16
+	int i = 20 /* a 64-bit word has up to 19 digits */
 	while (1):
 		i = i - 1
 		buf[i] = '0' + v - v / 10 * 10
 		v = v / 10
 		if (v == 0): break
-	write(2, buf + i, 16 - i)
+	write(2, buf + i, 20 - i)
 
 
 void st_write_hex(int v):

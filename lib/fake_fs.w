@@ -178,7 +178,7 @@ struct fake_fs:
 
 /* Small helpers. */
 
-int fake_fs_mix(int h, int v):
+int fake_fs_mix(int h, int v): # overflow: wrap (trace hash, masked to 31 bits)
 	return (h * 31 + v) & prng_mask31()
 
 
@@ -684,6 +684,7 @@ int fake_fs_op_truncate(void* self, int fd, int length, io_result* r):
 	return fake_fs_finish(fs, FAKE_FS_OP_TRUNCATE, length, r, 0, err)
 
 
+@must_use("the result is the only pointer to the allocation")
 fake_fs* fake_fs_new(int seed):
 	fake_fs* fs = new fake_fs()
 	fs.rng = prng_new(seed)

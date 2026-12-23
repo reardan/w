@@ -105,9 +105,9 @@ void test_verify_known_good():
 	assert_equal(0, ecdsa_p256_verify(qx, qy, hash, 32, r, s))
 	r[31] = r[31] ^ 1
 	# Negative: flip one bit of s -> must reject.
-	s[0] = s[0] ^ 128
+	s[0] = cast(char, s[0] ^ 128)
 	assert_equal(0, ecdsa_p256_verify(qx, qy, hash, 32, r, s))
-	s[0] = s[0] ^ 128
+	s[0] = cast(char, s[0] ^ 128)
 	# Negative: flip one bit of the message hash -> must reject.
 	hash[10] = hash[10] ^ 4
 	assert_equal(0, ecdsa_p256_verify(qx, qy, hash, 32, r, s))

@@ -72,7 +72,7 @@ void assert_float64_close(int want_lo, int want_hi, float64 got, int max_ulp):
 # subtracting two mapped patterns is a true ulp distance even across the
 # +-0 boundary. Never fed NaNs -- those are asserted bit-exactly.
 int f64_ord(int bits):
-	if (bits < 0): return 0 - (bits & ((1 << 63) - 1))
+	if (bits < 0): return 0 - (bits & ~(1 << 63))
 	return bits
 
 

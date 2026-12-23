@@ -67,11 +67,14 @@ int wg_map_number(char* text, int* position, int base, int* result):
 		else if ((ch < '0') || (ch > '9')): break
 		if (digit >= base): break
 		# Signed-host arithmetic cannot represent oversized offsets/inodes.
-		int maximum = (1 << (__word_size__ * 8 - 1)) - 1
+		int maximum = ~(1 << (__word_size__ * 8 - 1))
 		if (base == 16):
 			if ((n < 0) || (n > ((1 << (__word_size__ * 8 - 4)) - 1))): return 0
-		else if (n > (maximum - digit) / base): return 0
-		n = n * base + digit
+			# sixteen hex digits fill the word: the top digit lands in the sign bit
+			n = (n << 4) | digit
+		else:
+			if (n > (maximum - digit) / base): return 0
+			n = n * base + digit
 		*position = *position + 1
 	if (*position == start): return 0
 	*result = n

@@ -425,7 +425,7 @@ void test_grpc_take_message():
 	# Compressed flag with no grpc-encoding, and corrupt data.
 	assert_equal(-1, grpc_take_message(buf, 0, 10000, &m, &len, &compressed, &status, &why))
 	assert_equal(grpc_status_internal, status)
-	buf.data[6] = buf.data[6] ^ 255
+	buf.data[6] = cast(char, buf.data[6] ^ 255)
 	assert_equal(-1, grpc_take_message(buf, c"gzip", 10000, &m, &len, &compressed, &status, &why))
 	assert_equal(grpc_status_internal, status)
 	# Wire length over the cap fails before the body arrives.

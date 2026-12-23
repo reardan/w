@@ -47,7 +47,7 @@ import lib.memory
 # target) or to the positive value 4294967295 (low 32 bits set, high
 # bits clear, x64) -- the same bit pattern on both, which is all a
 # bitwise AND/OR/XOR ever observes.
-int varint_mask32():
+int varint_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

@@ -98,7 +98,7 @@ void bzip2_result_free(bzip2_result* r):
 
 
 # 0xFFFFFFFF without a bit-31 literal (see libs/extras/compress/crc32.w).
-int bzip2_mask32():
+int bzip2_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 

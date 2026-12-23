@@ -214,7 +214,7 @@ char* bz_letters(int n, int seed):
 	char* out = cast(char*, malloc(n + 1))
 	int x = seed
 	for i in range(n):
-		x = (x * 1103515245 + 12345) & 0x7fffffff
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 0x7fffffff
 		out[i] = 97 + (x >> 16) % 26
 	return out
 
@@ -231,7 +231,7 @@ char* bz_random(int n, int seed):
 	char* out = cast(char*, malloc(n + 1))
 	int x = seed
 	for i in range(n):
-		x = (x * 1103515245 + 12345) & 0x7fffffff
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 0x7fffffff
 		out[i] = (x >> 16) & 255
 	return out
 
@@ -462,9 +462,9 @@ void test_bzip2_every_byte_corrupted():
 	free(a)
 	char* r = bz_fx_runs(&n)
 	for j in range(n):
-		r[j] = r[j] ^ 0xa3
+		r[j] = cast(char, r[j] ^ 0xa3)
 		assert1(bz_error_of(r, n, 0) != 0)
-		r[j] = r[j] ^ 0xa3
+		r[j] = cast(char, r[j] ^ 0xa3)
 	free(r)
 
 

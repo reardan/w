@@ -63,8 +63,19 @@ import lib.file
 import structures.string
 
 
+# The scratch root is pid-scoped. It is named once, by the runner before
+# its first test (testing_file_setup), so that with a process per test
+# every test works under the same root and the teardown removes it.
+char* wdet_root
+
+
 char* wdet_dir():
-	return tool_scratch(c"wbuildgen_directive_errors_test_")
+	if (wdet_root == 0): wdet_root = tool_scratch(c"wbuildgen_directive_errors_test_")
+	return wdet_root
+
+
+void testing_file_setup():
+	wdet_dir()
 
 
 # A fresh scratch tree bin/..._<pid>/<case>/ with a tests/ subdirectory
@@ -628,7 +639,7 @@ void test_check_umbrellas():
 	wdet_expect_error(dir, c"\"generate\".\"no_umbrella\" entries need a nonempty reason string: lonely")
 
 
-void test_cleanup():
+void testing_file_teardown():
 	# Best-effort removal of the pid-scoped scratch root; a leftover
 	# tree only wastes bin/ space (bin/ is gitignored and never walked
 	# by the real manifest run).

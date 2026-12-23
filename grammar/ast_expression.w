@@ -1931,7 +1931,7 @@ int ast_expression_integer_intrinsic(expression_ast* tree, int kind, int depth):
 	tree.result_type[id] = type_value(integer)
 	int count = 2
 	if ((kind == 2) || (kind == 3)): count = 3
-	if (kind >= 7): count = 1
+	if ((kind >= 7) && (kind < 10)): count = 1
 	ast_expression_advance(tree)
 	if (ast_expression_accept(tree, c"(") == 0): return -1
 	int tail = -1
@@ -1946,7 +1946,7 @@ int ast_expression_integer_intrinsic(expression_ast* tree, int kind, int depth):
 		if (argument < 0): return -1
 		if (ast_expression_data_value(tree.result_type[argument]) == 0): return -1
 		char* name = limb_builtin_name(kind)
-		if (kind > 3): name = bit_builtin_name(kind - 3)
+		if ((kind > 3) && (kind < 10)): name = bit_builtin_name(kind - 3)
 		if (ast_expression_intrinsic_argument(tree, name, i, want, argument) == 0): return -1
 		if (tail < 0): tree.left[id] = argument
 		else: tree.next_arg[tail] = argument
@@ -3544,6 +3544,7 @@ int ast_expression_has_call(expression_ast* tree, int first, int end):
 				entry = tree.next_arg[entry]
 		if ((op == ast_propagate) && (for_cleanup_count() > 0)): return 1
 		if ((op == ast_propagate) && (defer_count() > 0)): return -1
+		if ((op == ast_propagate) && (contract_count() > contract_base)): return -1
 		if ((op == ast_nd_index) || (op == ast_nd_store) || (op == ast_nd_read)): return 1
 		if ((op == 'y') && ((tree.value[i] != 21) || tree.high[i])): return 1
 		if ((op == '+') || (op == '-') || (op == '*') || (op == '/') || (op >= 0x90)):

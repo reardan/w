@@ -28,6 +28,7 @@ exactly one of them:
 import lib.lib
 import lib.container
 import lib.task
+import lib.thread_trace
 import structures.deque
 
 
@@ -39,6 +40,7 @@ struct task_chan:
 	task_wait_queue receivers   # waiter.value: filled in on completion
 
 
+@must_use("the result is the only pointer to the allocation")
 task_chan* task_chan_new(int capacity):
 	task_chan* ch = new task_chan()
 	ch.buffer = deque_new[int]()
@@ -76,6 +78,7 @@ void task_chan_close(task_chan* ch):
 # Send without parking: 0 when the value was delivered or buffered,
 # task_err_would_block() when that would need a wait,
 # task_err_closed() on a closed channel.
+@must_use("the value is sent only when this returns 0")
 int task_chan_try_send(task_chan* ch, int value):
 	if (ch.closed): return task_err_closed()
 	task_waiter* w = task_wait_queue_first(&ch.receivers)
@@ -92,6 +95,7 @@ int task_chan_try_send(task_chan* ch, int value):
 
 # Receive without parking: 1 with *out set, 0 when the channel is
 # closed and drained, task_err_would_block() when empty but open.
+@must_use("*out is set only when this returns 1")
 int task_chan_try_recv(task_chan* ch, int* out):
 	if (ch.buffer.length > 0):
 		*out = deque_pop_front[int](ch.buffer)
@@ -125,6 +129,7 @@ int task_chan_send_timeout(task_chan* ch, int value, int timeout_ms):
 	task_waiter w
 	task_waiter_init(&w, t)
 	w.value = value
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	r = task_park_on(&ch.senders, &w, timeout_ms)
 	if (w.status == task_waiter_completed): return 0
 	if (w.status == task_waiter_closed): return task_err_closed()
@@ -148,6 +153,7 @@ int task_chan_recv_timeout(task_chan* ch, int* out, int timeout_ms):
 		return err
 	task_waiter w
 	task_waiter_init(&w, t)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	r = task_park_on(&ch.receivers, &w, timeout_ms)
 	if (w.status == task_waiter_completed):
 		*out = w.value
@@ -276,6 +282,8 @@ int task_select_wait(task_select* sel, int timeout_ms):
 		i = i + 1
 	t.wait_many = registered
 	t.wait_count = n
+	# Traced as a wait on the first case's channel.
+	if ((thread_trace_off == 0) && (n > 0)): thread_trace_park_hint(thread_trace_park_channel, cast(int, sel.cases[0].ch))
 	int r = task_park(t, task_state_waiting_queue, timeout_ms, task_err_timed_out())
 	free(cast(void*, registered))
 	i = 0

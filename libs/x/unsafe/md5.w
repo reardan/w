@@ -93,7 +93,7 @@ int md5_round_g(int i):
 
 # Compress one 64-byte block into the four-word state (RFC 1321
 # section 3.4).
-void md5_block(int* state, char* block):
+void md5_block(int* state, char* block): # overflow: wrap (32-bit modular arithmetic)
 	int mask = sha256_mask32()
 	int* t = md5_t_table()
 	char* s = md5_s_table()

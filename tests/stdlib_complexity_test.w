@@ -25,7 +25,7 @@ int sc_by_tens(int a, int b):
 	return a / 10 - b / 10
 
 
-int sc_mask32():
+int sc_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -110,7 +110,7 @@ void test_sort_200k_ints():
 	list[int] l = new list[int]
 	int x = 12345
 	for i in range(n):
-		x = (x * 1103515245 + 12345) & 0x7fffffff
+		x = wrap_add(wrap_mul(x, 1103515245), 12345) & 0x7fffffff
 		l.push((x >> 4) - 50000000)
 	l.sort()
 	assert_equal(n, l.length)

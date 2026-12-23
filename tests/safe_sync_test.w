@@ -332,3 +332,14 @@ void test_sync_56():
 # A guard of a borrowed parameter drops before the parameter.
 void test_sync_57():
 	sync_case(c"import lib.safe_thread\n\nown int* boxed(int value):\n\town int* item = new int\n\t*item = value\n\treturn item\n\nint run(ref WSafeMutex[int]* m):\n\toptown[a] WSafeGuard[int]* g = 0\n\tg = safe_mutex_lock(m)\n\treturn 0\n\nint main():\n\town WSafeMutex[int]* m = safe_mutex_new(boxed(5))\n\treturn run(m)\n", 0)
+
+# Leveled mutexes taken from the higher level to the lower run clean, and a
+# try-lock taken out of order is recorded, not checked: its guard's drop
+# finds the hold on record.
+void test_sync_58():
+	sync_case(c"import lib.safe_thread\n\nown int* boxed(int value):\n\town int* item = new int\n\t*item = value\n\treturn item\n\nint main():\n\town WSafeMutex[int]* high = safe_mutex_new_level(boxed(5), 2)\n\town WSafeMutex[int]* low = safe_mutex_new_level(boxed(6), 1)\n\tint total = 0\n\tif (1):\n\t\town[a] WSafeGuard[int]* first = safe_mutex_lock(high)\n\t\town[b] WSafeGuard[int]* second = safe_mutex_lock(low)\n\t\trefmut int* value = safe_guard_value(second)\n\t\ttotal = *value\n\tif (1):\n\t\town[c] WSafeGuard[int]* held = safe_mutex_lock(low)\n\t\toptown[d] WSafeGuard[int]* tried = safe_mutex_try_lock(high)\n\t\tif (!tried): return 1\n\town[e] WSafeGuard[int]* again = safe_mutex_lock(high)\n\trefmut int* value = safe_guard_value(again)\n\treturn total + *value - 11\n", 0)
+
+# The wrong order traps on a single thread, checked or not: no deadlock
+# is needed to see it.
+void test_sync_59():
+	sync_case(c"import lib.safe_thread\n\nown int* boxed(int value):\n\town int* item = new int\n\t*item = value\n\treturn item\n\nint main():\n\town WSafeMutex[int]* high = safe_mutex_new_level(boxed(5), 2)\n\town WSafeMutex[int]* low = safe_mutex_new_level(boxed(6), 1)\n\town[a] WSafeGuard[int]* first = safe_mutex_lock(low)\n\town[b] WSafeGuard[int]* second = safe_mutex_lock(high)\n\treturn 0\n", 0, 0, -1, 0, c"lock order violation: taking level 2 while holding level 1")

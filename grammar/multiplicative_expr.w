@@ -28,6 +28,7 @@ int multiplicative_op(int type, int op):
 	int is_unsigned = unsigned_word_operand(left_type, right_type) >= 0
 	if (op == '*'):
 		pop_ebx()
+		overflow_arm(left_type, right_type)
 		alu_imul()
 	else if (op == '/'):
 		if (is_unsigned): alu_udiv()
@@ -53,3 +54,4 @@ int multiplicative_expr():
 
 		else:
 			return type
+		lint_note_operator()

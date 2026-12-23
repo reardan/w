@@ -20,6 +20,7 @@ void ast_function_body(int binding, int code_start, int kind, int written_return
 	if (kind == ast_function_native):
 		defer_reset()
 		defer_function_body_pending = 1
+		contract_body_pending = 1
 	node.outer_label_base = goto_label_base
 	node.outer_pending_base = goto_pending_base
 	goto_scope_begin()

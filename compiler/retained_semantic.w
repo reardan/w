@@ -127,7 +127,7 @@ list[char*] retained_interned_files
 int retained_semantic_mode = 1
 
 
-int retained_intern_hash(char* text):
+int retained_intern_hash(char* text): # overflow: wrap (string hash)
 	int h = 0
 	int i = 0
 	while (text[i] != 0):

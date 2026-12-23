@@ -61,6 +61,63 @@ void test_large_stdin_does_not_deadlock():
 	process_result_free(result)
 
 
+# A child that exits without reading its stdin: the rest of the input has
+# nowhere to go, and the write to the closed pipe must not kill this
+# process with SIGPIPE. One megabyte cannot fit in the pipe, so the
+# child is gone while most of it is still unwritten.
+void test_stdin_to_a_child_that_never_reads():
+	int size = 1048576
+	char* text = cast(char*, malloc(size + 1))
+	for i in range(size): text[i] = 'x'
+	text[size] = 0
+	for round in range(20):
+		process_result* result = process_run(c"/bin/true", argv_1(c"/bin/true"), 0, text, 10000)
+		asserts(c"spawn failed", result != 0)
+		assert_equal(0, result.status)
+		process_result_free(result)
+	free(text)
+
+
+# What a plain write to a pipe with no reader does to a forked child:
+# the signal that ended it (13 where SIGPIPE has its default action, 0
+# where the environment started this process with SIGPIPE ignored, as
+# hosted CI runners do).
+int plain_write_ending(int writer):
+	int pid = fork()
+	asserts(c"fork failed", pid >= 0)
+	if (pid == 0):
+		write(writer, c"lost", 4)
+		exit(0)
+	int status = 0
+	assert_equal(pid, wait4(pid, &status, 0, 0))
+	return status & 127
+
+
+# The write itself, on a pipe with no reader: EPIPE comes back as a
+# result, and the SIGPIPE it raised is gone. Afterwards the signal is
+# neither blocked nor ignored by the call: a forked child that does a
+# plain write to the same kind of pipe ends as it did before the call.
+void test_write_stdin_reports_a_closed_pipe():
+	int reader = -1
+	int writer = -1
+	assert_equal(0, process_make_pipe(&reader, &writer))
+	close(reader)
+	int before = plain_write_ending(writer)
+	asserts(c"a plain write to a closed pipe ends with SIGPIPE or with none", before == 13 || before == 0)
+	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
+	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
+	assert_equal(before, plain_write_ending(writer))
+	close(writer)
+	# A pipe that has a reader takes the bytes as write() would.
+	assert_equal(0, process_make_pipe(&reader, &writer))
+	assert_equal(5, process_write_stdin(writer, c"kept\n", 5))
+	char[8] got
+	assert_equal(5, read(reader, &got[0], 8))
+	assert_equal('k', got[0])
+	close(reader)
+	close(writer)
+
+
 void test_stdout_and_stderr_are_split():
 	process_result* result = process_run(c"/bin/sh", argv_sh(c"echo to-out; echo to-err 1>&2"), 0, 0, 5000)
 	assert1(result != 0)

@@ -108,7 +108,7 @@ void test_window_extremes_match_reference():
 	list[int] xs = new list[int]
 	int state = 12345
 	for i in range(40):
-		state = state * 1103515245 + 12345
+		state = wrap_add(wrap_mul(state, 1103515245), 12345)
 		# fold to a small signed range so duplicates are common
 		xs.push((state / 65536) % 50)
 	int k = 1
@@ -239,3 +239,32 @@ void test_window_sum_matches_float_on_int_values():
 		list_free[float](got)
 		k = k + 1
 	list_free[float](fs)
+
+
+# The window functions state their precondition as a contract clause
+# (docs/projects/contracts.md): a window narrower than one element stops
+# the program in the callee, naming the clause.
+int window_bad_k
+
+
+void window_sum_bad_k():
+	list[int] xs = list[int]{1, 2, 3}
+	window_sum(xs, window_bad_k)
+
+
+void window_max_bad_k():
+	list[int] xs = list[int]{1, 2, 3}
+	window_max(xs, window_bad_k)
+
+
+void window_sum_float_bad_k():
+	list[float] xs = list[float]{1.0, 2.0}
+	window_sum_float(xs, window_bad_k)
+
+
+void test_window_narrower_than_one_fails_its_contract():
+	window_bad_k = 0
+	expect_trap(window_sum_bad_k, c"requires failed: k >= 1\n  in window_sum (")
+	expect_trap(window_max_bad_k, c"requires failed: k >= 1\n  in window_extreme (")
+	window_bad_k = 0 - 3
+	expect_trap(window_sum_float_bad_k, c"requires failed: k >= 1\n  in window_sum_float (")

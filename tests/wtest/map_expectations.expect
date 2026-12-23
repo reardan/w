@@ -124,6 +124,17 @@ expect parser_generator_test
 expect metadata_check
 forbid tests
 
+# Any .w file -> metadata_check: the test hygiene gate's import rule
+# (tools/wmeta_test_gate.w) reads every .w file, wherever it lives.
+case tools/wfmt.w
+expect metadata_check
+expect parser_generator_w_test
+forbid tests
+
+case tests/testing_runner_fixture.w
+expect metadata_check
+forbid tests
+
 # Doc-only paths select nothing.
 case docs/todo.txt
 empty

@@ -98,6 +98,7 @@ int box_qmp_is_paused(int fd, int deadline):
 	return paused
 
 
+@must_use("the descriptor is negative on failure, and the caller closes it")
 int box_qmp_open(char* path, int deadline):
 	int fd = -1
 	while (deadline > process_monotonic_ms()):

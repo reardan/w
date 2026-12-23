@@ -34,6 +34,7 @@ void poly1305_key_gen(char* key, char* nonce, char* out):
 
 # Constant-time 16-byte tag comparison: accumulate the OR of byte
 # differences, test once at the end. Returns 1 when equal.
+@pure
 int chacha20poly1305_tag_equal(char* a, char* b):
 	int diff = 0
 	for i in range(16): diff = diff | ((a[i] ^ b[i]) & 255)

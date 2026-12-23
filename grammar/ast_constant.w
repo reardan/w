@@ -34,7 +34,7 @@ constant_ast ast_const_primary():
 		value = int_literal_wrap32(value)
 	else if (('0' <= token[0]) && (token[0] <= '9')):
 		int_literal_decimal_check()
-		value = int_literal_wrap32(atoi(token))
+		value = int_literal_wrap32(int_literal_decimal(token))
 	else: value = const_symbol_value(sym_lookup(token))
 	int end = token_start_offset + token_i
 	get_token()

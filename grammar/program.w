@@ -203,7 +203,7 @@ int const_primary():
 		value = int_literal_wrap32(value)
 	else if (('0' <= token[0]) && (token[0] <= '9')):
 		int_literal_decimal_check()
-		value = int_literal_wrap32(atoi(token))
+		value = int_literal_wrap32(int_literal_decimal(token))
 	else: value = const_symbol_value(sym_lookup(token))
 	get_token()
 	return value
@@ -457,6 +457,9 @@ void function_definition(int current_symbol):
 	# Inlining (unit A5, compiler/inline_table.w): a record of this
 	# definition, filled by the parameters and the body below
 	inline_definition_begin(current_symbol, last_global_declaration, declared_return_type)
+	# Effect set (unit F1, compiler/effects.w): the record the body's
+	# calls and stores fill, checked against the declaration's marks
+	effects_definition_begin(current_symbol, last_global_declaration)
 	int is_c_variadic = 0
 	while (accept(c")") == 0):
 		if (is_w_variadic): error(c"variadic parameter must be the last parameter")
@@ -537,8 +540,24 @@ void function_definition(int current_symbol):
 	if (is_c_variadic): c_variadic_definition_note(current_symbol, param_count - 1)
 
 	int* lifetime_order = function_lifetime_order(current_symbol, declared_return_type, param_count)
+	# K2 (--overflow=trap): the body wraps when the definition carries
+	# '@wrapping' (grammar/object_attributes.w) or, for sources the seed
+	# compiles, the comment '# overflow: wrap' directly after the ':'
+	# below, which the tokenizer reports through overflow_def_serial
+	int outer_wrap_fn = overflow_wrap_fn
+	int outer_def_serial = overflow_def_serial
+	overflow_wrap_fn = attribute_wrapping
+	attribute_wrapping = 0
+	overflow_def_serial = token_serial
 	if (accept(c";")):
+		# a prototype compiles no body: the mark belongs on the definition
+		if (overflow_wrap_fn):
+			overflow_wrap_fn = outer_wrap_fn
+			error(c"'@wrapping' must precede a function definition")
+		overflow_wrap_fn = outer_wrap_fn
+		overflow_def_serial = outer_def_serial
 		inline_definition_abandon()
+		effects_definition_prototype()
 		if (ast_retain_mode):
 			int prototype = retained_enter(retained_function, filename, retained_start, retained_line, retained_column, last_global_declaration)
 			retained_function_prototype_parameters(current_symbol, written_return_type, lifetime_order)
@@ -548,6 +567,7 @@ void function_definition(int current_symbol):
 		# when the target's block is the whole function, else the token is
 		# the ':' of the portable body, compiled below as usual.
 		int asm_body = asm_function_body(current_symbol, last_global_declaration)
+		if (asm_body): effects_note_construct(effect_reason_asm_body)
 		if (asm_body && retained_semantic_mode):
 			int binding = retained_binding_note(current_symbol, retained_parent)
 			if (binding >= 0): retained_bindings[binding].assembly_body = 1
@@ -588,6 +608,7 @@ void function_definition(int current_symbol):
 			# consumes when it opens the body block.
 			defer_reset()
 			defer_function_body_pending = 1
+			contract_body_pending = 1
 			int outer_label_base = goto_label_base
 			int outer_pending_base = goto_pending_base
 			goto_scope_begin()
@@ -607,6 +628,9 @@ void function_definition(int current_symbol):
 			# Store length to symbol table:
 			save_int(table + current_symbol + 14, codepos - function_start)
 		inline_body_end()
+		effects_definition_end(function_is_noreturn(effects_cur_name))
+		overflow_wrap_fn = outer_wrap_fn
+		overflow_def_serial = outer_def_serial
 
 	table_pos = n
 
@@ -1339,6 +1363,7 @@ void program_declaration():
 
 	# Imports/structs may have consumed the rest of the file
 	if (token[0] == 0): return;
+	if ((token[0] == 'r') || (token[0] == 'e')): contract_clause_stray()
 
 	# 'export' marks the next function definition as a host-callable
 	# module export with its real typed signature on the wasm target
@@ -1415,6 +1440,7 @@ void program_declaration():
 	# scanned tokens are rebuilt into generic_scanned_type and the
 	# declared name is the current token (see grammar/generic.w).
 	if (generic_declaration_scan()):
+		object_attributes_generic(generic_def_count() - 1)
 		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
 		if (export_pending): error(c"'export' is not supported on generic functions")
 		if (static_pending): error(c"'static' is not supported on generic functions")

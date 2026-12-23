@@ -61,6 +61,9 @@ struct statement_ast:
 	int alternate_target
 	int body_target
 	int function_body
+	# K1: this function body's fall-through end checks its 'ensures'
+	# clauses (grammar/contract.w)
+	int ensures_fallthrough
 	char* callee_name
 	int argument_index
 	int control_kind

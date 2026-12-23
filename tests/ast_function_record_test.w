@@ -16,6 +16,13 @@ void scalar_record_init():
 	scalar_record_initialized = 1
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): under isolation every test's process starts from this state
+# instead of building it again.
+void testing_file_setup():
+	scalar_record_init()
+
+
 # Only the owned main function AST survives this closed input and restored
 # tokenizer. The snapshots prove parsing did not start lowering the body.
 function_ast* scalar_record_parse(char* source, int reject = 0):

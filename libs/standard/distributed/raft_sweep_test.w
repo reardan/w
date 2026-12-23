@@ -58,7 +58,7 @@ const int sweep_seed_count = 100
 const int sweep_nodes = 5
 
 
-# Completed-scenario counter asserted by test_sweep_smoke_report: a
+# Completed-scenario counter asserted at the end of each sweep test: a
 # cheap guard that the seed loops were not accidentally short-circuited.
 int sweep_scenarios_run
 
@@ -355,19 +355,23 @@ void sweep_churn(int seed):
 
 # ---- the sweep --------------------------------------------------------------------
 
+# A scenario counts itself as its last step, so each sweep checks that
+# every one of its seeds ran to the end. (Each test checks its own
+# count: one test that summed both sweeps only held in definition order
+# in one process.)
 void test_sweep_lossy_life():
+	int before = sweep_scenarios_run
 	int seed = 1
 	while (seed <= sweep_seed_count):
 		sweep_lossy_life(seed)
 		seed = seed + 1
+	assert_equal(before + sweep_seed_count, sweep_scenarios_run)
 
 
 void test_sweep_churn():
+	int before = sweep_scenarios_run
 	int seed = 1
 	while (seed <= sweep_seed_count):
 		sweep_churn(seed)
 		seed = seed + 1
-
-
-void test_sweep_smoke_report():
-	assert_equal(2 * sweep_seed_count, sweep_scenarios_run)
+	assert_equal(before + sweep_seed_count, sweep_scenarios_run)

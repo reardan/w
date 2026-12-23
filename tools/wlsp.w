@@ -22,6 +22,8 @@ and lib/json_rpc.w (jsonrpc_serve_blocking). Methods, first slice:
   textDocument/didOpen / didChange / didClose       document sync (full)
   textDocument/publishDiagnostics                   from `check --json`
   textDocument/hover                                 from `symbols --json`
+                                                     (kind, name, type and the
+                                                     function's contract clauses)
   textDocument/definition                            from `symbols --json`
 
 didChange is full-text sync (TextDocumentSyncKind.Full == 1): each change
@@ -491,6 +493,20 @@ char* lsp_resolve(json_value* params, json_value** rec_out, char** abs_out):
 	return rel
 
 
+# Append the "requires" or "ensures" array of a symbols --json record,
+# when it has one, as indented clause lines.
+void lsp_hover_clauses(string_builder* v, json_value* rec, char* word):
+	json_value* clauses = json_object_get(rec, word)
+	if ((clauses == 0) || (clauses.type != json_type_array())): return
+	for i in range(json_array_length(clauses)):
+		json_value* clause = json_array_get(clauses, i)
+		if ((clause == 0) || (clause.type != json_type_string())): continue
+		string_append(v, c"\x0a\x09")
+		string_append(v, word)
+		string_append_char(v, ' ')
+		string_append(v, clause.string_value)
+
+
 json_value* lsp_hover(json_value* params, void* ctx):
 	json_value* rec = 0
 	char* abs = 0
@@ -510,6 +526,10 @@ json_value* lsp_hover(json_value* params, void* ctx):
 	string_append(v, name)
 	string_append(v, c": ")
 	string_append(v, type)
+	# A function's contract (docs/projects/contracts.md), one clause per
+	# line under the signature as it is written in the source
+	lsp_hover_clauses(v, rec, c"requires")
+	lsp_hover_clauses(v, rec, c"ensures")
 	string_append(v, c"\x0a```")
 	json_value* contents = json_object()
 	json_object_set(contents, c"kind", json_string(c"markdown"))

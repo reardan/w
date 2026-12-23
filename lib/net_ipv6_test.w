@@ -245,7 +245,7 @@ void test_udp_ipv6_loopback():
 	int sender = socket_udp_ipv6()
 	asserts(c"sender bind", socket_bind_ipv6(sender, loopback, 0) >= 0)
 	sockaddr_in6 sender_addr
-	socket_getsockname_ipv6(sender, &sender_addr)
+	asserts(c"sender getsockname", socket_getsockname_ipv6(sender, &sender_addr) >= 0)
 	assert_equal(5, socket_send_to_ipv6(sender, c"hello", 5, 0, loopback, port))
 	char* buf = cast(char*, malloc(16))
 	sockaddr_in6 from
@@ -267,7 +267,7 @@ void test_connect_addresses_falls_back_to_ipv4():
 	asserts(c"bind", socket_bind_ipv4(server, ip4_from_string(c"127.0.0.1"), 0) >= 0)
 	asserts(c"listen", socket_listen(server, 1) >= 0)
 	sockaddr_in bound
-	socket_getsockname_ipv4(server, &bound)
+	asserts(c"getsockname", socket_getsockname_ipv4(server, &bound) >= 0)
 	int port = net_htons(bound.port)
 
 	net_address* addrs = cast(net_address*, malloc(sizeof(net_address) * 2))

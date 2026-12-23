@@ -20,8 +20,10 @@ landed 2026-09-25 as `tools/wbuildd.w` (`bin/wbuildd`, target
 records the maintainer's decisions that scoped it and §8 describes
 what was built. The next milestone (issue #483) landed the same day:
 the `build` RPC, client auto-start and the `verify_warm` gate
-(`tests/wbuildd_build_test.w`), described at the end of §8. The REPL
-server and the darwin dirent fix remain unimplemented.
+(`tests/wbuildd_build_test.w`), described at the end of §8. Watch
+mode (`bin/wbuildd watch`, rattle gap plan unit V1) landed 2026-12-22
+with its gate `tests/wbuildd_watch_test.w`; §8 "Watch mode" describes
+it. The REPL server and the darwin dirent fix remain unimplemented.
 
 The #488 `wc2` experiment is complete and retired. Its
 [ownership, cache and benchmark findings](wc2.md) remain available; ongoing
@@ -667,7 +669,8 @@ cannot be overwritten in place).
 `setsid`, output to `bin/.wbuildd.log` — and waits until it answers),
 `stop`, `status [--json]`, `affected PATH...` (the memoized queries an
 edit to PATH would invalidate; it asks a running daemon and never
-starts one), and the queries `check|deps|symbols
+starts one), `watch ...` (rerun on save, "Watch mode" below), and the
+queries `check|deps|symbols
 ARGS` (≡ `bin/wv2 check|deps|symbols ARGS`), `defhash ARGS` (≡ `bin/wv2
 defhash ARGS`, issue #485) and `changed ARGS`
 (≡ `bin/wtest changed ARGS`, including a path list on stdin). The
@@ -679,7 +682,8 @@ test uses so a failed run cannot leave a daemon behind).
 
 **Protocol.** JSON-RPC 2.0 over `lib/framing.w` Content-Length frames
 (`lib/json_rpc.w`, §2.1), methods `check`, `deps`, `symbols`,
-`defhash`, `test_changed`, `affected`, `status`, `shutdown` (protocol 4). A query's params are
+`defhash`, `test_changed`, `affected`, `status`, `shutdown`, and the
+long-lived `build` and `watch` (protocol 4). A query's params are
 `{protocol, cwd, args, stdin?}`; its result is `{stdout, stderr,
 status, cached}` — the one-shot command's raw output bytes rather than
 re-parsed diagnostics, so byte-identity with the one-shot path holds by
@@ -708,7 +712,9 @@ how the gate proves an answer came from the daemon.
   ~1.2s → ~2ms on the x86_64 host this was built on). Which answers an
   event drops is decided by a module graph (below); only a C header
   (`.h`/`.c`, the compiler's only non-`.w` inputs via `import c`)
-  edited, `bin/wv2` or `bin/wtest` replaced, or an inotify queue
+  edited, a file in `docs/diagnostics/` changed (a record's `explain`
+  field says which explanations exist), `bin/wv2` or `bin/wtest`
+  replaced, or an inotify queue
   overflow (which also re-walks the watches) still drops the whole
   memo. Requests whose closure cannot be pinned down — several roots,
   an absolute, `..` or dot-directory path, a root whose `deps` fails
@@ -971,3 +977,224 @@ compiler itself, which is correct but not warm. Selection itself still
 runs in `bin/wtest` with its own closure cache; moving it into the
 daemon is the in-memory closure index that §8's `test_changed` notes
 leave open.
+
+### Watch mode (rattle gap plan, unit V1)
+
+Nothing in W rebuilt on save before this. `bin/wbuildd watch` runs
+something once, then again whenever a save concerns it, until Ctrl-C.
+It has three forms:
+
+```sh
+bin/wbuildd watch [-f M] [-j N] [--keep-going] [--no-cache] [--ordered-output] TARGET...
+bin/wbuildd watch --changed [-f M] [-j N] [--keep-going] [--ordered-output]
+bin/wbuildd watch --check [ARCH] [--lint ...] FILE.w...
+```
+
+- **`watch TARGET...`** runs the targets as `bin/wbuildd build
+  TARGET...` does (the arguments are `bin/wexec`'s, including the
+  direct-file form `watch [x64] tests/foo_test.w`), with the run's
+  output in the caller's terminal. It then waits. A save of a file in
+  the input closure of any named target runs them again; wexec's
+  content-hash cache decides which of them actually rerun, so the
+  rerun is what `bin/wexec TARGET...` would do at that moment.
+- **`watch --changed`** waits for a save, then runs the targets
+  `bin/wtest changed --available` selects for the files saved since
+  the last run. That is the selection `./wbuild test_changed` makes for
+  a diff, restricted to the saved files. It does not run anything at
+  the start. A batch that selects no target prints `passed, 0 targets
+  (nothing selected)`.
+- **`watch --check FILE...`** is the plan's `check --watch`. It prints
+  `check --json FILE` for each FILE at the start, and again for a FILE
+  after each save of a file in that FILE's import closure. Each batch
+  ends with a terminator record (below). The words before the files
+  are `bin/wv2 check`'s own (`x64`, `--lint`, ...).
+
+Each form also takes `--debounce-ms N` (default 100) and
+`--once-after=N`, which makes the client exit with status 0 after N
+runs (or N check batches), whether they passed or not. `--once-after`
+is a test aid: it is how a script gets a watch that ends by itself.
+
+**What the caller sees.** Before each run the client writes a note to
+stderr, and after it one status line to stdout:
+
+```
+wbuildd watch: watching (Ctrl-C to stop)
+wbuildd watch: run 1
+wbuildd watch: run 1: passed, 11 targets (1 ran, 9 cached, 1 aggregate), 1733 ms
+wbuildd watch: run 2: saved lib/inotify.w; started after 104 ms
+wbuildd watch: run 2: failed (status 1), 2 of 3 targets finished (1 ran, 1 cached), 412 ms
+```
+
+`N targets` is the size of the run's dependency closure. A cache hit
+counts as cached and a target without steps (an umbrella) as an
+aggregate. The rest ran. The note names up to eight saved files, then
+`(and K more)`. `started after` is the time from the first save of the
+burst to the fork, as the daemon measured it. The run's own output
+sits between the note and the status line, exactly as a `build`
+prints it.
+
+**The terminator record of `--check`.** A batch is the bytes `check
+--json FILE` printed (its NDJSON diagnostics on stdout, its stderr on
+stderr), then one line on stdout:
+
+```json
+{"watch":"done","file":"tests/foo_test.w","run":2,"status":1,"errors":1,"warnings":0,"cached":false,"elapsed_ms":284,"latency_ms":100}
+```
+
+| Field | Meaning |
+|---|---|
+| `watch` | Always `"done"`. No compiler diagnostic has a `watch` key, so this is how a reader tells the terminator from a diagnostic. |
+| `file` | The FILE this batch checked, as named on the command line. |
+| `run` | The batch's number, counted from 1 across all FILEs of this watch. |
+| `status` | The exit status of `check --json FILE`, or -1 when the check could not be run (the reason is on stderr). |
+| `errors`, `warnings` | How many records of the batch have that `severity`. |
+| `cached` | Whether the daemon answered from its memo. |
+| `elapsed_ms` | How long the check took in the daemon. |
+| `latency_ms` | Time from the first save of the burst to the start of the check. 0 for the first batch. |
+
+The diagnostics and the terminator of one batch go out in one write,
+so a reader never sees a terminator before its diagnostics. A clean
+batch is the terminator alone, with `"status":0,"errors":0,"warnings":0`.
+
+**Why the loop is in the daemon.** The alternative was a client that
+watches the tree itself and calls `build` after each save. The daemon
+already holds what the loop needs: the inotify watches over the whole
+tree (a client loop would set up a second set), the event that drops a
+warm hash or the warm manifest (so a run forks from exactly the state
+that event left, with no round trip between the event and the fork),
+and the build RPC's forked executor. It also sees the client die as an
+end of file on the socket. So `watch` is one more long-lived request:
+the client sends `{mode, args, files, env, umask, debounce_ms, runs}`
+with its stdin, stdout and stderr as `SCM_RIGHTS` descriptors, and the
+daemon sends notifications, which the client only prints:
+`watch_started`, `watch_run {run, pid, latency_ms, saved, saved_count}`,
+`watch_done {run, status, elapsed_ms, total, completed, cached,
+aggregates, selected}`, `watch_check {file, run, stdout, stderr,
+status, cached, errors, warnings, elapsed_ms, latency_ms}` and
+`watch_end {reason, restart}`. A request the daemon refuses is
+answered `{error}` and the client exits 2. `status` reports `watches`
+(registered now), `watch_runs` and `watch_probes`.
+
+**Which saves count.** A save is a file closed after writing, renamed
+into place, created, deleted or moved.
+
+- `watch TARGET...`: each run's child reports every file its cache
+  keys read (the import closures of the compile roots and the declared
+  `inputs`) and the keys themselves. A save of one of those files runs
+  again. Any other save outside `bin/` forks a silent *probe*: a child
+  that regenerates the manifest as a build would and recomputes the
+  keys, without running anything. A key that differs from the last
+  run's means run again, and equal keys mean do nothing. That is how a
+  new file that joins a closure is picked up: a new file under a
+  declared input directory, a new test that an umbrella now contains
+  and an edited `# wbuild:` directive all change a key. A probe costs
+  one manifest generation and the key hashing, and prints nothing.
+- While the inputs are not known, every save outside `bin/` runs
+  again. That is the case for a target with steps and no cache key
+  (`force` without `inputs`), for `--no-cache`, and after a failed run
+  that did not reach every target or whose compile root no longer
+  compiles (`bin/wv2 deps` prints no closure for a root with a compile
+  error, so the key covers only the declared inputs).
+- `watch --changed`: every save outside `bin/` counts, and its path
+  goes to `bin/wtest changed`.
+- `watch --check`: a save of a file in FILE's import closure, which is
+  the closure of the memoized `deps` answer the check ran beside. A
+  FILE that does not compile has no known closure, so until it compiles
+  again any `.w` save re-checks it. A `.h` or `.c` save and a replaced
+  `bin/wv2` re-check every FILE.
+
+**Ignored.** Dot directories such as `.git/` (the daemon never watches
+them), editor swap and backup files (`.name`, `name~`), and everything
+under `bin/`. The one exception under `bin/` is a file that a cache
+key or an import closure names, such as a scratch source, and the `-f`
+manifest. When the inotify queue overflows, every watch but
+`--changed` runs again, since any file may have been saved.
+
+**Debounce and one run at a time.** A save that counts starts a timer.
+The run starts once `--debounce-ms` (100) pass without another such
+save, and at the latest ten times that after the first, so a tool that
+keeps writing cannot hold a run off forever. A watch has one child at
+a time. Saves that arrive while it runs only mark the watch, and when
+the child has reported, the timer starts again. A save during a run
+therefore costs exactly one more run, however many saves there were,
+and the last save is never dropped. The rerun sees the content of the
+last save because the daemon drains its inotify queue before it forks.
+
+**Idle cost.** An idle watch uses no CPU. The daemon blocks in its
+event loop's `poll`, and its one periodic timer, the
+`--idle-timeout-ms` check, is paused while a watch is registered (a
+watch keeps the daemon alive). The client blocks in a `poll` on the
+socket and a self-pipe that its signal handler writes to.
+`wbuildd_watch_test` reads both processes' CPU ticks from
+`/proc/<pid>/stat` across 1.5 s of idling and requires 0 for the
+client and at most 1 for the daemon.
+
+**Ending it.** Ctrl-C (SIGINT) ends the watch with exit status 0 and
+leaves the daemon running. SIGTERM and SIGHUP end it with 128 + the
+signal. When a run is in flight the client forwards the signal to it,
+as `build` does, and waits up to three seconds for the run's status
+line (`failed (status 130)` after Ctrl-C). A second signal ends the
+wait. `bin/wbuildd stop` ends every watch: the client prints `wbuildd
+watch: the daemon stopped` and exits 1. A watch with a run in flight
+ends when that run has finished, as the daemon waits for a build. A daemon that stops because its own binary or `bin/wexec` was
+rebuilt tells the client to connect again: the client prints `wbuildd
+watch: the daemon's binary was replaced; connecting again`, starts the
+new daemon, and goes on with the same run numbers. `watch TARGET...`
+then runs once more, which is a cache hit unless something changed.
+The client gives up after three sessions in a row that produced no
+run.
+
+**Hosts.** Linux only, like the daemon. On another host the client
+prints `wbuildd watch: not supported on this host: it needs the
+wbuildd daemon, which needs Linux inotify` and exits 2. The plan's row
+said the Mac falls back to polling. That was not built: there is no
+daemon on the Mac to poll for, and a polling watcher could not be an
+idle one. `--no-daemon` and `WBUILDD=0` are refused the same way,
+since there is no one-shot command to fall back to.
+
+**Measured** (`wbuildd_watch_test`, 4 cores): from a save to the start
+of the rerun is 100 to 104 ms, which is the debounce plus 0 to 4 ms.
+That held with two copies of the test and four busy loops running at a
+load average of 16. From a save to the end of a `--check` batch for a
+small file is 300 to 580 ms, nearly all of it the compiler. In this
+checkout, `watch inotify_test` started its rerun 119 to 133 ms after a
+save.
+
+**The gate.** `./wbuild wbuildd_watch_test`
+(`tests/wbuildd_watch_test.w`) builds a miniature checkout under
+`bin/`, with its own daemon and socket, and checks: the first run and
+its status line; idle CPU; a save inside the closure starts a rerun
+within one second (the best of up to five tries, so a loaded machine
+does not fail it) and the rerun shows the new content; a save outside
+the closure costs a probe and no run; a new file under an input
+directory is picked up; SIGINT exits 0 and the daemon survives; two
+saves during a run produce exactly one more run, which sees the second
+save; `--changed` selects by saved file; `--check` prints a diagnostic
+then the terminator for an introduced error, a clean batch after the
+fix, and nothing for an unrelated file; `stop` ends a watch; and a
+replaced `bin/wexec` makes the client connect again.
+
+**Limits.**
+
+- A run takes `bin/.wexec_lock`, as every build does, so a `./wbuild`
+  in another terminal and a watch's run wait for each other.
+- A target that rewrites one of its own inputs outside `bin/` reruns
+  forever, and while the inputs are not known, so does a target that
+  writes any file outside `bin/`. The events a run causes are applied
+  before its status line, so they are seen as saves made during the
+  run.
+- Under `bin/` only files a key or closure names count. A watch whose
+  inputs are not known does not react to other saves there, because a
+  failing run's own scratch files would then rerun it forever.
+- Files outside the checkout root are not watched.
+- A `--check` batch runs the compiler inside the daemon's single
+  thread, as a `check` request does, so other requests wait for it.
+- `watch --changed` passes at most 4096 saved paths per batch to
+  `bin/wtest`.
+- `watch --changed` runs whatever `bin/wtest changed` selects, however
+  long it takes. In this checkout a save of any file under `tests/`
+  selects `wfuzz_c_import`, which fuzzes for up to an hour, because
+  that target declares `tests/` as data. Ctrl-C stops the run.
+- The first `watch --changed` batch after a build pays for `bin/wtest
+  changed`'s import-closure cache, which can take minutes
+  (`bin/.wtest_deps_cache`). Later batches are fast.

@@ -158,6 +158,10 @@ void test_mask_records():
 
 
 void test_atlas_decode():
+	# A glyph is rasterized into the atlas the first time it is asked
+	# for, and the atlas built below is a copy: ask for 'A' first, so the
+	# copy holds it whether or not an earlier test did.
+	ui_glyph a = ui_font_glyph(0, 'A')
 	char* pixels = ui_font_build_atlas()
 	int width = ui_font_atlas_w()
 
@@ -172,7 +176,6 @@ void test_atlas_decode():
 		row = row + 1
 
 	# 'A' body glyph: solid ink, background, and antialiased edges.
-	ui_glyph a = ui_font_glyph(0, 'A')
 	int solid = 0
 	int background = 0
 	int partial = 0

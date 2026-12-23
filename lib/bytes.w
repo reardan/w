@@ -22,22 +22,27 @@
 import structures.string
 
 
+@pure
 int load_be16(char* p):
 	return ((p[0] & 255) << 8) | (p[1] & 255)
 
 
+@pure
 int load_be24(char* p):
 	return ((p[0] & 255) << 16) | ((p[1] & 255) << 8) | (p[2] & 255)
 
 
+@pure
 int load_be32(char* p):
 	return ((p[0] & 255) << 24) | ((p[1] & 255) << 16) | ((p[2] & 255) << 8) | (p[3] & 255)
 
 
+@pure
 int load_le16(char* p):
 	return (p[0] & 255) | ((p[1] & 255) << 8)
 
 
+@pure
 int load_le32(char* p):
 	return (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)
 
@@ -92,7 +97,7 @@ void string_append_be32(string_builder* b, int v):
 
 # 0xffffffff built at runtime (lib/sha256.w's sha256_mask32 discipline):
 # -1 on a 32-bit target, 4294967295 on a 64-bit one; the same low 32 bits.
-int bytes_mask32():
+int bytes_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
@@ -194,7 +199,9 @@ void string_append_be64(string_builder* b, int v):
 # Unsigned lexicographic order of two byte strings: -1, 0 or 1. A proper
 # prefix sorts first. Bytes compare as 0..255 (never as signed chars), so
 # 0x80..0xff sort after 0x00..0x7f and an embedded NUL is an ordinary byte.
+@pure
 int bytes_compare(char* a, int a_length, char* b, int b_length):
+	ensures (result >= -1) && (result <= 1)
 	int n = a_length
 	if (b_length < n): n = b_length
 	for i in range(n):
@@ -208,6 +215,7 @@ int bytes_compare(char* a, int a_length, char* b, int b_length):
 	return 0
 
 
+@pure
 int bytes_equal(char* a, int a_length, char* b, int b_length):
 	if (a_length != b_length): return 0
 	for i in range(a_length):

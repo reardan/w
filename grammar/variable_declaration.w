@@ -33,6 +33,9 @@ int inferred_storage_type(char* name, int got):
 # bindings are found. Globals stay silently shadowable, matching typed
 # declarations.
 void inferred_redeclaration_check(char* name):
+	# '_ := f()' discards a result on purpose (compiler/lint.w,
+	# unused-result), and a block may do that more than once
+	if ((name[0] == '_') && (name[1] == 0)): return;
 	int existing = sym_lookup(name)
 	if (existing < 0): return;
 	int visibility = table[existing + 1]

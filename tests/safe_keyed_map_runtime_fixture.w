@@ -11,6 +11,8 @@ struct Name:
 	int salt
 
 
+# wraps: string hash for the keyed map (--safe does not accept wrap_mul)
+@wrapping
 int name_hash(ref Name* key):
 	ref WByteString* text = key.text
 	int h = key.salt

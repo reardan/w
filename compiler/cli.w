@@ -2,6 +2,7 @@
 # This is a process entry API: call once with the original argc/argv.
 import compiler.compiler
 import compiler.coverage_exec
+import compiler.explain
 import debugger.wdbg
 import lib.crash
 import tools.reduce
@@ -17,6 +18,43 @@ int subcommand_of(char* word):
 	if (strcmp(word, c"defhash") == 0): return 4
 	if (strcmp(word, c"tree") == 0): return 5
 	return 0
+
+
+# $W_FLAGS (K2, docs/projects/overflow_trap.md "Building existing
+# targets under the flag"): extra options for a plain compile, split at
+# spaces and inserted before the command line's own arguments, so the
+# command line still wins wherever an option's last spelling wins.
+# 'W_FLAGS=--overflow=trap ./wbuild <targets>' builds existing targets
+# in another mode without editing them; tools/wexec.w hashes the
+# variable into its cache keys. The subcommands (check, deps, symbols,
+# inspect, ...) do not read it. Returns argv, or the widened copy, and
+# its length through argc_out.
+int compile_env_flags(int argc, int argv, int* argc_out):
+	*argc_out = argc
+	char* flags = env_get(c"W_FLAGS")
+	if (flags == 0): return argv
+	char* words = strclone(flags)
+	int count = 0
+	int i = 0
+	while (words[i]):
+		if ((words[i] != ' ') && ((i == 0) || (words[i - 1] == ' '))): count = count + 1
+		i = i + 1
+	if (count == 0): return argv
+	char** old_args = cast(char**, argv)
+	char** args = cast(char**, malloc((argc + count + 1) * __word_size__))
+	args[0] = old_args[0]
+	int n = 1
+	i = 0
+	while (words[i]):
+		if (words[i] == ' '): words[i] = 0
+		else if ((i == 0) || (words[i - 1] == 0)):
+			args[n] = words + i
+			n = n + 1
+		i = i + 1
+	for k in range(1, argc): args[n + k - 1] = old_args[k]
+	args[argc + count] = 0
+	*argc_out = argc + count
+	return cast(int, args)
 
 
 export int compiler_main(int argc, int argv):
@@ -37,6 +75,8 @@ export int compiler_main(int argc, int argv):
 	# wdbg_main later replaces these handlers with its own post-mortem
 	# ones for the --debug path.
 	crash_handler_install()
+	# The "explain" field of 'check --json' records (compiler/explain.w)
+	diag_explain_hook = cast(int, explain_path_for)
 	if (argc >= 3):
 		# 'w x64 check f.w': the target selector may precede the
 		# subcommand word. Record it for link_impl and dispatch on the
@@ -55,6 +95,7 @@ export int compiler_main(int argc, int argv):
 		# arguments do not participate in compiler target-selector shifting.
 		if (strcmp(*first_arg, c"reduce") == 0): return reduce_main(argc, argv)
 		if (strcmp(*first_arg, c"inspect") == 0): return inspect_main(argc, argv)
+		if (strcmp(*first_arg, c"explain") == 0): return explain_main(argc, argv)
 		int subcommand = subcommand_of(*first_arg)
 		if (subcommand == 1): return check_main(argc, argv)
 		if (subcommand == 2): return deps_main(argc, argv)
@@ -66,7 +107,9 @@ export int compiler_main(int argc, int argv):
 			# that disagrees with either.
 			println(c"w 0.3.0")
 			return 0
-	return link(argc, argv)
+	int compile_argc = argc
+	int compile_argv = compile_env_flags(argc, argv, &compile_argc)
+	return link(compile_argc, compile_argv)
 
 # wbuild: library=wcompiler kind=shared arch=x64
 # wbuild: library=wcompiler_static kind=static arch=x64

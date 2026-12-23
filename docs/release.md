@@ -53,7 +53,8 @@ verify natively). `./wbuild verify_arm64` still works locally.
    ```
 
 5. The workflow publishes the release with auto-generated notes and all
-   assets. Confirm the 7 assets are present.
+   assets. Confirm the 6 assets (five binaries and `SHA256SUMS`) are
+   present.
 
 No local `gh` calls or local builds are involved; the release is created
 in CI with the workflow token.
@@ -86,3 +87,114 @@ built fixpoint onto the (untracked) seed files for local iteration, and
 promotion — or in a stale checkout after a `SEEDS` bump — `wbuild` prints
 a one-line notice that the seed differs from its pin; `rm w` (or
 `w_darwin` / `w.exe`) re-downloads the pinned one.
+
+## Seed chain
+
+`bin/seed_chain` (`tools/seed_chain.w`, built by `./wbuild seed_chain`)
+checks that a release's binaries are what its tagged source produces
+when bootstrapped from the seed that tag pinned. A link is one release
+asset; the tool rebuilds it and prints
+
+```
+<tag> <seed tag> <asset> <method> <expected sha256> <rebuilt sha256> MATCH|MISMATCH
+```
+
+The expected hash is the asset's line in the tag's `SHA256SUMS`. The
+downloaded asset and the `SEEDS` pin, where `SEEDS` pins that asset,
+must agree with it. The exit status is 1 if any link mismatched.
+
+Run it when cutting a release and after a `SEEDS` bump, on Linux x86-64
+with `git`, `tar`, `curl`, `unshare`, `mount` and `chroot`:
+
+```sh
+git fetch origin 'refs/tags/v*:refs/tags/v*'
+./wbuild seed_chain
+./bin/seed_chain --sudo --chain /tmp/seedchain      # as root, drop --sudo
+./bin/seed_chain --sudo --asset all v0.3.0 v0.1.0 /tmp/seedchain   # one release
+```
+
+`--chain` checks every row of `SEEDS`, then follows each seed back
+through the `SEEDS` file at its own tag until it reaches a seed that was
+committed in a tree (written `tree` on the command line: v0.1.0 predates
+`SEEDS`). The explicit form takes a tag, the tag of the seed to build
+with, and a scratch directory; the tool's header lists the options. A
+full `--chain` run is four links and took about four minutes on a
+four-core machine. It is not part of `tests`: it needs the network and
+several compiler builds. `seed_chain_test` (in `tests`) covers the
+parsing and comparison logic without either.
+
+How each asset is rebuilt:
+
+| Asset | Method | Steps |
+|---|---|---|
+| `w-x86_64-linux` | `wbuild` | the tag's own `./wbuild verify_x64`, then `bin/wv3_64`, as the release leg does |
+| `w-x86-linux` | `wbuild` | the tag's `./wbuild verify`, then `bin/wv3` |
+| `w-wasm32-wasi.wasm` | `cross` | `bin/wv3 wasm w.w` |
+| `w-arm64-linux` | `cross` | `bin/wv3_64 arm64 w.w` |
+| `w-arm64-macos` | `cross` | `bin/wv3_64 arm64_darwin w.w`, on Linux |
+| `w-x86_64-windows.exe` | `cross` or `cross+path` | `bin/wv3_64 win64 w.w`, on Linux, then the embedded checkout path respelled |
+
+Three facts the tool had to be built around:
+
+- **Release binaries embed the absolute path of their checkout.** The
+  Linux ELF binaries of all three releases name every source file by
+  absolute path (164 strings in v0.3.0), and since v0.3.0 the Mach-O
+  and PE binaries do too; the wasm module does not. The same source
+  built in another directory has a different sha256. The tool therefore builds inside a private mount namespace
+  (`unshare -m`, which needs root) where the scratch tree appears at the
+  runner's path: `/home/runner/work/w/w`, `/Users/runner/work/w/w` for
+  the macOS asset, and `/Z/home/runner/work/w/w` for the Windows one.
+  Nothing outside the scratch directory is created. `--in-place` skips
+  the namespace and always reports MISMATCH.
+- **The Windows path cannot exist on Linux.** The wine-hosted compiler
+  records `Z:/home/runner/work/w/w/...`. The cross-build runs at
+  `/Z/home/runner/work/w/w`, which has the same length, and the tool
+  rewrites that prefix in the output before hashing (`cross+path`; the
+  v0.3.0 binary has 164 such strings and no other difference).
+- **A cross-compiler must have the target's word size.** The 32-bit
+  `bin/wv2` cannot fold a constant wider than 32 bits, so its win64
+  output is correct but differs from the natively hosted compiler's.
+  The 64-bit fixpoint `bin/wv3_64` builds the 64-bit targets and the
+  32-bit `bin/wv3` builds wasm.
+
+The seed that built a release is the one the `SEEDS` file *at that tag*
+names, which is not always the previous release: v0.2.0 and v0.3.0 were
+both bootstrapped from v0.1.0's `w-x86-linux`.
+
+### Last run: 2026-12-22
+
+Every asset of every published release, 16 links, all MATCH:
+
+| Tag | Seed | Assets | Result |
+|---|---|---|---|
+| v0.3.0 | v0.1.0 `w-x86-linux` | `w-x86_64-linux`, `w-x86-linux` (`wbuild`); `w-wasm32-wasi.wasm`, `w-arm64-macos` (`cross`); `w-x86_64-windows.exe` (`cross+path`) | 5 of 5 identical, and the three that `SEEDS` pins equal their pins |
+| v0.2.0 | v0.1.0 `w-x86-linux` | the same five; the Windows binary needed no respelling | 5 of 5 identical |
+| v0.1.0 | the `w` committed in the tag's tree (sha256 `a9957398...37652ad7f9`) | the same five and `w-arm64-linux`; no respelling | 6 of 6 identical |
+
+`./bin/seed_chain --chain` covers the four links the current pins depend
+on: the three v0.3.0 seeds, and v0.1.0's `w-x86-linux` from the tree
+seed. As a cross-check, v0.3.0's `w-x86_64-linux` rebuilt from v0.2.0's
+seed instead of v0.1.0's gave the same bytes, so the result did not
+depend on which of the two seeds was used.
+
+What the run does not show:
+
+- The chain ends at the `w` binary committed at v0.1.0. It is the last
+  of 22 commits that changed that file, each a hand-run `./wbuild
+  update`. Those links are not checked, and they were built at unknown
+  paths, so they may not be reproducible at all.
+- The macOS and Windows binaries were not rebuilt the way the release
+  built them (natively on macOS, under wine). The run shows the
+  published bytes equal a Linux cross-build, which is the stronger
+  statement about what they contain, but it does not exercise the
+  pinned `w_darwin` or `w.exe` as seeds.
+- A seed that miscompiles in a way that reproduces itself would pass.
+  Rebuilding v0.3.0 from two different seeds is weak evidence against
+  that, since both descend from the same tree seed.
+
+The release workflow does not run the check yet: workflow files cannot
+be changed from a cloud session. The proposed job is
+`release_seed_chain.patch` in the project's `rattle-plan` files (apply
+with `git apply`). It makes `publish` wait for a `seed_chain` job that
+runs `--chain` and then rebuilds the binaries about to be published from
+the pinned seed on a second runner.

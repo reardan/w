@@ -111,6 +111,8 @@ int main():
 		if (scoped != 11): return 34
 	if (scoped != 7): return 35
 	if (default_add() != 4 || default_add(8) != 9): return 36
+	# wrap_add, wrap_sub, wrap_mul: the word operations (overflow_trap.md)
+	if (wrap_sub(wrap_mul(wrap_add(scoped, 2147483640), 3), 6) / 3 != 2147483645): return 37
 	return 73
 
 

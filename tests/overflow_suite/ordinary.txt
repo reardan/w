@@ -1,0 +1,2 @@
+# what a run of the unlisted stops in the ordinary mode would report
+gamma_test

@@ -136,6 +136,13 @@ block adds:
   names `portable` drops the W body from that target entirely.
 - **`db 0xNN, ...`** for raw bytes on every ISA (tables, padding). An
   arm64 instruction after `db` bytes must still be 4-byte aligned.
+- **Packed SSE/SSE2** over `xmm` registers in x86 and x64 blocks
+  (`movups`, `addps`, `pcmpeqb`, `pmovmskb`, ...: `asm_enc_packed` in
+  `libs/asm/x86_encode.w`, 127 mnemonics, checked against the GNU
+  assembler by `tests/asm_sse2_packed_test.w`). Encode direction only:
+  the decoder does not know them yet. arm64 blocks have no NEON
+  mnemonics; `docs/projects/simd.md` lists what stage 1 of the SIMD
+  design needs there.
 
 Operands are checked before encoding, because the text assembler is
 lenient: an unknown word is reported as an unknown register or label

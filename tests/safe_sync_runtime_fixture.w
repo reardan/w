@@ -316,6 +316,53 @@ int generic_payloads():
 	return 0
 
 
+int add_ordered(ref WSafeMutex[int]* outer, ref WSafeMutex[int]* inner):
+	for i in range(500):
+		own[a] WSafeGuard[int]* first = safe_mutex_lock(outer)
+		own[b] WSafeGuard[int]* second = safe_mutex_lock(inner)
+		refmut int* value = safe_guard_value(second)
+		*value = *value + 1
+	return 1
+
+
+struct Ordered:
+	own WSafeMutex[int]* outer
+	own WSafeMutex[int]* inner
+
+
+type OrderedWork = fn[](ref Ordered*) -> int
+
+
+int ordered_work(ref Ordered* pair):
+	return add_ordered(pair.outer, pair.inner)
+
+
+# Lock levels (lib/lock_level.w): two leveled mutexes taken from the
+# higher level to the lower on two threads at once, a try-lock taken out
+# of order (recorded, not checked) and released by its guard's drop, and
+# an early unlock of the outer guard. A wrong record would end the run
+# with a lock-level report; the per-thread records must not leak.
+int leveled():
+	own Ordered* pair = new Ordered(safe_mutex_new_level(boxed(0), 20), safe_mutex_new_level(boxed(0), 10))
+	ref Ordered* shared = pair
+	OrderedWork* work = ordered_work
+	if (safe_thread_fork_join(work, shared, shared) != 2): return 1
+	if (read_locked(pair.inner) != 1000): return 2
+	if (1):
+		own[a] WSafeGuard[int]* low = safe_mutex_lock(pair.inner)
+		optown[b] WSafeGuard[int]* high = safe_mutex_try_lock(pair.outer)
+		if (!high): return 3
+		if (unlocked(pair.outer)): return 4
+	if (unlocked(pair.outer) == 0): return 5
+	if (unlocked(pair.inner) == 0): return 6
+	own[c] WSafeGuard[int]* first = safe_mutex_lock(pair.outer)
+	own[d] WSafeGuard[int]* second = safe_mutex_lock(pair.inner)
+	safe_guard_unlock(first)
+	if (unlocked(pair.outer) == 0): return 7
+	if (unlocked(pair.inner)): return 8
+	return 0
+
+
 int exercise():
 	int status = exit_paths()
 	if (status != 0): return status
@@ -323,6 +370,8 @@ int exercise():
 	if (status != 0): return 20 + status
 	status = generic_payloads()
 	if (status != 0): return 40 + status
+	status = leveled()
+	if (status != 0): return 60 + status
 	return 0
 
 

@@ -51,6 +51,13 @@ char* safe_repl_build():
 	return safe_repl_binary
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): every test drives this binary, and under isolation each would
+# build it again in its own process.
+void testing_file_setup():
+	safe_repl_build()
+
+
 # Run one session with the fixture loaded.
 process_result* safe_repl_run(char* input):
 	char** args = strv_new(4)

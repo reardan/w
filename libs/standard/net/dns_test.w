@@ -413,7 +413,7 @@ void test_dns_query_server_mock_udp():
 		int received = socket_recv_from_ipv4(server, buf, 512 - 16, 0, &from)
 		if (received < 12): exit(1)
 		int response_len = dns_test_mock_answer(buf, received)
-		socket_send_to_ipv4(server, buf, response_len, 0, net_htonl(from.ip_address), net_htons(from.port))
+		if (socket_send_to_ipv4(server, buf, response_len, 0, net_htonl(from.ip_address), net_htons(from.port)) < 0): exit(1)
 		exit(0)
 
 	int ip = 0
@@ -456,7 +456,7 @@ void test_dns_query_server_mock_tcp_fallback():
 		truncated[2] = 0x83
 		truncated[3] = 0x80
 		for z in range(4, 12): truncated[z] = 0
-		socket_send_to_ipv4(udp_server, truncated, 12, 0, net_htonl(from.ip_address), net_htons(from.port))
+		if (socket_send_to_ipv4(udp_server, truncated, 12, 0, net_htonl(from.ip_address), net_htons(from.port)) < 0): exit(1)
 
 		# Full answer over TCP, RFC 1035 4.2.2 length-prefixed.
 		int conn = socket_accept_connection(tcp_server)
@@ -717,6 +717,8 @@ void test_dns_cache_capacity_and_flush_generation():
 	asserts(c"in-flight lookup survived flush", dns_cache_answers == 0)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_dns_cache_monotonic_signed_wrap():
 	dns_cache_clear()
 	dns_cache_store(c"wrap.example", 42, dns_result_ok, 60, dns_cache_generation)
@@ -745,6 +747,8 @@ void test_dns_cache_hosts_reload_overrides_negative():
 	dns_cache_test_join(pid, server)
 
 
+# wraps: builds timestamps that cross the 32-bit wrap to test the wrap-safe comparison
+@wrapping
 void test_dns_cache_long_idle_does_not_revive_expired_entries():
 	dns_cache_clear()
 	dns_cache_store(c"idle.example", 42, dns_result_ok, 60, dns_cache_generation)

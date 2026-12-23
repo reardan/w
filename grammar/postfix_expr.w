@@ -49,7 +49,97 @@ void bounds_trap_call(char* helper_name):
 	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
 	push_ebx()
 	push_eax()
+	# A trap path is not an effect of the function (compiler/effects.w)
+	effects_suspend()
 	call_symbol(t, helper_name)
+	effects_resume()
+
+
+# The division check's trap path (K3, code_generator/x86.w's
+# div_zero_check): call the noreturn __w_div_trap(), found and declared
+# like the bounds helpers above. The inline table counts the call
+# instruction as one that never returns, so a body whose only call is
+# this trap keeps its call-free fast path and can still be inlined
+# (compiler/inline_table.w, inline_body_end).
+void div_trap_call():
+	char* helper_name = c"__w_div_trap"
+	int t = sym_lookup(helper_name)
+	# --freestanding (x64 objects only): the same ud2 as a failed
+	# bounds check, unless the object defined the helper above
+	if (freestanding_mode && (t < 0)):
+		emit(2, c"\x0f\x0b")
+		return;
+	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
+	int calls = inline_real_calls
+	call_noreturn_cold = 1
+	effects_suspend()
+	call_symbol(t, helper_name)
+	effects_resume()
+	call_noreturn_cold = 0
+	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
+
+
+# The overflow checks' trap path (K2, --overflow=trap:
+# code_generator/x86.w "overflow checks"): call the noreturn runtime
+# helper for the check's kind (structures/w_list.w), found, declared
+# and counted like __w_div_trap above. Reached only when the check
+# failed, so nothing it would do for a call that returns is done: no
+# parked register is spilled (code_generator/x86.w, ers_spill_all), no
+# loop-owned register saved, and the call does not make its operand
+# impure for the bool-bitwise hint (emitted_call_count).
+char* overflow_trap_name(int kind):
+	if (kind == 1): return c"__w_overflow_trap_add"
+	if (kind == 2): return c"__w_overflow_trap_sub"
+	if (kind == 3): return c"__w_overflow_trap_mul"
+	if (kind == 4): return c"__w_overflow_trap_neg"
+	if (kind == 5): return c"__w_overflow_trap_narrow"
+	if (kind == 6): return c"__w_overflow_trap_shift"
+	return c"__w_overflow_trap_div"
+
+
+# Declare every runtime helper that compiled code calls without the
+# source naming it, before the runtime itself is imported (link_impl,
+# the REPL). The modules compiled ahead of structures/w_list.w, where
+# the helpers are defined (the allocator, lib/stack_trace.w), are
+# checked like any other code, and a declaration first made inside one
+# of their function bodies would be dropped with the body's scope,
+# leaving the call unpatched (compiler/symbol_table.w,
+# sym_scope_drop_check). Declared without a source location, so the
+# definition supplies it together with the real return type.
+void runtime_helper_declare(char* name):
+	if (sym_lookup(name) >= 0): return;
+	int t = sym_declare_global(name, 4, 2)
+	sym_set_decl_location(t, -1, 0, 0)
+
+
+void runtime_helpers_declare():
+	runtime_helper_declare(c"__w_bounds_trap")
+	runtime_helper_declare(c"__w_div_trap")
+	runtime_helper_declare(c"__w_contract_trap")
+	runtime_helper_declare(c"__w_new_object")
+	for kind in range(1, 8): runtime_helper_declare(overflow_trap_name(kind))
+
+
+void overflow_trap_call(int kind):
+	char* helper_name = overflow_trap_name(kind)
+	int t = sym_lookup(helper_name)
+	overflow_note_simple = 0
+	# --freestanding: ud2, unless the object defined the helper above
+	if (freestanding_mode && (t < 0)):
+		emit(2, c"\x0f\x0b")
+		return;
+	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
+	int calls = inline_real_calls
+	int emitted = emitted_call_count
+	int start = codepos
+	call_noreturn_cold = 2
+	call_symbol(t, helper_name)
+	call_noreturn_cold = 0
+	emitted_call_count = emitted
+	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
+	# one 'call rel32' to the defined helper: a store fold may take the
+	# check back and emit it again (overflow_note_take)
+	if ((target_isa == 0) && (table[t + 1] == 'D') && (codepos - start == 5) && (inline_real_calls - calls == 1)): overflow_note_simple = 1
 
 
 void buffer_bounds_check():
@@ -300,7 +390,9 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 			diag_part(c" arguments, got ")
 			if (callee_is_stub): error(itoa(passed_args))
 			else: type_error(itoa(passed_args))
-	if (callee_name != 0): free(callee_name)
+	# A callee that is not a function's name: a function pointer, whose
+	# target no effect set can be read from (compiler/effects.w)
+	if (callee_type != 4): effects_note_construct(effect_reason_indirect)
 
 	# A known W callee (the call record for this base, unit A4) is one
 	# `call rel32` -- or, for a small leaf callee (kind 4, unit A5), its
@@ -327,6 +419,10 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 		lea_eax_esp_plus(0)
 		type = type_value(declared_return)
 	else if (declared_return >= 0): type = type_value(declared_return)
+	# unused-result (compiler/lint.w): the callee's name outlives an
+	# inlined body's own calls, so it is freed only here
+	lint_note_call(callee_name, callee_sym, declared_return)
+	if (callee_name != 0): free(callee_name)
 	return type
 
 
@@ -490,6 +586,7 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 	free(cast(char*, c_variadic_record_types))
 	c_variadic_record_types = outer_record_types
 	pop_to(s)
+	lint_note_call(0, callee_sym, declared_return)
 	int type = 3  # call results are plain values
 	last_call_return_type = declared_return
 	last_call_end = codepos
@@ -921,6 +1018,7 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 						if (has_return_buffer):
 							lea_eax_esp_plus(0)
 							type = type_value(declared_return)
+						lint_note_call_tail()
 						free(method_symbol)
 					else:
 						type_suggest_fields(member_name, type)

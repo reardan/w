@@ -12,6 +12,7 @@ description: Diagnose W compile errors and warnings with the compiler's structur
 ./bin/wv2 check --json x64 file.w    # same, 64-bit target
 ./bin/wv2 check --strict file.w      # warnings promoted to a failing exit
 ./bin/wv2 symbols --json file.w      # declaration metadata (go-to-definition)
+./bin/wv2 explain W0005              # what a diagnostic code means, an example, the fix
 ```
 
 `bin/wv2` comes from `./wbuild build` (or any `./wbuild` target). No ELF is
@@ -20,8 +21,29 @@ written in check mode, so this is the cheapest way to validate an edit.
 ## Reading the output
 
 One JSON object per line: `file`, `line`, `column` (1-based), `severity`
-(`warning` | `error`), `message`, `token`, `arch`. Empty stdout with exit
-0 means the file is clean. Exit 1 means an error record was emitted.
+(`warning` | `error`), `message`, `token`, `arch`, `code`, and `related`
+(the declaration the diagnostic is about, when there is one). Empty
+stdout with exit 0 means the file is clean. Exit 1 means an error record
+was emitted.
+
+## Explaining a diagnostic
+
+Every record carries a stable `code` such as `W0005`. When the message
+alone does not tell you what to change:
+
+```sh
+./bin/wv2 explain W0005              # also: w0005, or just 5
+./bin/wv2 explain 'safe: use of uninitialized or moved value'
+./bin/wv2 explain --list             # every code: name, file or -, message shape
+```
+
+It prints `docs/diagnostics/<code>.md`: what the message means, a minimal
+program that produces it, and the corrected program. The record's
+`explain` field holds that path when the file exists, so you can read it
+directly. A code with no file yet prints its message shape (`@` marks
+the parts that vary). `W0413` covers every `safe:` message; pass the
+message text to get the entry for that one (see the w-safe-mode skill).
+`W0000` means the message has no code yet.
 
 Limitations to remember:
 
@@ -48,6 +70,7 @@ conversation.
 
 1. Edit the file.
 2. `./bin/wv2 check --json <file>` (or read the hook's injected output).
-3. Fix, re-check until stdout is empty.
-4. Pick tests with `./bin/wtest changed <file>` (see the w-select-tests
+3. For a diagnostic you do not recognize, `./bin/wv2 explain <code>`.
+4. Fix, re-check until stdout is empty.
+5. Pick tests with `./bin/wtest changed <file>` (see the w-select-tests
    skill) and run them.

@@ -242,7 +242,7 @@ void debug_tbl_ensure_capacity():
 void debug_tbl_append(int ptr, int region, int region_size, int size):
 	# Fail explicitly instead of wrapping allocation identities and hiding
 	# leaks from tests which snapshot the sequence counter.
-	if (debug_alloc_sequence + 1 <= 0):
+	if ((debug_alloc_sequence < 0) || (debug_alloc_sequence == ~(1 << (__word_size__ * 8 - 1)))):
 		st_write_cstr(c"memory_debug: allocation sequence exhausted\x0a")
 		exit(1)
 	int idx

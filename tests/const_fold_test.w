@@ -104,9 +104,11 @@ int w64(int hi, int mid, int low):
 
 int word_max():
 	int top = 1 << (__word_size__ * 8 - 1)
-	return top - 1
+	return ~top
 
 
+# wraps: compares folded constants with the wrapping run-time arithmetic, out-of-range shift counts included
+@wrapping
 void test_shifts():
 	int one = opaque(1)
 	int bits = __word_size__ * 8
@@ -141,6 +143,8 @@ void test_shifts():
 		assert_equal(-2147483647 - 1, 1 << 31)
 
 
+# wraps: compares folded constants with the wrapping run-time arithmetic
+@wrapping
 void test_unsigned_shifts():
 	uint u = cast(uint, opaque(-1))
 	uint w = cast(uint, -1)
@@ -158,11 +162,13 @@ void test_unsigned_shifts():
 	assert1(m == (u >> 1))
 
 
-int mask32():
+int mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 	int h = 1 << 16
 	return h * h - 1
 
 
+# wraps: compares folded constants with the wrapping run-time arithmetic, out-of-range shift counts included
+@wrapping
 void test_products():
 	int big = opaque(65536)
 	assert_equal(big * big - 1, (1 << 16) * (1 << 16) - 1)
@@ -195,6 +201,8 @@ void test_products():
 		assert_equal(1, 2147483647 * 2147483647)
 
 
+# wraps: compares folded constants with the wrapping run-time arithmetic
+@wrapping
 void test_division():
 	assert_equal(opaque(100) / 7, 100 / 7)
 	assert_equal(opaque(-100) / 7, -100 / 7)

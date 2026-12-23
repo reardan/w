@@ -122,6 +122,42 @@ void test_timings_measure_execution_cache_and_failure():
 	unlink(path)
 
 
+process_result* shard_run_isolate(char* mode, list[char*] flags):
+	char** argv = strv_new(flags.length + 3)
+	strv_set(argv, 0, c"bin/wexec")
+	strv_set(argv, 1, c"-f")
+	strv_set(argv, 2, c"tests/wexec/shard.json")
+	for i in range(flags.length): strv_set(argv, i + 3, flags[i])
+	spawn_options* opts = spawn_options_new()
+	opts.env = env_copy_with(env_current(), c"W_TEST_ISOLATE", mode)
+	process_result* result = process_run(c"bin/wexec", argv, opts, 0, 30000)
+	asserts(c"executor spawned", result != 0)
+	assert_equal(0, result.status)
+	return result
+
+
+# A set W_TEST_ISOLATE picks the test runner's mode in every step that
+# runs a test binary, so it is part of every cache key: a result recorded
+# under one mode does not answer for the other (docs/testing.md).
+void test_cache_key_includes_the_test_isolation_mode():
+	process_result* r = shard_run_isolate(c"0", list[char*]{c"--no-cache", c"cached"})
+	process_result_free(r)
+	r = shard_run_isolate(c"0", list[char*]{c"cached"})
+	asserts(c"same mode is a cache hit", index_of(r.stdout_text, c"cached (cached)") >= 0)
+	process_result_free(r)
+	r = shard_run_isolate(c"1", list[char*]{c"cached"})
+	asserts(c"another mode runs the target again", index_of(r.stdout_text, c"(cached)") < 0)
+	asserts(c"the step ran", index_of(r.stdout_text, c"cacheable") >= 0)
+	process_result_free(r)
+	r = shard_run_isolate(c"1", list[char*]{c"cached"})
+	asserts(c"and is then a hit under that mode", index_of(r.stdout_text, c"cached (cached)") >= 0)
+	process_result_free(r)
+	# an empty value is an unset one: the plain key
+	r = shard_run_isolate(c"", list[char*]{c"cached"})
+	asserts(c"the plain key is a third one", index_of(r.stdout_text, c"(cached)") < 0)
+	process_result_free(r)
+
+
 void test_shard_historical_cost_balancing():
 	char* path = cstr(f"bin/wexec_shard_costs_{getpid()}.jsonl")
 	assert_equal(1, file_write_text(path, c"{\"target\":\"alpha\",\"elapsed_ms\":9000,\"status\":\"passed\",\"cache\":\"none\"}\n{\"target\":\"beta\",\"elapsed_ms\":8000,\"status\":\"passed\",\"cache\":\"none\"}\n{\"target\":\"delta\",\"elapsed_ms\":2000,\"status\":\"passed\",\"cache\":\"none\"}\n{\"target\":\"alpha\",\"elapsed_ms\":1,\"status\":\"passed\",\"cache\":\"local\"}\n"))

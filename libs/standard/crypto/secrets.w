@@ -102,6 +102,7 @@ int secrets_randbelow(int n):
 # differ, b is compared against itself (same work) and the length
 # mismatch alone decides the result, exactly as CPython does. Pass the
 # secret (expected) value as a and the attacker-supplied one as b.
+@pure
 int secrets_compare_digest(char* a, int alen, char* b, int blen):
 	if ((alen < 0) || (blen < 0)): return 0
 	int diff = alen ^ blen
@@ -115,5 +116,6 @@ int secrets_compare_digest(char* a, int alen, char* b, int blen):
 # compare_digest over two NUL-terminated strings (ASCII tokens, hex
 # digests). The length scan of each string is not constant-time with
 # respect to its own length, which is not secret.
+@pure
 int secrets_compare_digest_str(char* a, char* b):
 	return secrets_compare_digest(a, strlen(a), b, strlen(b))

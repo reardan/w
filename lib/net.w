@@ -82,34 +82,41 @@ int sockaddr_in_family(sockaddr_in* addr):
 	return socket_abi_family_from_word(addr.family & 65535)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_ipv4(int socket_type):
 	return sys_socket(af_inet, socket_type, 0)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_tcp_ipv4():
 	return socket_ipv4(sock_stream)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_udp_ipv4():
 	return socket_ipv4(sock_dgram)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_bind_ipv4(int sockfd, int ip_address, int port):
 	sockaddr_in addr
 	sockaddr_in_init(&addr, ip_address, port)
 	return sys_bind(sockfd, &addr, sockaddr_in_size)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_connect_ipv4(int sockfd, int ip_address, int port):
 	sockaddr_in addr
 	sockaddr_in_init(&addr, ip_address, port)
 	return sys_connect(sockfd, &addr, sockaddr_in_size)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_listen(int sockfd, int backlog):
 	return sys_listen(sockfd, backlog)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_accept_connection(int sockfd):
 	return sys_accept(sockfd, 0, 0)
 
@@ -120,11 +127,13 @@ int socket_accept_connection(int sockfd):
 # value). Used by the HTTP server framework (libs/standard/web/connection.w,
 # issue #235) to record ConnectionContext's peer address without a
 # separate getpeername(2) call.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_accept_connection_from(int sockfd, sockaddr_in* addr):
 	int addrlen = sockaddr_in_size
 	return sys_accept(sockfd, cast(int, addr), &addrlen)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_getsockname_ipv4(int sockfd, sockaddr_in* addr):
 	int addrlen = sockaddr_in_size
 	return sys_getsockname(sockfd, cast(int, addr), &addrlen)
@@ -135,6 +144,7 @@ int socket_set_reuseaddr(int sockfd):
 	return sys_setsockopt(sockfd, sol_socket(), so_reuseaddr(), &enabled, 4)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_pair(int* fds):
 	char* kernel_fds = cast(char*, malloc(8))
 	int err = sys_socketpair(af_unix, sock_stream, 0, cast(int, kernel_fds))
@@ -191,10 +201,12 @@ int sockaddr_un_init(char* addr, char* path):
 	return 2 + path_length + 1
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_unix_stream():
 	return sys_socket(af_unix, sock_stream, 0)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_bind_unix(int sockfd, char* path):
 	char* addr = cast(char*, malloc(SOCKADDR_UN_SIZE))
 	int addrlen = sockaddr_un_init(addr, path)
@@ -206,6 +218,7 @@ int socket_bind_unix(int sockfd, char* path):
 	return err
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_connect_unix(int sockfd, char* path):
 	char* addr = cast(char*, malloc(SOCKADDR_UN_SIZE))
 	int addrlen = sockaddr_un_init(addr, path)
@@ -225,6 +238,7 @@ int socket_connect_unix(int sockfd, char* path):
 # own the path either way -- a non-socket file squatting on it is
 # removed too (errno values never need inspecting, so this stays free
 # of per-target errno tables).
+@must_use("a negative value is the only sign that it failed")
 int socket_bind_unix_replacing_stale(int sockfd, char* path):
 	int err = socket_bind_unix(sockfd, path)
 	if (err >= 0):
@@ -243,6 +257,7 @@ int socket_bind_unix_replacing_stale(int sockfd, char* path):
 # Creates, binds (replacing a stale socket file), and listens a unix
 # stream socket at path. Returns the listening fd, or a negative
 # errno; accept clients with socket_accept_connection.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_listen_unix_path(char* path, int backlog):
 	int sockfd = socket_unix_stream()
 	if (sockfd < 0):
@@ -260,6 +275,7 @@ int socket_listen_unix_path(char* path, int backlog):
 
 # Creates and connects a unix stream socket to the server listening at
 # path. Returns the connected fd, or a negative errno.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_connect_unix_path(char* path):
 	int sockfd = socket_unix_stream()
 	if (sockfd < 0):
@@ -271,6 +287,7 @@ int socket_connect_unix_path(char* path):
 	return sockfd
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_send_to_ipv4(int sockfd, char* buf, int len, int flags, int ip_address, int port):
 	sockaddr_in addr
 	sockaddr_in_init(&addr, ip_address, port)
@@ -278,16 +295,19 @@ int socket_send_to_ipv4(int sockfd, char* buf, int len, int flags, int ip_addres
 
 
 # send(2) on a connected socket (sendto with no address).
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_send(int sockfd, char* buf, int len, int flags):
 	return sys_sendto(sockfd, buf, len, flags, 0, 0)
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_recv(int sockfd, char* buf, int len, int flags):
 	return sys_recv(sockfd, buf, len, flags)
 
 
 # Receives one datagram and fills addr with the sender address.
 # Returns the number of bytes received or a negative errno.
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_recv_from_ipv4(int sockfd, char* buf, int len, int flags, sockaddr_in* addr):
 	int addrlen = sockaddr_in_size
 	return sys_recvfrom(sockfd, buf, len, flags, cast(int, addr), cast(int, &addrlen))
@@ -441,6 +461,7 @@ int net_connect_timeout_checked(int ip, int port, int timeout_ms, io_result* r):
 
 
 # Compatibility wrapper: -2 on timeout, -1 on other errors.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int net_connect_timeout(int ip, int port, int timeout_ms):
 	io_result r
 	int fd = net_connect_timeout_checked(ip, port, timeout_ms, &r)
@@ -619,14 +640,17 @@ void net_ipv6_loopback(char* out):
 	out[15] = 1
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_ipv6(int socket_type):
 	return sys_socket(net_af_inet6(), socket_type, 0)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_tcp_ipv6():
 	return socket_ipv6(sock_stream)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_udp_ipv6():
 	return socket_ipv6(sock_dgram)
 
@@ -638,34 +662,40 @@ int socket_set_ipv6_only(int sockfd, int enabled):
 	return sys_setsockopt(sockfd, socket_abi_ipproto_ipv6(), socket_abi_ipv6_v6only(), cast(int, &value), 4)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_bind_ipv6(int sockfd, char* ip16, int port):
 	sockaddr_in6 addr
 	sockaddr_in6_init(&addr, ip16, port, 0)
 	return sys_bind(sockfd, cast(int, sockaddr_in6_bytes(&addr)), sockaddr_in6_size)
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_connect_ipv6(int sockfd, char* ip16, int port):
 	sockaddr_in6 addr
 	sockaddr_in6_init(&addr, ip16, port, 0)
 	return sys_connect(sockfd, cast(int, sockaddr_in6_bytes(&addr)), sockaddr_in6_size)
 
 
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int socket_accept_connection_from_ipv6(int sockfd, sockaddr_in6* addr):
 	int32 addrlen = sockaddr_in6_size
 	return sys_accept(sockfd, cast(int, sockaddr_in6_bytes(addr)), cast(int, &addrlen))
 
 
+@must_use("a negative value is the only sign that it failed")
 int socket_getsockname_ipv6(int sockfd, sockaddr_in6* addr):
 	int32 addrlen = sockaddr_in6_size
 	return sys_getsockname(sockfd, cast(int, sockaddr_in6_bytes(addr)), cast(int, &addrlen))
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_send_to_ipv6(int sockfd, char* buf, int len, int flags, char* ip16, int port):
 	sockaddr_in6 addr
 	sockaddr_in6_init(&addr, ip16, port, 0)
 	return sys_sendto(sockfd, buf, len, flags, cast(int, sockaddr_in6_bytes(&addr)), sockaddr_in6_size)
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int socket_recv_from_ipv6(int sockfd, char* buf, int len, int flags, sockaddr_in6* addr):
 	int32 addrlen = sockaddr_in6_size
 	return sys_recvfrom(sockfd, buf, len, flags, cast(int, sockaddr_in6_bytes(addr)), cast(int, &addrlen))

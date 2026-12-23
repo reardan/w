@@ -77,7 +77,7 @@ void test_clean_save_replaces_via_temp_and_leaves_nothing_behind():
 	sg_reset_dir()
 	char* path = sg_path(c"clean.mmd")
 	sg_write(path, c"flowchart LR\nA\n")
-	file_chmod(path, 384)
+	assert_equal(0, file_chmod(path, 384))
 	mm_editor* e = mm_editor_open(path)
 	mm_editor_change(e, c"flowchart LR\nA --> B\n")
 	assert_equal(MM_SAVE_OK, mm_editor_save_checked(e))

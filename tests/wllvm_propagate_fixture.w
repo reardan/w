@@ -59,11 +59,11 @@ int check(int got, int want, int code):
 
 int run(int which, int a, int b):
 	order = 0
-	if (which == 0): deferred(a)
-	if (which == 1): deferred_twice(a, b)
-	if (which == 2): deferred_return(a)
-	if (which == 3): deferred_if(a)
-	if (which == 4): deferred_loop(a)
+	if (which == 0): _ := deferred(a)
+	if (which == 1): _ := deferred_twice(a, b)
+	if (which == 2): _ := deferred_return(a)
+	if (which == 3): _ := deferred_if(a)
+	if (which == 4): _ := deferred_loop(a)
 	return order
 
 

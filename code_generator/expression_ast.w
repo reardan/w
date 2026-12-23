@@ -76,6 +76,23 @@ void ast_emission_scratch_release(ast_emission_scratch* scratch):
 	ast_emission_scratch_depth = scratch.index
 
 
+# The symbol an assignment target begins at, for the global-write
+# effect (compiler/effects.w): the tree's left links lead from the
+# target down to its first operand ('g.f[i]' to 'g'). A call's left link
+# is its first argument, not what it calls, so the walk stops there, as
+# the streaming grammar's first identifier is the callee. -1 when the
+# target does not begin at a symbol.
+int ast_store_target_symbol(expression_ast* tree, int id):
+	while (id >= 0):
+		int op = tree.op[id]
+		if (op == 'v'):
+			if (tree.binding_name[id] >= 0): return -1
+			return tree.symbol[id]
+		if ((op == 'C') || (op == 'X')): return -1
+		id = tree.left[id]
+	return -1
+
+
 # Parallel stores need slots for every pair, but ordinary recursive
 # expression emission must not reserve these arrays on every frame.
 void emit_ast_parallel(expression_ast* tree, int id):
@@ -89,6 +106,7 @@ void emit_ast_parallel(expression_ast* tree, int id):
 	int entry_stack = stack_pos
 	int pair = tree.left[id]
 	while (pair >= 0):
+		effects_note_store(ast_store_target_symbol(tree, tree.left[pair]))
 		emit_expression_ast(tree, tree.left[pair])
 		if (pair == tree.left[id]): entry_stack = stack_pos
 		# A register-resident target has no address to park (the
@@ -208,6 +226,7 @@ void emit_ast_binary_tail(expression_ast* tree, int id):
 		return
 	if ((op == 'L') || (op == 'R')):
 		stack_pos = stack_pos - 1
+		overflow_arm_shift()
 		if (op == 'L'): alu_shl()
 		else if (type_is_unsigned_word(left_type)): alu_shr()
 		else: alu_sar()
@@ -244,6 +263,7 @@ void emit_ast_binary_tail(expression_ast* tree, int id):
 		return
 	if ((op == '+') || (op == '-') || (op == '*')):
 		pop_ebx_slot()
+		overflow_arm(left_type, right_type)
 		if (op == '+'): alu_add()
 		else if (op == '-'): alu_sub()
 		else: alu_imul()
@@ -342,6 +362,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			ast_cond_discard = discard
 			emit_expression_ast(tree, tree.left[id])
 		emit_ast_binary_tail(tree, id)
+		lint_note_operator()
 		return
 	if (op == ast_propagate):
 		int child = tree.left[id]
@@ -359,6 +380,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			save_ptr(rec.args + i * __word_size__, tree.value[argument])
 			argument = tree.next_arg[argument]
 		rec.chain = addr_chain_link(0)
+		effects_note_named(rec.name, effect_name_generic, effect_base)
 		rec.call_file = strclone(filename)
 		rec.call_line = tree.symbol[id]
 		generic_forwards.push(rec)
@@ -520,7 +542,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int argument = tree.left[id]
 		emit_expression_ast(tree, argument)
 		coerce(tree.high[id], promote(tree.result_type[argument]))
-		if (kind >= 7):
+		if ((kind >= 7) && (kind < 10)):
 			if (kind == 7): alu_popcount32()
 			else if (kind == 8): alu_clz32()
 			else: alu_ctz32()
@@ -543,6 +565,9 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		else:
 			pop_ebx_slot()
 			if (kind == 1): alu_mul_hi()
+			else if (kind == 10): alu_add()
+			else if (kind == 11): alu_sub()
+			else if (kind == 12): alu_imul()
 			else if (kind == 4): alu_shr32()
 			else if (kind == 5): alu_rotl32()
 			else: alu_rotr32()
@@ -590,6 +615,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		safe_foreign_owner_result(tree.high[id])
 		last_call_return_type = tree.high[id]
 		last_call_end = codepos
+		lint_note_call(generic_def_name(tree.value[id]), -1, tree.high[id])
 		return
 	if (op == ast_generic_reference):
 		int sym = tree.symbol[id]
@@ -658,6 +684,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			count = count + 1
 			arg = tree.next_arg[arg]
 		finish_call(4, s, count, sym, 0, result, count, has_return_buffer, -1)
+		lint_note_call(generic_def_name(tree.value[id]), sym, result)
 		return
 	if (op == 'A'):
 		emit_ast_parallel(tree, id)
@@ -683,6 +710,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		sym_lookup(get_name)
 		if (op == ast_nd_store):
 			expression_is_assignment = 1
+			effects_note_store(ast_store_target_symbol(tree, receiver))
 			char* set_name = ndarray_accessor_name_for(tree.value[index], tree.high[index], c"_set")
 			sym_lookup(set_name)
 			int subop = tree.value[id]
@@ -719,6 +747,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int element = type_map_value_type(map_type)
 		if (op == 'w'):
 			expression_is_assignment = 1
+			effects_note_store(ast_store_target_symbol(tree, receiver))
 			int subop = tree.value[id]
 			int loaded = type_value(element)
 			if (subop):
@@ -1018,12 +1047,18 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			if ((result >= 0) && (type_num_args(result) == 0) && (type_get_pointer_level(result) == 0)):
 				drop_slots((type_get_size(type_real(receiver_type)) + word_size - 1) >> word_size_log2)
 		if (has_return_buffer): lea_eax_esp_plus(0)
+		lint_note_call_tail()
 		return
 	if ((op == 'v') || (op == 'C') || (op == 'X')):
 		char* name = table + tree.value[id]
 		if (tree.binding_name[id] >= 0): name = &tree.text[tree.binding_name[id]]
 		strcpy(last_identifier, name)
 		int sym = tree.symbol[id]
+		# A streaming assignment whose target holds this group: its
+		# first identifier (compiler/effects.w)
+		if (effects_target_first == -2):
+			effects_target_first = sym
+			if (tree.binding_name[id] >= 0): effects_target_first = -1
 		# A direct call (unit A4) neither materializes nor parks the
 		# callee: the record below stands in for the callee word. A C
 		# variadic import's inline ABI path never read the value either.
@@ -1103,6 +1138,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 				pop_to(s)
 				last_call_return_type = declared_return
 				last_call_end = codepos
+				lint_note_call(0, sym, declared_return)
 				return
 			int has_return_buffer = emit_ast_return_buffer(declared_return)
 			int s = stack_pos
@@ -1143,6 +1179,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 	int left_type = tree.result_type[tree.left[id]]
 	if (op == 'U'):
 		expression_is_assignment = 1
+		effects_note_store(ast_store_target_symbol(tree, tree.left[id]))
 		compound_assign_scalar(tree.value[id], left_type, 1, 1)
 		return
 	if (op == 'H'):
@@ -1243,6 +1280,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		return
 	if (op == '='):
 		expression_is_assignment = 1
+		effects_note_store(ast_store_target_symbol(tree, tree.left[id]))
 		int subop = tree.value[id]
 		if (type_safe_kind(left_type) == 1):
 			int left = tree.left[id]
@@ -1393,10 +1431,14 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int decay = tree.value[id]
 		if (decay == 1): promote_eax()
 		else if (decay == 2): be_br(h_join)
-		else if (yt != 3): coerce(yt, nt)
+		else if (yt != 3):
+			overflow_narrow_off = overflow_narrow_off + 1
+			coerce(yt, nt)
+			overflow_narrow_off = overflow_narrow_off - 1
 		be_ctrl_end(h_stub)
 		if (decay == 2): promote_eax()
 		be_ctrl_end(h_join)
+		lint_note_join()
 		return
 	if (op == 'r'): return
 	if (op == 'd'):
@@ -1490,7 +1532,9 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		if (op == 'n'):
 			if (kind == 1): xor_eax_int32(1 << 31)
 			else if (kind == 2): btc_rax_63()
-			else: neg_eax()
+			else:
+				overflow_arm(left_type, 3)
+				neg_eax()
 		if (op == '~'): not_eax()
 		if (op == '!'): alu_test_set(0x94)
 		if (op == 'b'): alu_test_set(0x95)

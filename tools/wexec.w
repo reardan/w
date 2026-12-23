@@ -224,9 +224,13 @@ int wexec_timings_started_ms
 int wexec_timings_error
 char* wexec_remote_host          # --remote=<host>: run the requested targets there (issue #487)
 char* wexec_remote_dir_arg       # --remote-dir=<dir> on that host
+int wexec_cached                 # targets a cache hit (local or remote) completed this invocation
+int wexec_aggregates             # step-less targets completed without a cache hit
+map[char*, int] wexec_key_inputs # when set (bin/wbuildd watch): every file a cache key read
 
 
 void wexec_timings_record(char* name, char* status);
+void wexec_trace_add_blob_lines(map[char*, int] dest, char* blob);
 int wexec_collect_closure(char* name);
 int wexec_is_generated_output(char* path);
 
@@ -730,6 +734,19 @@ char* wexec_cache_key(char* name, json_value* target):
 	char* definition = json_stringify(target)
 	deps_hash_cstr(&h, definition)
 	free(definition)
+	# $W_FLAGS changes what every compile step builds (compiler/cli.w,
+	# compile_env_flags), so a set value is part of every key: a build
+	# made under it is never taken for a plain one, or the reverse.
+	char* env_flags = env_get(c"W_FLAGS")
+	if ((env_flags != 0) && (env_flags[0] != 0)): deps_hash_cstr(&h, env_flags)
+	# $W_TEST_ISOLATE picks the test runner's mode in every step that runs
+	# a test binary (lib/testing.w), so a result recorded under one
+	# setting must not answer for another. An unset variable adds nothing:
+	# plain keys stay what they were.
+	char* env_isolate = env_get(c"W_TEST_ISOLATE")
+	if ((env_isolate != 0) && (env_isolate[0] != 0)):
+		deps_hash_cstr(&h, c"W_TEST_ISOLATE")
+		deps_hash_cstr(&h, env_isolate)
 
 	json_value* deps = jfield_array(target, c"deps")
 	if (deps != 0):
@@ -762,6 +779,7 @@ char* wexec_cache_key(char* name, json_value* target):
 			deps_hash_cstr(&h, root_archs[r])
 			deps_hash_cstr(&h, root_paths[r])
 			deps_hash_cstr(&h, keyed_entry.digest)
+			if (wexec_key_inputs != 0): wexec_trace_add_blob_lines(wexec_key_inputs, keyed_entry.blob)
 			r = r + 1
 
 	list[char*] files = new list[char*]
@@ -794,6 +812,7 @@ char* wexec_cache_key(char* name, json_value* target):
 	for char* path in files:
 		deps_hash_cstr(&h, path)
 		wexec_hash_file(&h, path)
+		if (wexec_key_inputs != 0): wexec_key_inputs[path] = 1
 	return deps_hash_hex(&h)
 
 
@@ -1248,6 +1267,29 @@ char* wexec_status_127_message():
 	return cstr(f"{base} (127 is the exec-failure convention: the program may be missing, non-executable, or lack its script interpreter)")
 
 
+# A step's timeout expired (lib/process.w's on_timeout, called before
+# the SIGKILL): send SIGQUIT and give the step half a second. A program
+# run with W_TRACE_THREADS writes its thread trace on SIGQUIT and says
+# where on stderr, which is still captured, so a hung test leaves a
+# trace to read with bin/wtrace (docs/projects/threads.md "Tracing");
+# a program without a handler dies of the signal at once. A worker that
+# leads its own process group signals the whole group, so a hung
+# grandchild behind a test driver is reached too, and sits the signal
+# out itself by ignoring it for the moment. Otherwise (a nested wexec,
+# a platform without groups) only the step's own process is signaled.
+int wexec_step_last_word(int pid):
+	if (wexec_worker_group):
+		int[5] act
+		for i in range(5): act[i] = 0
+		act[0] = 1   # SIG_IGN
+		rt_sigaction(3, &act[0], cast(int*, 0))
+		kill(0, 3)
+		act[0] = 0   # SIG_DFL
+		rt_sigaction(3, &act[0], cast(int*, 0))
+	else: kill(pid, 3)
+	return 500
+
+
 int wexec_check_status(char* target_name, int step_index, json_value* step, process_result* result, int timeout_ms):
 	if (result.status == process_status_timeout):
 		# Distinct from a generic nonzero exit: names the limit (the
@@ -1644,7 +1686,9 @@ int wexec_run_step(char* target_name, int step_index, json_value* step):
 			result = wvm_client_cell_run(socket_path, image, template_id, argv, stdin_text, timeout_ms)
 			if (image != program): free(image)
 		else: wexec_step_error(target_name, step_index, c"cell sandbox requires VM socket, valid template, and timeout_ms in 1..600000")
-	else: result = process_run(program, argv, opts, stdin_text, timeout_ms)
+	else:
+		opts.on_timeout = wexec_step_last_word
+		result = process_run(program, argv, opts, stdin_text, timeout_ms)
 	free(opts)
 	if ((result == 0) && sandbox == 0 && os_windows()): result = wexec_windows_builtin(argv, count)
 	free(cast(char*, argv))
@@ -2027,7 +2071,9 @@ int wexec_bundle_write_file(char* path, char* data, int length):
 	if (length > 0): written = write(fd, data, length)
 	close(fd)
 	# O_TRUNC keeps an existing file's mode; set the one chosen above.
-	file_chmod(path, mode)
+	# A file left with the wrong mode (an output that should run and
+	# cannot) is a failed write, not a success.
+	if (file_chmod(path, mode) < 0): return 0
 	return written >= length
 
 
@@ -2281,9 +2327,11 @@ int wexec_launch(char* name, list[wexec_worker*] workers):
 				wexec_print_target_header(name, c" (cached)")
 				wexec_finished[name] = 1
 				wexec_completed = wexec_completed + 1
+				wexec_cached = wexec_cached + 1
 				if (wexec_timings_stream != 0): wexec_target_cache[name] = c"local"
 				return 0
 			if (wexec_cache_remote_try(name, key, target)):
+				wexec_cached = wexec_cached + 1
 				if (wexec_timings_stream != 0): wexec_target_cache[name] = c"remote"
 				return 0
 	json_value* steps = json_object_get(target, c"steps")
@@ -2291,6 +2339,7 @@ int wexec_launch(char* name, list[wexec_worker*] workers):
 		# Aggregate target: nothing to fork.
 		wexec_print_target_header(name, c"")
 		wexec_mark_finished(name, key)
+		wexec_aggregates = wexec_aggregates + 1
 		return 0
 	if (os_windows()):
 		if ((strcmp(name, c"wv2") == 0) && wexec_windows_compiler_present()):

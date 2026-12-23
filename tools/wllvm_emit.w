@@ -2176,6 +2176,40 @@ int llvm_generic_callee(retained_node* node):
 
 list[int] llvm_tests
 int llvm_tests_wanted
+# Per-file hooks, as compiler/test_registry.w hands them over: the
+# linkage of the program's testing_file_setup / testing_file_teardown and
+# of the runner function that takes each, or -1.
+int llvm_test_setup
+int llvm_test_setup_runner
+int llvm_test_teardown
+int llvm_test_teardown_runner
+
+
+# The linkage of the zero-argument function hook when the program defines
+# it and the runner defines taker; -1 otherwise.
+int llvm_test_hook(char* taker, char* hook):
+	if (((taker in llvm_function_names) == 0) || ((hook in llvm_function_names) == 0)): return -1
+	int linkage = llvm_function_names[hook]
+	if ((linkage in llvm_functions) == 0): return -1
+	retained_node function
+	retained_node_load(llvm_functions[linkage], &function)
+	if ((function.binding < 0) || (retained_bindings[function.binding].parameters.length != 0)): return -1
+	llvm_function_symbol(llvm_function_names[taker])
+	llvm_function_symbol(linkage)
+	return linkage
+
+
+void llvm_emit_test_call(int runner, int linkage):
+	retained_node definition
+	retained_node_load(llvm_functions[linkage], &definition)
+	char* name = llvm_string_constant(definition.name, strlen(definition.name))
+	string_append(llvm_code, c"  call i64 ")
+	string_append(llvm_code, llvm_function_label(runner))
+	string_append(llvm_code, c"(i64 ")
+	string_append(llvm_code, llvm_constant_address(name))
+	string_append(llvm_code, c", i64 ")
+	string_append(llvm_code, llvm_constant_address(llvm_function_label(linkage)))
+	string_append(llvm_code, c")\x0a")
 
 
 char* llvm_test_main_call(int id):
@@ -2198,6 +2232,10 @@ char* llvm_test_main_call(int id):
 				llvm_tests.push(linkage)
 				llvm_function_symbol(linkage)
 		seen.free()
+		llvm_test_setup = llvm_test_hook(c"__w_test_file_setup", c"testing_file_setup")
+		if (llvm_test_setup >= 0): llvm_test_setup_runner = llvm_function_names[c"__w_test_file_setup"]
+		llvm_test_teardown = llvm_test_hook(c"__w_test_file_teardown", c"testing_file_teardown")
+		if (llvm_test_teardown >= 0): llvm_test_teardown_runner = llvm_function_names[c"__w_test_file_teardown"]
 	char* result = llvm_temp()
 	llvm_put(c"  ")
 	llvm_put(result)
@@ -2215,21 +2253,15 @@ void llvm_emit_test_main():
 	int complete = run in llvm_queued
 	for i in range(llvm_tests.length):
 		if ((llvm_tests[i] in llvm_queued) == 0): complete = 0
+	if ((llvm_test_setup >= 0) && (((llvm_test_setup in llvm_queued) == 0) || ((llvm_test_setup_runner in llvm_queued) == 0))): complete = 0
+	if ((llvm_test_teardown >= 0) && (((llvm_test_teardown in llvm_queued) == 0) || ((llvm_test_teardown_runner in llvm_queued) == 0))): complete = 0
 	if (complete == 0):
 		llvm_uses_trap = 1
 		string_append(llvm_code, c"  call void @llvm.trap()\x0a  unreachable\x0a}\x0a\x0a")
 		return
-	for i in range(llvm_tests.length):
-		retained_node definition
-		retained_node_load(llvm_functions[llvm_tests[i]], &definition)
-		char* name = llvm_string_constant(definition.name, strlen(definition.name))
-		string_append(llvm_code, c"  call i64 ")
-		string_append(llvm_code, llvm_function_label(run))
-		string_append(llvm_code, c"(i64 ")
-		string_append(llvm_code, llvm_constant_address(name))
-		string_append(llvm_code, c", i64 ")
-		string_append(llvm_code, llvm_constant_address(llvm_function_label(llvm_tests[i])))
-		string_append(llvm_code, c")\x0a")
+	if (llvm_test_setup >= 0): llvm_emit_test_call(llvm_test_setup_runner, llvm_test_setup)
+	for i in range(llvm_tests.length): llvm_emit_test_call(run, llvm_tests[i])
+	if (llvm_test_teardown >= 0): llvm_emit_test_call(llvm_test_teardown_runner, llvm_test_teardown)
 	string_append(llvm_code, c"  ret i64 0\x0a}\x0a\x0a")
 
 
@@ -2817,6 +2849,14 @@ char* llvm_value_inner(int group, int operand):
 			retained_node argument
 			retained_node_load(llvm_node_id(group, arg), &argument)
 			arg = argument.next_arg
+		if ((kind >= 10) && (kind <= 12) && (arguments.length == 2)):
+			# wrap_add, wrap_sub, wrap_mul: the word operation itself
+			char* wrap_op = c"add"
+			if (kind == 11): wrap_op = c"sub"
+			if (kind == 12): wrap_op = c"mul"
+			char* wrapped = llvm_instruction(wrap_op, arguments[0], arguments[1])
+			arguments.free()
+			return wrapped
 		if ((kind < 1) || (kind > 9) || (arguments.length < 1)):
 			llvm_error_at(id, c"integer intrinsic", llvm_number(kind))
 			return c"0"
