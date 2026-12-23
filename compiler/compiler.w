@@ -833,6 +833,7 @@ int target_selector_apply(char* arg):
 		target_isa = 1
 		target_os = 1
 		data_split = 1
+		macho_image = 1
 		return 1
 	return 0
 
@@ -1501,6 +1502,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# data_split stays 0 on their paths.
 	data_split = 1
 	elf_pie = 0
+	macho_image = 0
 	elf_shared = 0
 	elf_soname = 0
 	elf_static = 0
