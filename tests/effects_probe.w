@@ -123,6 +123,16 @@ void probe_insert(map[int, int] m):
 	m[1] = 2
 
 
+# Building a table draws the hash seed once (getrandom, cached in a
+# global); that helper is a trusted root that is alloc and nothing else.
+int probe_builds_tables():
+	map[int, int] m = new map[int, int]
+	set[int] s = new set[int]
+	m[1] = 2
+	s.add(3)
+	return m.length + s.length
+
+
 string probe_fstring(int n):
 	return f"n={n}"
 

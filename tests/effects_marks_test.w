@@ -120,6 +120,18 @@ int marks_count(map[int, int] seen, int key):
 	return seen.get(key, 0)
 
 
+# Building a map or a set is alloc, not I/O: the one-time draw of the
+# hash seed is a trusted root (compiler/effects.w).
+@no_io
+int marks_distinct(list[int] xs):
+	set[int] members = new set[int]
+	map[int, int] first = new map[int, int]
+	for i in range(xs.length):
+		if ((xs[i] in members) == 0): first[xs[i]] = i
+		members.add(xs[i])
+	return members.length + first.length
+
+
 @pure
 int marks_known(map[int, int] seen, set[int] members, int key):
 	return (key in seen) + (key in members) + seen.length
@@ -181,6 +193,7 @@ int main():
 	members.add(9)
 	assert_equal(3, marks_known(seen, members, 9))
 	assert_equal(1, marks_known(seen, members, 4))
+	assert_equal(10, marks_distinct(xs))
 
 	assert_equal(1, marks_tick())
 	assert_equal(2, marks_tick())

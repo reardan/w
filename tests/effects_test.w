@@ -141,6 +141,8 @@ void effects_expect_common(char* text):
 	effects_expect(text, c"probe_new", alloc)
 	effects_expect(text, c"probe_push", alloc)
 	effects_expect(text, c"probe_insert", alloc)
+	effects_expect(text, c"probe_builds_tables", alloc)
+	effects_expect(text, c"__w_hash_seed_init", c", \"effects\": [\"alloc\"], \"effects_from\": \"roots\"")
 	effects_expect(text, c"probe_fstring", alloc)
 
 	# global_write

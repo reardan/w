@@ -59,10 +59,12 @@ How a set is computed, in the compiler's single pass:
   traps print and exit. The compiler's own trap paths are also skipped
   where they are emitted (effects_suspend in grammar/postfix_expr.w),
   since a helper named before its definition has no record yet.
-- Three groups of names are trusted roots, because their bodies do more
+- Four groups of names are trusted roots, because their bodies do more
   than the effect they stand for (effects_root_bits): the allocator's
   entry points are alloc and nothing else although they reach mmap and
-  keep free lists in globals; the assertion helpers of lib/assert.w
+  keep free lists in globals; the hash seed's one-time getrandom draw
+  (__w_hash_seed_init) is alloc too, so building a map or a set is not
+  I/O; the assertion helpers of lib/assert.w
   have no effect although their failure path prints and exits; the
   wasi_* prototypes of the wasm syscall layer are io. The helpers of
   the deferred runtimes (grammar/lazy_runtime.w: f-strings, print, var,
@@ -273,6 +275,12 @@ int effects_root_bits(char* path, char* name):
 	# write.
 	if (effects_path_is(path, c"lib/memory.w")):
 		if ((strcmp(name, c"malloc") == 0) || (strcmp(name, c"free") == 0) || (strcmp(name, c"realloc") == 0)): return effect_alloc
+		return -1
+	# The hash seed: the first table created draws it with getrandom and
+	# caches it in globals. Like the allocator's mmap, that is not what a
+	# caller means by io: building a map or a set is alloc.
+	if (effects_path_is(path, c"structures/hash_table.w")):
+		if (strcmp(name, c"__w_hash_seed_init") == 0): return effect_alloc
 		return -1
 	# Assertion helpers: their failure path prints and exits, like a trap
 	if (effects_path_is(path, c"lib/assert.w")): return 0

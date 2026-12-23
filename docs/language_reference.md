@@ -239,7 +239,7 @@ that set, and a function that breaks its mark does not compile.
 
 | Mark | The function, and everything it calls directly, must not |
 |---|---|
-| `@no_io` | make a system call or call an `extern` function |
+| `@no_io` | make a system call or call an `extern` function. The allocator's own calls, and the one draw of the hash seed that the first `map` or `set` makes, are counted as allocation, so `@no_io` code may build containers |
 | `@no_alloc` | reach `malloc`, `free` or `realloc`: no `new`, no container growth, no f-string |
 | `@pure` | do either, or assign to a global variable by name |
 
@@ -258,7 +258,8 @@ int clamp(int x, int low, int high):
 - Traps are not effects: an index, a division and a call of a function
   that never returns (`exit`, a `die` helper) are allowed.
 - `@pure` allows reading globals and writing through parameters and
-  local pointers.
+  local pointers. It is also the mark for "makes no system call at all",
+  as is `@no_io` together with `@no_alloc`.
 - `@assume_pure` is the unchecked escape: the body is not looked at and
   callers are charged nothing.
 - Marks emit no code. `w symbols --json` reports every function's
