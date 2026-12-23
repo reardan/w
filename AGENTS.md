@@ -112,6 +112,18 @@ Use the toolchain's structured tools instead of raw compile/test cycles:
    language-behavior questions** by piping entries + `:quit` into `./bin/repl`,
    and **debug runtime failures** by scripting `./bin/wdbg` over stdin rather
    than adding print statements.
+   **Read a function's contract and effects before its body**:
+   `./bin/wv2 symbols --json file.w` lists each function's `requires` /
+   `ensures` clauses, its computed `effects` (`io`, `alloc`,
+   `global_write`, `asm`, `indirect`), its `marks` and `must_use`; the
+   library reference prints the clauses under the signature
+   (docs/projects/contracts.md, docs/projects/effect_marks.md). Trap
+   tests are ordinary `test_*` functions: `expect_trap(fn, "text")`. For
+   a hang in threads or tasks, rerun with `W_TRACE_THREADS=FILE` and read
+   it with `bin/wtrace FILE` (docs/projects/threads.md, "Tracing").
+   `./wbuild mutate_test` runs the must-break edits; `bin/wmutate auto
+   --files F --test T` reports the operator flips no test noticed
+   (docs/projects/mutation_testing.md).
 5. **Optional warm daemon (Linux x86/x64)**: `bin/wbuildd` (build it with
    `./wbuild wbuildd`) keeps check/deps/symbols/defhash answers, the `wtest`
    closure cache and a build's manifest and content hashes warm,

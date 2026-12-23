@@ -123,7 +123,7 @@ F gives a function a checked statement of what it may do, and gives locks an ord
 
 | Unit | What | Where | Done when |
 | --- | --- | --- | --- |
-| F1 | The compiler computes an effect set for every function and checks it against the function's marks: `@no_io`, `@no_alloc`, and `@pure` for both plus no writes to globals | A new `compiler/effects.w` holding one record per function beside the inliner's (`compiler/inline_table.w`), fed from the call emitters' existing `inline_note_call` hook; marks parsed in `grammar/object_attributes.w`; the raw built-in and system-layer name lists that `compiler/script_profile.w` already keeps | A marked function that reaches a system call fails to compile and the error names the call that brought the effect in. `w symbols --json` reports `effects` for every function. `verify` is byte-identical, because the unit emits no code |
+| F1 | The compiler computes an effect set for every function and checks it against the function's marks: `@no_io`, `@no_alloc`, and `@pure` for both plus no writes to globals | A new `compiler/effects.w` holding one record per function beside the inliner's (`compiler/inline_table.w`), fed from hooks in the symbol and call emitters (`sym_emit_value`, `sym_emit_call`, `direct_call_record_aux`); marks parsed in `grammar/object_attributes.w`; the raw built-in and system-layer name lists that `compiler/script_profile.w` already keeps | A marked function that reaches a system call fails to compile and the error names the call that brought the effect in. `w symbols --json` reports `effects` for every function. `verify` is byte-identical, because the unit emits no code |
 | F2 | Mutex levels: `mutex_init_level(m, level)`, and a per-thread record of held levels. Taking a lock whose level is not below every level already held traps with both acquisition stack traces | `mutex_lock` and `mutex_unlock` in `lib/thread.w`, `lib/task_sync.w`, the guarded mutex in `lib/safe_thread.w`; thread-local storage from `docs/projects/thread_local.md` | A test that takes two locks in the wrong order traps on a single thread, with no deadlock needed to see it. The suite passes with levels assigned in the task runtime, the executor and the thread pool |
 
 ### F1: how the set is computed in a single pass
@@ -283,26 +283,50 @@ Changes made to the plan while implementing it:
   finds it.
 - **T1's default per-test deadline is 300000 ms**, not 60000: one real
   test takes 40 s alone and crossed 60 s under load.
+- **K1 emits `ensures` at every exit after the deferred statements**, not
+  through the `defer` list itself. Clauses belong to the definition: a
+  prototype or extern declaration cannot carry them (W0486), and
+  generators, asm functions and GPU kernels reject them. `--contracts=off`
+  is byte-identical to the source with the clause lines emptied, not
+  deleted, because an executable records every statement's line.
+- **K2 does not check a constant shift count at compile time**, because
+  `if (__word_size__ == 8): x = y << 40` is how W code selects by target.
+  `uint32` wraps on every target; `char`/`byte` destinations accept -128
+  to 255. `$W_FLAGS` adds compiler options to plain compiles so existing
+  targets can be rebuilt under the flag.
+- **K4 lets `_` be declared again by `:=` in one block** (it was W0008),
+  or the deliberate-discard spelling would work once per block. It also
+  adds `check --lint-closure`, because a tree-wide sweep cannot lint the
+  623 files that are not valid roots.
+- **F1 treats a call to a function that never returns as no effect**, or
+  nothing with an index or a division could be `@no_io`. Reading `m[key]`
+  is every effect (a default-factory map calls a function pointer), and
+  constructing a map is `io` and `global_write` as well as `alloc`.
+- **V2 hooks `exit()`** (`lib/exit_hook.w`), the one place that sees a
+  return from main, a failed assert and a run-time trap.
 - **Gate G2 needs the maintainer.** Tagging a release and bumping `SEEDS`
   happens after the wave 1 and wave 2 pull request is merged.
 
 ## Status
 
-Wave 1 landed on 2026-12-23. Gate G1 is not met yet: the suite is not
-green under isolation (see T1).
+Waves 1 and 2 landed on 2026-12-23. Gate G1 is not met yet: the suite is
+not green under isolation (see T1). Gate G2 (release and `SEEDS` bump)
+waits for the maintainer.
 
 | Unit | State |
 | --- | --- |
-| K1, K2, K4 | not started (wave 2) |
+| K1 | done: clauses on plain functions, methods, generics, with `defer` and under `--safe`; W0480 to W0492; `--contracts=on\|off`; first adoption in `lib/window.w`. A `requires` on a small hot function costs about 30% in a 300M-iteration loop (504 to 654 ms on x64); the self-compile is unchanged. Left for the second stage as planned: `old(expr)`, struct invariants, compile-time refutation |
+| K2 | done: all four checks on x86, x64, arm64 and wasm in both front ends (`docs/projects/overflow_trap.md`); the compiler self-hosts under the flag for both word sizes (`overflow_self_host_test`); 114 of 120 sampled test targets pass under `W_FLAGS=--overflow=trap`. Cost on the x64 self-compile: +3.8% instructions, +2.0% size; on the benchmark corpus +6% to +118% (the top is `matmul_256`, where the flag also turns the induction-variable pass off) |
+| K4 | done as an opt-in rule: `unused-result` under `--lint`, `@must_use`, `_ := f()`; W0520 to W0524; 21 library functions marked; tree swept clean (7 findings, all fixed or rewritten); `unused_result_compiler_check` in `tests`. Next: promote to an always-on warning (no seed bump needed) |
 | K3 | done: `--div-check=on\|off`, default on; `docs/projects/division_check.md`. x64 self-compile: +0.019% instructions, +2.2 KB of code |
-| F1 | not started (wave 2) |
+| F1 | done: `compiler/effects.w`, W0500 to W0503, 19 `@pure` library helpers, `@assume_pure` as the one trust escape; self-compile +0.35% instructions, +480 KB peak memory. The design doc is `docs/projects/effect_marks.md` (`effects.md` is the graphics effects doc). Open: whether map construction (it draws the hash seed with `getrandom`) should be a trusted root |
 | F2 | done: `mutex_init_level`, `task_mutex_new_level`, `safe_mutex_new_level`; levels assigned in the executor and the task runtime (the thread pool has no mutex to level). An unleveled lock/unlock pair is unchanged at 17 ns; a leveled pair costs about 50 ns (x64) to 60 ns (x86) |
 | T1 | runner done (`--isolate`, `W_TEST_ISOLATE=1`, `--test-timeout`), not the default. A sweep of 490 targets fixed `dir_test`, `fs_at_test` and `repl_type_rollback_test`; the setup/cleanup-as-tests files (16), `vcs_cas_test`, `vcs_repo_test` and `ast_symbol_probe_64_test` still fail under isolation. Windows re-exec not done |
 | T2 | done: `expect_trap`, `expect_exit` (`lib/expect_trap.w`), capability skips counted |
-| T3 | not started (wave 2) |
+| T3 | done: `bin/wmutate` (curated, `auto`, `sites`, `nightly`); `mutate_test` runs 44 variants in `tests` (25 in `compiler/safe.w`), about one minute on four cores; first automatic runs triaged in `docs/projects/mutation_testing.md` (safe.w, 60 mutants: 31 killed, 9 more by topical suites, 4 untested refusals named, 3 undetermined). The nightly workflow is a patch; three surviving checker edits are in `tests/mutate/open.txt` |
 | T4 | done: warning W0460, `metadata_check` import rule |
 | V1 | done: `bin/wbuildd watch` (`TARGET...`, `--changed`, `--check FILE...`), gate `wbuildd_watch_test`; save-to-rerun 100 to 104 ms; Linux only, the Mac prints an unsupported message instead of polling |
-| V2 | not started (wave 2) |
+| V2 | done on Linux x86/x64: recording, dump (exit, crash, SIGQUIT), `bin/wtrace`, the wexec SIGQUIT grace period. Cost with the variable unset: a lock/unlock pair 16.84 to 16.80 ns (x64), inside noise. Not done: other targets, Chrome trace export |
 | V3 | written (`docs/threat_model.md`) and linked from `SECURITY.md`; waiting for the maintainer's read |
 | V4 | done except "every `safe:` message has an entry": 34 of about 196 are written, the rest are ratcheted in `docs/diagnostics/TODO-W0413.txt`; 53 of 441 codes have a file. The contracts skill waits for K1 and F1 |
 | V5 | done: 16 of 16 release assets reproduce byte for byte (`docs/release.md`, "Seed chain"); the workflow step is delivered as a patch |

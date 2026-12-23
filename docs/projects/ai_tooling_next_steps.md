@@ -1947,3 +1947,50 @@ compiler's own whitespace check when its parser is absent.
   elsewhere differs; `tools/seed_chain.w` needs a mount namespace to
   reproduce a seed. A compiler-side fix would remove that need.
 
+## Friction found building the rattle gap plan, wave 2 (2026-12-23)
+
+- **A comment line that is a bare `#` swallows the next source line**: `#`
+  directly above `int add(int a, int b):` makes the body fail with
+  "Cannot find symbol: 'a'".
+- **Option order is strict and the errors do not say so.** `w symbols
+  --json` takes front-end flags only after the file name; `check --safe
+  --lint f.w` and `check --lint-closure --quiet --streaming --json f.w`
+  give "unrecognized option" (`--safe` must follow the file, `--json`
+  must precede `--quiet`/`--streaming`). `./bin/wv2 check --lint a.w b.w`
+  with two program roots reports `symbol redefined: 'main'` for the
+  second.
+- **`bin/libref --help` treats `--help` as the output path** and writes a
+  675 KB file named `--help` after a full run.
+- **A new doc under docs/projects/ can silently overwrite an existing
+  one of the same name**: `effects.md` was already the graphics effects
+  doc. A name check or a docs index would catch it.
+- **`# wbuild: timeout=` is in milliseconds and nothing rejects a small
+  value**: `timeout=600` killed a test after 0.6 s. A `manifest_check`
+  warning for a timeout under one second would help.
+- **A user type named `result` cannot be declared** in a program that
+  pulls in the print runtime: `structures/prelude.w` has a local named
+  `result` that then parses as a declaration.
+- **`bin/wfmt` reports "syntax error"** on the line after a one-line body
+  that follows a parenthesised compound condition (`while (a) && (b): i =
+  i + 1`); the compiler accepts it.
+- **Under `--all-errors`, an attribute error on a function is followed by
+  a spurious "symbol redefined".**
+- **Trap helpers called from modules compiled before
+  `structures/w_list.w`** (allocator, `lib/stack_trace.w`, hash table)
+  are declared inside the calling function, that declaration is dropped
+  at the function's end, and the call is never patched: 19 unresolved
+  `__w_bounds_trap`/`__w_div_trap` call sites in the compiler binary. The
+  overflow helpers are pre-declared before the runtime import; the bounds
+  and division helpers still need the same fix.
+- **`bin/wtest changed` for a library in the compiler's import graph**
+  answers with hundreds of targets; a `--direct` selection (targets
+  whose own source imports the file) would serve `bin/wmutate auto
+  --targets`.
+- **`bin/wcoverage` raw dumps grow by one record per process**: eight
+  safe-mode test programs under a `--coverage` compiler wrote 353 MB.
+- **`bin/wexec` buffers a step's output until the step ends**, so a long
+  step shows nothing for minutes.
+- **`wllvm_test` `test_wllvm_arm64_target` fails under qemu** on an
+  unchanged tree: the clang-built arm64 binary of
+  `tests/wllvm_generator_fixture.w` segfaults (139 against 69).
+

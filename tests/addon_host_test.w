@@ -364,17 +364,18 @@ void test_darwin_write_protection_and_data_rollback():
 	int pos = datapos
 	for i in range(5):
 		assert_equal(engine_ok, engine_reload(c"wx_addon", source).status)
-		assert_equal(pos, datapos)
-		assert_equal(0, addon_test_global(c"wx_value"))
+		asserts(c"a reload keeps the data position", pos == datapos)
+		asserts(c"a reload zeroes the addon's globals", addon_test_global(c"wx_value") == 0)
 		assert_equal(i + 1, addon_test_call(c"wx_change", i + 1))
 	int ok = 1
 	for i in range(2):
 		engine_call1(engine_symbol(c"wx_write_code"), 0, &ok)
-		assert_equal(0, ok)
+		asserts(c"a write into code faults", ok == 0)
 		assert_contains(engine_fault_text, c"function wx_write_code")
 		assert_equal(42, addon_test_call(c"wx_change", 42))
+		ok = 1
 		engine_call1(engine_symbol(c"wx_unaligned"), 0, &ok)
-		assert_equal(0, ok)
+		asserts(c"an unaligned atomic load faults", ok == 0)
 		assert_contains(engine_fault_text, c"SIGBUS in addon 'wx_addon' function wx_unaligned")
 		assert_equal(43, addon_test_call(c"wx_change", 43))
 

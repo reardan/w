@@ -175,7 +175,7 @@ list[int] effects_name_kinds
 map[char*, int] effects_name_index
 
 
-int effects_hash_slot(int sym):
+int effects_hash_slot(int sym):  # overflow: wrap (a multiplicative hash)
 	int mask = effects_hash_size - 1
 	int i = (sym * 40503 + (sym >> 11)) & mask
 	while (1):

@@ -38,6 +38,36 @@ current state:
 					process per test on win64 or wasm; bin/wllvm still models
 					SIGFPE for a zero divisor; 387 codes and 162 safe: messages
 					have no explanation yet (docs/diagnostics/TODO*.txt)
+			rattle gap plan, wave 2 (docs/projects/rattle_gap_plan.md):
+				contracts: requires / ensures clause lines at the head of a
+					function body, checked at entry and every exit, 'result' in
+					ensures; trap with clause text, function, file:line and a
+					stack trace (--contracts=on, default; off is byte-identical
+					to the source with the clause lines emptied;
+					docs/projects/contracts.md). Missing: old(expr), struct
+					invariants, compile-time refutation of literal arguments,
+					clauses in the LLVM back end (tools/wllvm.w skips them)
+				--overflow=trap build mode (x86, x64, arm64, wasm;
+					wrap_add/wrap_sub/wrap_mul, @wrapping, '# overflow: wrap');
+					W0525 constant overflow. Missing: compile-time overflow
+					errors on arm64/wasm; REPL/debugger/wllvm support; checks
+					on the hidden range counter; tests that still wrap on
+					purpose under the flag (docs/projects/overflow_trap.md)
+				effect marks: @no_io, @no_alloc, @pure checked through direct
+					calls; @assume_pure escape; 'w symbols --json' reports
+					effects/marks (docs/projects/effect_marks.md). Missing:
+					marks in seed-compiled sources (after the seed bump), a
+					per-function script-profile gate, stores through pointers
+					to globals
+				unused-result lint rule + @must_use + '_ := f()' discard
+					(opt-in under --lint; docs/projects/unused_result.md).
+					Missing: always-on promotion, marks inside the seed graph,
+					a rule for a dropped larger expression, 'defer f()'
+				mutation testing: bin/wmutate; curated variants in tests
+					(mutate_test, 44 variants), automatic mode by hand.
+					Missing: the nightly workflow (a patch), tests for four
+					untested refusals in compiler/safe.w, a decision on the
+					three edits in tests/mutate/open.txt
 			compiler CLI:
 				-o output path
 				usage message instead of segfaulting when no input is passed
@@ -545,6 +575,16 @@ current state:
 			lock levels (mutex_init_level, task_mutex_new_level,
 				safe_mutex_new_level): order checked at run time on every
 				acquisition; docs/projects/threads.md "Lock levels"
+			thread and task tracing (lib/thread_trace.w, tools/wtrace.w):
+				W_TRACE_THREADS=FILE records spawn/exit, mutex
+				wait/acquire/unlock, cond wait/signal, join and task
+				spawn/park/resume/finish into per-thread rings, written at
+				exit, on a crash and on SIGQUIT; bin/wtrace prints timelines,
+				longest waits and holds, and deadlock cycles; wexec sends
+				SIGQUIT 500 ms before a timeout kill. Missing:
+				arm64/darwin/win64, a cheaper clock than the clock_gettime
+				system call, semaphores/events/pool mailboxes, Chrome trace
+				export
 			lib/thread.w (spawn/join/parallel_for dispatching to a
 				persistent worker pool, join-time stack reclamation,
 				wmutex/wcond, host atomic_add/atomic_cas intrinsics,
