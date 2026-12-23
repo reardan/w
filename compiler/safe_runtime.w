@@ -81,7 +81,11 @@ char* safe_runtime_digest(char* path):
 	# one compare per lock and unlock, nothing else); mutex_init_level and
 	# mutex_try_lock are new, and a leveled mutex is checked through
 	# lib/lock_level.w in lock, unlock, cond_wait and at thread exit.
-	if (ends_with(path, c"/lib/thread.w")): return c"076969e022540df138d181f38cbc15de65025546333aa99d0cda78cbee0ec82a"
+	# Tracing (docs/projects/threads.md "Tracing"): each blocking primitive
+	# tests thread_trace_off and, only while W_TRACE_THREADS is set, records
+	# an event through lib/thread_trace.w; a spawned thread's ring pointer
+	# is a thread_local. Locking, ownership and reclamation are unchanged.
+	if (ends_with(path, c"/lib/thread.w")): return c"434dfe8ffb1a1ed15551cc6f43d1f2cadfbbd64e2742050a200c9bfb0fff8475"
 	# The handler thunk also passes SysV registers (wllvm); its page and
 	# allocation are unchanged. arm64 Darwin (signal_install_darwin) adds a
 	# per-call sigaction freed before return and, once per thread without
@@ -89,11 +93,22 @@ char* safe_runtime_digest(char* path):
 	# x86/x64 paths are unchanged.
 	if (ends_with(path, c"/lib/signal.w")): return c"81701510893299bb9143691e8104c5c9867807b815e4114526c5c0ad93b95748"
 	if (ends_with(path, c"/lib/assert.w")): return c"56820763fe87be4f94c1212ac3d4badfc28baf6598137477e14ccdde0159c9d4"
+	# The process-end hook: one function pointer, called by exit() and by
+	# lib/crash.w's reporter. No allocation, no output.
+	if (ends_with(path, c"/lib/exit_hook.w")): return c"0b8d494856079cc6cf6f8c0801a9ef3710a5ab08f3da116a62a94ffc65ebaa1a"
+	# Thread and task event rings. Off unless W_TRACE_THREADS is set; then
+	# each ring is its own anonymous mapping written only by its thread,
+	# slot and table indexes stay below thread_trace_slots and
+	# thread_trace_held_max, and the dump writes to the file the variable
+	# names with plain system calls. No heap allocation on any path.
+	if (ends_with(path, c"/lib/thread_trace.w")): return c"ebb49c6806c1292edc1c08e4b935074b98a2869ebac206d67a95d860f326228b"
 	if (ends_with(path, c"/lib/thread_heap.w")): return c"d41ee413ab1b5f636599f62d7526c4d4b269010073e20d58810441fa3d68b01f"
 	# st_call_site accepts LLVM's indirect call forms; reads stay bounded
 	# by the same st_base check.
 	if (ends_with(path, c"/lib/stack_trace.w")): return c"40acb1c77dba5d72aa0b2de333c115bc7284626ab1d114599c79fa4bb17a7b52"
-	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"8f9eeccd5c165f9c89b482c2e97b0b5d6171c6aff16b538ce383bd4b0fe5119d"
+	# exit() runs lib/exit_hook.w's hook (0 unless tracing is on) before
+	# its exit_group; no other wrapper changes.
+	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"76d40e312f4b51293539911a0537c80477df60411622cb3c68fc5ae6d535360c"
 	if (ends_with(path, c"/lib/valgrind.w")): return c"793fe83498d76b5e8840c7ecdd807de90b935cd20a57eee6ec532105d93459dd"
 	if (ends_with(path, c"/lib/win32_stubs.w")): return c"7a5c41c01f0b3278c637301f2797b2e5002231003d12b696220c63c361b704f1"
 	# Compact-dict layout (docs/projects/scripting.md Phase R1): an

@@ -29,6 +29,7 @@ lib/thread.w mutexes are two separate orders.
 import lib.lib
 import lib.task
 import lib.lock_level
+import lib.thread_trace
 
 
 /* Mutex. */
@@ -84,6 +85,22 @@ void task_mutex_level_drop(task_mutex* m):
 	lock_level_release(set, cast(void*, m), m.level, 1)
 
 
+# Tracing (lib/thread_trace.w): the running task, or code outside any
+# task (id 0), now holds m.
+void task_mutex_trace_locked(task_mutex* m):
+	task* t = task_active_get()
+	int id = 0
+	if (cast(int, t) != 0): id = t.id
+	thread_trace_task_locked(id, cast(int, m))
+
+
+void task_mutex_trace_unlock(task_mutex* m):
+	task* t = task_active_get()
+	int id = 0
+	if (cast(int, t) != 0): id = t.id
+	thread_trace_task_note(thread_trace_task_unlock, id, cast(int, m), 0)
+
+
 # 1 when the lock was free and is now held, 0 otherwise. Never parks.
 # A leveled mutex is recorded but its order is not checked: a try-lock
 # cannot wait, so it cannot deadlock.
@@ -92,6 +109,7 @@ int task_mutex_try_lock(task_mutex* m):
 	if (m.locked): return 0
 	m.locked = 1
 	if (m.level != 0): task_mutex_level_hold(m)
+	if (thread_trace_off == 0): task_mutex_trace_locked(m)
 	return 1
 
 
@@ -102,6 +120,7 @@ int task_mutex_lock_timeout(task_mutex* m, int timeout_ms):
 	if (m.locked == 0):
 		m.locked = 1
 		if (m.level != 0): task_mutex_level_hold(m)
+		if (thread_trace_off == 0): task_mutex_trace_locked(m)
 		return 0
 	task* t = task_current()
 	int err = task_park_check(t)
@@ -109,10 +128,12 @@ int task_mutex_lock_timeout(task_mutex* m, int timeout_ms):
 		return err
 	task_waiter w
 	task_waiter_init(&w, t)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_mutex, cast(int, m))
 	int r = task_park_on(&m.waiters, &w, timeout_ms)
 	if (w.status == task_waiter_completed):
 		# Handed over by the unlocking task: this task holds it now.
 		if (m.level != 0): task_mutex_level_hold(m)
+		if (thread_trace_off == 0): task_mutex_trace_locked(m)
 		return 0
 	return r
 
@@ -124,6 +145,7 @@ int task_mutex_lock(task_mutex* m):
 # Hand the lock to the longest waiter, or free it.
 void task_mutex_unlock(task_mutex* m):
 	if (m.level != 0): task_mutex_level_drop(m)
+	if (thread_trace_off == 0): task_mutex_trace_unlock(m)
 	task_waiter* w = task_wait_queue_first(&m.waiters)
 	if (cast(int, w) != 0):
 		task_waiter_fire(w, task_waiter_completed, 0)

@@ -161,6 +161,22 @@ and `"outputs"` described below. Each step:
   (tools/wbuildgen.w), which stamps `"timeout_ms"` onto the generated
   run step.
 
+  A last word before the kill: on expiry wexec first sends SIGQUIT and
+  keeps reading the step's output for up to 500 ms more
+  (`wexec_step_last_word`, through `spawn_options.on_timeout` in
+  `lib/process.w`). A program run with `W_TRACE_THREADS=FILE` answers
+  SIGQUIT by writing its thread and task trace and printing
+  `thread trace written to FILE (read it with: bin/wtrace FILE)` on
+  stderr, which wexec shows with the rest of the failed step's output
+  (docs/projects/threads.md, "Tracing"). wexec never sets that
+  variable itself. A program without a SIGQUIT handler dies of the
+  signal at once, so its step is reported at its limit as before, with
+  the same message; where core dumps are enabled (`ulimit -c`), that
+  death leaves one. The outermost wexec signals the step's whole
+  process group, so a traced program started by a test driver is
+  reached; a nested wexec, which has no group of its own, signals the
+  step's own process only.
+
 Execution model: targets run at most once per invocation. Steps run
 sequentially within a target; the first failing target stops new
 launches, in-flight targets drain, and the run exits 1 (make without
@@ -517,7 +533,9 @@ ETXTBSY):
   under Manifest format above; default 900000 ms, `WEXEC_STEP_TIMEOUT_MS`
   replaces the default, explicit `0` opts a step out). `process_run`
   SIGKILLs the direct child on expiry and the step fails with a
-  distinct timed-out error instead of a generic nonzero exit.
+  distinct timed-out error instead of a generic nonzero exit. SIGQUIT
+  and a 500 ms wait come first, for a thread trace (see
+  `"timeout_ms"`).
 - **Process-group sweep** — on platforms with Unix process groups
   (the default x86 Linux build; the win64 and arm64_darwin builds
   report unsupported through `tools/__arch__/wexec_platform.w` and

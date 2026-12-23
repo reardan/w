@@ -44,6 +44,7 @@ import lib.task
 import lib.container
 import structures.deque
 import lib.mem
+import lib.thread_trace
 
 
 /* Per-thread current task. */
@@ -472,6 +473,7 @@ int task_xchan_park(task_xchan* ch, list[task_xwaiter*] queue, task_xwaiter* w, 
 	queue.push(w)
 	w.parked = t
 	mutex_unlock(&ch.lock)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	int r = task_park(t, task_state_waiting_external, timeout_ms, task_err_timed_out())
 	# From here on a late wake call for w must leave this task alone.
 	w.parked = 0

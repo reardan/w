@@ -137,6 +137,14 @@ and its verdict, as it does in one process.
   `timed out after MS ms`. Only the child is killed: processes it
   started stay in the runner's process group, where `wexec`'s own step
   timeout sweeps them. The timeout applies only under isolation.
+- **A test that hangs.** Run it again with
+  `W_TRACE_THREADS=$PWD/bin/hang.trace` in the environment: `wexec`
+  sends SIGQUIT to a step half a second before it kills it for running
+  out of time, a traced program answers by writing its thread and task
+  trace, and `bin/wtrace bin/hang.trace` prints who waits for which
+  lock and any `deadlock:` cycle (docs/projects/threads.md, "Tracing").
+  Leave isolation off for that run: the runner's own per-test timeout
+  above kills with SIGKILL, which leaves no trace.
 - **State.** Every child starts from the runner's state, so a test no
   longer sees globals, heap blocks or open files that an earlier test
   left behind. A file whose tests pass only in definition order fails

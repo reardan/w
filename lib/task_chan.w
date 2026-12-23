@@ -28,6 +28,7 @@ exactly one of them:
 import lib.lib
 import lib.container
 import lib.task
+import lib.thread_trace
 import structures.deque
 
 
@@ -127,6 +128,7 @@ int task_chan_send_timeout(task_chan* ch, int value, int timeout_ms):
 	task_waiter w
 	task_waiter_init(&w, t)
 	w.value = value
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	r = task_park_on(&ch.senders, &w, timeout_ms)
 	if (w.status == task_waiter_completed): return 0
 	if (w.status == task_waiter_closed): return task_err_closed()
@@ -150,6 +152,7 @@ int task_chan_recv_timeout(task_chan* ch, int* out, int timeout_ms):
 		return err
 	task_waiter w
 	task_waiter_init(&w, t)
+	if (thread_trace_off == 0): thread_trace_park_hint(thread_trace_park_channel, cast(int, ch))
 	r = task_park_on(&ch.receivers, &w, timeout_ms)
 	if (w.status == task_waiter_completed):
 		*out = w.value
@@ -278,6 +281,8 @@ int task_select_wait(task_select* sel, int timeout_ms):
 		i = i + 1
 	t.wait_many = registered
 	t.wait_count = n
+	# Traced as a wait on the first case's channel.
+	if ((thread_trace_off == 0) && (n > 0)): thread_trace_park_hint(thread_trace_park_channel, cast(int, sel.cases[0].ch))
 	int r = task_park(t, task_state_waiting_queue, timeout_ms, task_err_timed_out())
 	free(cast(void*, registered))
 	i = 0

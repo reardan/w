@@ -11,9 +11,11 @@ Status: **implemented** for Linux x86 and x86-64 (`lib/thread.w`,
 mutex/condvar (originally staged as item 3: `atomic_host_test`,
 `thread_mutex_test` + 64-bit twins), and the persistent worker pool
 behind `parallel_for` (the later staging item 2: `thread_pool_test` +
-64-bit twin), and lock levels checked at run time (see
+64-bit twin), lock levels checked at run time (see
 [Lock levels](#lock-levels); `lock_level_test`, `lock_level_trap_test` +
-64-bit twins). Everything still under Staging is open.
+64-bit twins), and an event trace of threads and tasks for the hang
+that is found afterwards (see [Tracing](#tracing); `thread_trace_test` +
+64-bit twin). Everything still under Staging is open.
 
 Motivation: the `thread_create`/`stack_create` builtins existed only on
 the 32-bit x86 target, took a zero-argument function, and the only
@@ -488,6 +490,261 @@ release, unleveled, try-lock, `cond_wait`, per-thread and per-task
 records, pool workers, handover between tasks), the leveled round in
 `safe_sync_runtime_test`, and `test_sync_58`/`test_sync_59` in
 `safe_sync_test`.
+
+## Tracing
+
+Lock levels stop an inversion at the first out-of-order lock, but only
+for locks that were given a level. Tracing is for the hang that happens
+anyway: the libraries record what their blocking primitives do, and
+when the program exits, traps or is asked, the record is written to a
+file that `bin/wtrace` turns into "this thread waits for that mutex,
+which that thread took here". Linux x86 and x86-64 only
+(`lib/thread_trace.w`, `tools/wtrace.w`).
+
+### Turning it on
+
+```sh
+W_TRACE_THREADS=/tmp/app.trace ./app    # nothing to recompile
+bin/wtrace /tmp/app.trace
+```
+
+The variable is read once, at the first event site the program reaches
+(the first `thread_spawn`, the first lock, the first task). `%p` in the
+value is replaced by the process id, for a program that starts other
+traced programs. `W_TRACE_THREADS_EVENTS=N` sets the number of events
+kept per thread (default 4096, from 64 to 1048576). An empty value is
+the same as no variable.
+
+The file is written
+
+- when the program exits through `exit()`, which every return from
+  `main`, failed assertion and run-time trap does (silently: a traced
+  run that ends normally prints what an untraced one prints);
+- when it dies of a fatal signal under the crash handler
+  (`lib/crash.w`), after the crash report;
+- when it receives SIGQUIT. The handler is installed only when tracing
+  is on. It writes the file, prints
+  `thread trace written to FILE (read it with: bin/wtrace FILE)` on
+  stderr, and the program carries on, so a trace can be taken more than
+  once; the last one wins. The handler does not need any other thread:
+  it reads their records as they are, so it works when every other
+  thread is blocked for good.
+
+`bin/wexec` uses the third: before it kills a step that ran out of
+time it sends SIGQUIT and waits half a second (docs/projects/wexec.md,
+"timeout_ms"). So a test that hangs under `./wbuild` can be run again
+with the variable set and leaves its trace:
+
+```sh
+W_TRACE_THREADS=$PWD/bin/hang.trace ./wbuild some_test
+# ... step 2: command timed out after 900000 ms and was killed
+# thread trace written to /.../bin/hang.trace (read it with: bin/wtrace /.../bin/hang.trace)
+```
+
+`wexec` never sets the variable itself.
+
+### What is recorded
+
+| Event | Recorded by | Stack kept |
+| --- | --- | --- |
+| thread spawn (parent side, with the child's thread id), start, exit | `thread_spawn`, `thread_entry` | |
+| mutex wait begins (the lock is held by another thread) | `mutex_lock` | yes |
+| mutex acquired: free, after a wait, or by `mutex_try_lock` | `mutex_lock`, `mutex_try_lock` | yes |
+| mutex unlocked | `mutex_unlock` | |
+| condition wait begins / returns | `cond_wait` | begin |
+| condition signal / broadcast | `cond_signal`, `cond_broadcast` | |
+| join begins / returns | `thread_join` | begin |
+| task spawn, resume, finish (with the result) | `lib/task.w` | |
+| task park, with the reason: channel, mutex, sleep, io, join, another wait queue, woken from another thread | `task_park` | yes |
+| task mutex acquired / unlocked | `lib/task_sync.w` | acquired |
+
+Each event has a timestamp, the task id (0 outside a task), the
+address of the object, one more value (the mutex of a condition wait,
+a thread or task id, a result) and, where the table says so, up to four
+return addresses from a frame-pointer walk (`lock_level_capture`, as
+lock-level reports use; nothing is symbolized while recording). The
+thread is the ring the event is in.
+
+The timestamp is `clock_gettime(CLOCK_MONOTONIC)` as a real system
+call: the tree has no vDSO caller and no `rdtsc`, and a monotonic clock
+shared by all threads is what makes the per-thread records comparable.
+
+Besides its events each thread keeps, in the header of its ring, what
+it is blocked on now and the mutexes it holds now (up to 16, each with
+the stack of its acquisition). The wait-for graph is built from these,
+so a deadlock is reported even when the events that led to it were
+overwritten long ago.
+
+### What it costs
+
+*Off* (the variable is not set). Every site is
+
+```w
+if (thread_trace_off == 0): thread_trace_...(...)
+```
+
+The first site a program reaches finds the variable unset (one walk
+over the environment, no allocation, no mapping, no system call) and
+stores 1 in `thread_trace_off`. From then on a site is one load of a
+global and one branch that is not taken. An uncontended
+`mutex_lock`/`mutex_unlock` pair costs 16.8 ns on both targets with and without
+the sites: best of 16 alternating runs of 20 million pairs, pinned to
+one CPU, 16.84 ns before and 16.80 ns after on x86-64, 16.82 ns before
+and 16.78 ns after on x86, a difference below the noise of the
+measurement. The pair runs 6 more instructions on x86-64 (55 to 61)
+and 5 more on x86 (52 to 57), counted with cachegrind.
+
+*On.* Each thread gets one anonymous mapping: a 4096-byte header and
+`events x 12` words, so 196 KB per thread on x86 and 388 KB on x86-64
+at the default size (pages are touched only as events arrive).
+Recording takes no lock and no atomic instruction, because only the
+owning thread writes its ring, and it never allocates. An event is one
+system call, the frame walk where a stack is kept, and a dozen stores.
+On the virtual machine these numbers come from that is about 0.4 us
+on x86-64, where a system call costs 0.2 to 0.4 us, and about 12 us
+on x86, where the `int 0x80` entry alone costs that much. The system
+call is nearly all of it on both. A program whose inner loop is a lock
+will feel that; one that blocks now and then will not.
+Timing-dependent bugs can move.
+
+### The file
+
+Written to `FILE.tmp.TID.N` and renamed over `FILE`, so a reader never
+sees half a file and two threads that dump at once (a trap during a
+SIGQUIT dump) do not interleave. The dump allocates nothing.
+
+Version 1. All words are little endian and have the traced program's
+word size.
+
+| Offset | Content |
+| --- | --- |
+| 0 | `WTHTRACE` |
+| 8 | format version (1 byte), word size (1 byte), ELF `e_machine` (2 bytes) |
+| 16 | words: ring header bytes, words per event, events per ring, load slide, process id, start seconds, start nanoseconds, words in the dump block, length of the path |
+| 256 | the executable's path (`/proc/self/exe`), NUL terminated |
+| 4096 | the dump block: reason (0 for exit, else the signal), dumping thread, dump seconds and nanoseconds, rings in the file, rings taken over, threads not traced |
+| then | per ring: one word with the number of event slots that follow, the ring's header page, the slots |
+
+The header page and the event words are `thread_trace_h_*` and
+`thread_trace_e_*` in `lib/thread_trace.w`. A ring is copied while its
+owner may be writing to it. Each event carries its sequence number in
+its first and in its last word; the writer stores the last word first
+and the first word last, and the copy runs from low addresses to high,
+so the two differ exactly when the copy overlapped a write. `wtrace`
+drops such an event and counts it (`events_torn` in `--json`).
+
+### `bin/wtrace`
+
+```
+bin/wtrace [--thread N] [--limit N] [--top N] [--frames] [--json] [--check] [--exe PATH] FILE
+```
+
+It prints three things.
+
+1. A timeline per thread, oldest event first (`--thread N` for one
+   thread; `--limit N` for the number of events shown per thread,
+   default 40, 0 for all; `--frames` adds the stacks):
+
+   ```
+   thread 1 (tid 10612, spawned by thread 0): 3 events recorded
+     +0.000085139  start
+     +0.000131970  lock mutex lock_a (0x0904ae68)
+     +0.000132303  wait for mutex lock_b (0x0904ae78)
+   ```
+
+   Thread 0 is the thread that switched tracing on (the main thread);
+   the others are numbered in the order they started. Times are since
+   tracing began. A task's events are in the timeline of the thread
+   that ran it, prefixed `task N:`.
+
+2. The longest lock waits, each with the threads that held the mutex
+   meanwhile, and the longest lock holds (`--top N` of each, default
+   5), each with the stack of the call.
+
+3. Who waits for whom at the end of the trace, and for every cycle
+
+   ```
+   deadlock: thread 1 waits for mutex lock_b (0x0904ae78) held by thread 2; thread 2 waits for mutex lock_a (0x0904ae68) held by thread 1
+     thread 1 acquired mutex lock_a (0x0904ae68) at:
+         at mutex_lock (lib/thread.w:760)
+         at worker_a (app.w:16)
+         at thread_entry (lib/thread.w:355)
+     thread 1 waits at:
+         at mutex_lock (lib/thread.w:762)
+         at worker_a (app.w:19)
+         at thread_entry (lib/thread.w:355)
+     thread 2 acquired mutex lock_b (0x0904ae78) at:
+     ...
+   ```
+
+   The same for tasks (`deadlock: task 1 waits for task mutex 0x...
+   held by task 2; ...`). A thread waiting in `thread_join` is an edge
+   to the thread it joins, so "main waits for a worker that waits for a
+   lock main holds" is a cycle too.
+
+`--json` prints the same data as one JSON object (every event unless
+`--limit` is given). `--check` is for tests: it exits 1 with one
+`trace check: FAILED: ...` line per problem when a thread's timestamps
+go backwards, a mutex is still held, locks and unlocks differ in number
+(compared only when no event is missing from a ring), there is a cycle
+or the file was cut short, and prints
+`trace check: ok (N threads, N events in order, N locks, N unlocks)`
+otherwise.
+
+Names come from the traced executable, whose path is in the file
+(`--exe PATH` names another copy): functions and `file:line` from
+`.symtab` and `.debug_line`, as `bin/wcore` reads them, and a global
+`wmutex` or `wcond` by its data symbol. A lock on the heap is printed
+as its address. Without the executable everything is an address.
+
+### Limits of the trace
+
+- A ring keeps the last N events of its thread. When it wraps, the
+  oldest are gone: the timeline starts later (`wtrace` says how many
+  events were recorded and how many are kept), waits and holds that
+  ended before the kept part are not in the "longest" lists, and
+  `--check` no longer compares lock and unlock counts. The "now" state
+  in the ring header does not wrap, so threads blocked on a `wmutex`, a
+  `wcond` or a join, and the mutexes they hold, are always reported.
+- What tasks wait for and which task holds a `task_mutex` is rebuilt
+  from the events, so a ring that wrapped since can hide a task
+  deadlock. Raise `W_TRACE_THREADS_EVENTS` for a long run.
+- A thread holding more than 16 mutexes at once has the extra ones
+  counted but not listed.
+- The "now" state of a thread that is running while the file is
+  written is copied as it is, without the check events get: its wait
+  and its holds can be one step behind or half updated. A blocked
+  thread's are exact, and those are the ones a hang is about.
+- 256 rings. After that a new thread takes over the ring of a thread
+  that has exited, whose history is then lost (`rings_reused` in
+  `--json`); when none has exited the new thread is not traced
+  (`threads_untraced`).
+- Not traced: threads made with the raw `thread_create` builtin (they
+  record into their spawner's ring, see [Limits](#limits) above);
+  semaphores, events and the raw word locks of the allocator, the
+  thread pool's mailboxes and the spawn handoff, which sleep on a futex
+  without a `wmutex`; a thread blocked in a system call (a `read`, a
+  `poll`) appears only as a thread whose last event is old.
+- The spawn event is recorded by the parent after `clone` returns, so
+  the child's `start` can carry an earlier timestamp than its `spawn`.
+- No file is written when the process is killed with SIGKILL, dies of
+  a fatal signal without the crash handler, or leaves through a raw
+  `exit_group` (a `--profile-generate` build's exit path). A child
+  made by `fork` inherits the rings but writes no file: it would
+  overwrite its parent's.
+- A stack is at most four return addresses from the frame-pointer
+  chain, starting inside the library function that recorded the event.
+
+Asserted by `thread_trace_test` and `thread_trace_64_test`
+(`tests/thread_trace_fixture.w` run by `tests/thread_trace_check.w`:
+no file and the same output without the variable; a clean run whose
+trace has as many locks as unlocks and every timeline in order; the
+two-thread deadlock stopped by SIGQUIT and the two-task deadlock, each
+reported with both mutexes and both functions; `bin/wtrace` on a trace
+with a half-written event and on one cut short; a trace after a failed
+assertion in a worker thread and after a fatal signal; and `bin/wexec`
+leaving the trace of a step it kills on timeout, signaled directly and
+through its process group).
 
 ## Memory-order contract (what x86/x64 code may rely on today)
 

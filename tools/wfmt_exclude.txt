@@ -35,6 +35,7 @@ lib/darwin/context.w
 lib/darwin/stat_layout.w
 lib/darwin/syscalls.w
 lib/fs_flags_arm64.w
+lib/exit_hook.w
 lib/hex.w
 lib/lib.w
 lib/linux.w
@@ -58,6 +59,7 @@ lib/stack_trace.w
 lib/syscalls_linux_x86.w
 lib/thread.w
 lib/thread_heap.w
+lib/thread_trace.w
 lib/valgrind.w
 lib/win32_stubs.w
 structures/hash_table.w
