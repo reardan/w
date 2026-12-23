@@ -63,6 +63,7 @@ int gpu_qualifier_ahead();   /* grammar/type_name.w */
 int seg_qualifier_ahead();   /* grammar/type_name.w */
 int type_name_array_suffix(int type);
 void function_definition(int current_symbol);
+int import_in_auto_closure(char* file_path);
 int* function_lifetime_order_types(int* parameters, int result, int count);
 int* function_lifetime_identity(int* parameters, int result, int count);
 char* function_lifetime_label(int* parameters, int result, int count, int slot);
@@ -2090,7 +2091,10 @@ void generic_check_instantiate_all():
 	int int_type = type_lookup(c"int")
 	int d = 0
 	while (d < generic_def_count()):
-		if ((generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0)):
+		# A generic of the auto-imported runtime (structures/w_list.w's
+		# __w_list_after) is in every program: probing it would charge
+		# each check for a body the checked file's author cannot change.
+		if ((generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0) && (import_in_auto_closure(generic_def_file(d)) == 0)):
 			int n = generic_def_param_count(d)
 			int args = cast(int, malloc(generic_max_params * __word_size__))
 			for i in range(n): save_ptr(args + i * __word_size__, int_type)
