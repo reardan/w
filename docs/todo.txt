@@ -347,6 +347,14 @@ current state:
 				the Darwin targets, two stubs elsewhere), so an ELF image
 				no longer carries it; 2.8 KB off the code segment of
 				every x64 program with the default crash report
+			the page-size probe (dead_functions.md, C3e): the auxv read
+				and the mmap probe behind runtime_page_size are a
+				per-target module too (lib/page_size_probe.w on AArch64,
+				lib/page_size_fixed.w elsewhere); hello world x64 with the
+				default crash report 41 KB -> 37,096 bytes (the 40 KB
+				target of rust_gap_plan C3), x86 32,880; not yet: the
+				DWARF sections the report does not read (9.8 KB), the
+				page padding in front of the data segment
 			core-dump processing (tools/wcore.w, ./wbuild wcore, issue
 				#378's tooling half): bin/wcore [--json] <core> [<binary>]
 				reads a Linux ET_CORE dump of a W x86/x86-64 binary (word

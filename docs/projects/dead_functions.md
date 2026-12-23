@@ -3,8 +3,11 @@
 Status: units C2 and C3 of [rust_gap_plan.md](rust_gap_plan.md)
 (Workstream C, issue #939), both implemented, and the follow-up units
 C3b ([dead-data elimination](#dead-data-elimination-c3b)), C3c
-([constants and names](#constants-cells-and-names-without-an-address-c3c))
-and C3d ([another target's code](#another-targets-code-c3d)).
+([constants and names](#constants-cells-and-names-without-an-address-c3c)),
+C3d ([another target's code](#another-targets-code-c3d)) and C3e
+([the page-size probe](#the-page-size-probe-c3e)). With them a default
+hello world on x64 Linux is 37,096 bytes, crash report included
+([what is left](#what-is-left-of-hello-world)).
 x86 and x64 Linux executables only; the other targets are listed under
 [Follow-ups](#follow-ups).
 
@@ -260,8 +263,9 @@ high-water mark 43,840 kB before, 44,014 kB after; peak resident set
 unchanged within its noise (42.5 MB before, 42.0 MB after). All three
 stay inside `tools/wbench_budgets.txt`, which this work did not touch.
 
-The 40 KB target for hello world on x64 is not met with the default
-crash report: 60,304 bytes. What is left, from `--dce-report`:
+Unit C3 on its own did not meet the 40 KB target for hello world on
+x64 with the default crash report: 60,304 bytes (the follow-up units
+below bring it to 37,096). What was left, from `--dce-report`:
 
 | Bytes of code | Functions | Kept by |
 |---|---|---|
@@ -489,6 +493,80 @@ The crash report prints what it printed (`crash_default_test`,
 Darwin images still compile and carry the reader
 (`safe_darwin_runtime_compile_test`, `repl_darwin_compile_test`); this
 work ran no Mach-O binary, as it was done on Linux.
+
+## The page-size probe (C3e)
+
+The crash report reads the image it runs in a page at a time and asks
+`runtime_page_size()` for the size. Only AArch64 has a size to find
+out; on the other targets the function answered 4096 after one test of
+`__target_isa__`, with the `/proc/self/auxv` read and the `mmap` probe
+behind it compiled in but never run, and `_main` called a start-up
+read that returns at once except on Android. That was 1.4 K of code
+in an x64 hello world (the probe itself, `open`, `read`, `close`,
+`mprotect`, `munmap`, the auxv reader), kept by the crash report and
+by `_main`.
+
+It is split the way C3d split the Mach-O reader. `lib/page_size.w`
+keeps the cached value, `runtime_page_size_valid`,
+`runtime_page_size_from_auxv` and `runtime_page_size()`, and imports
+`lib.__arch__.page_size` for `runtime_page_size_init` and
+`runtime_page_size_probe`: `lib/page_size_probe.w` (the old code) on
+the five AArch64 targets, `lib/page_size_fixed.w` (an empty start-up
+read, a probe that returns 4096) on x86, x64, win64 and wasm.
+`runtime_page_size()` returns what it returned on every target,
+a value stored in `runtime_page_size_cached` included
+(`android_runtime_layout_test`).
+
+Hello world x64: the code segment ends 2,772 bytes earlier (38,068 to
+35,296: the code, seven symbols, their line, frame and type records),
+which crosses a page boundary: 41,192 to 37,096 bytes. x86: 36,976 to
+32,880.
+
+### What is left of hello world
+
+37,096 bytes on x64, default flags:
+
+| Bytes | What |
+|---|---|
+| 512 | ELF header and eight program headers |
+| 15,902 | code of the 58 functions kept: 14,060 in 39 functions behind `__w_crash_signal` (the report: `st_init` 2.3 K, `st_line_lookup` 1.7 K, `st_unwind` 1.4 K, `__w_crash_signal` 1.4 K, ...), 907 in 7 behind `__w_crash_install`, 793 in 9 behind `main` (`println` and the write path), 142 in 3 behind `_main` |
+| 570 | the entry stub, the asm runtime stubs (always kept), the build-id note and alignment |
+| 576 | nine section headers |
+| 3,766 | `.symtab` (100 entries) and its strings: the function names the report prints |
+| 4,113 | `.debug_line`: the file and line the report prints |
+| 9,838 | `.debug_info`, `.debug_abbrev` and `.debug_frame`: not read by the report; for gdb and other DWARF readers |
+| 19 | alignment |
+| 1,568 | padding to the page boundary the data segment starts on |
+| 232 | data: 28 objects of one word, 25 of them the report's state |
+
+With `--no-crash-handler` the same program is 8,224 bytes.
+
+The whole-tree comparison of [the self-check](#the-self-check) was
+repeated on this tree (units C3b to C3e, December 2026): every program
+under `tests/*.w`, `examples/` and `tools/`, plus `repl.w` and `wsh.w`,
+that compiles on its own, plainly and with `--reloc-selfcheck`, with
+and without `--no-dce`. 1,154 programs on x64 and 1,091 on x86; no
+image differed.
+
+What would take more off, and what each costs:
+
+- **The three DWARF sections the report does not read** (9.8 K). The
+  report prints the same; a debugger that reads DWARF loses types,
+  locals and unwind information unless the program is compiled with a
+  flag that asks for them. That is a change of default for debugger
+  users and was not made here.
+- **The page padding** (0 to 4,095 bytes a program, 1,568 here). The
+  data segment's file offset is rounded up to a page. Giving it the
+  same offset within the page as its address (`p_offset` congruent to
+  `p_vaddr`, as linkers do) removes the padding at the cost of moving
+  every data address by the code's length modulo 4,096; nothing a
+  program can observe, but a change to `data_offset` in every ELF
+  writer.
+- **The asm runtime stubs** (about 0.5 K). They are gaps of the code
+  segment; `thread_create` calls `stack_create` with a call the
+  records do not see, so dropping them needs that site recorded first.
+- **File names of files with no code left** in `.debug_line`'s file
+  list (a few hundred bytes): the list names every file compiled.
 
 ## Follow-ups
 

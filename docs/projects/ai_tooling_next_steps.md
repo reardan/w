@@ -2112,3 +2112,27 @@ Met while adding `--debug-alloc`, `bin/wsafefuzz` and `bin/wllvm_oracle`:
   pointer and crashes in `strcmp`; `lib/args.w` says so in its header
   but the compiler cannot. Direction: have `args_count` and `args_get`
   trap with "args_init was not called".
+
+Met while shrinking hello world (dead_functions.md, units C3b to C3e):
+
+- **`wcoverage suite` with a target name that does not exist measures
+  nothing and blames the tests.** `bin/wcoverage suite --out <dir>
+  dead_data_test enum_test` (no `enum_test` target) built the
+  instrumented compilers for a minute and a half, ran no target (every
+  line of `targets.jsonl` says `not_started`), wrote reports from the
+  API harnesses alone and ended with "INCOMPLETE: test failures";
+  `wcoverage changed` then reported 1% of the changed lines reached.
+  wexec's own "unknown target" line is in the log but nothing repeats
+  it at the end. Direction: check the target names against the
+  manifest before the prepare phase and fail with the name.
+- **Nothing lists the files that enumerate the runtime's import
+  closure.** A new file imported by `lib/stack_trace.w` or
+  `lib/page_size.w` has to be added to `compiler/safe_runtime.w` (a
+  sha256 per `--safe` target), `tools/wfmt_exclude.txt`,
+  `tools/script_modules.txt` and the expected output in
+  `tests/deps_fixture.w.wbuild`. The first two fail at the next
+  `--safe` compile; the last two only in `script_root_test` and
+  `deps_test`, and `wtest changed` answers with the whole `tests`
+  umbrella for any runtime file, so they surface at the end of a full
+  run. Direction: one comment in `lib/lib.w`'s header naming the four
+  places.

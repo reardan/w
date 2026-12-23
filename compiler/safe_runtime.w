@@ -66,7 +66,19 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/memory_debug.w")): return c"e2ee8be6fca7a3510eb1cba141b6fd1702dc001a68a163e10600b36f906c3926"
 	if (ends_with(path, c"/lib/memory_freelist.w")): return c"3914deeecbd1076336d7d71c7ef948d437b5f2784de641b5e9b73134acdfd317"
 	if (ends_with(path, c"/lib/not_android.w")): return c"0b7879e15efa239e400be597aea6bf591c1348a81c35c76b2fe598a194903032"
-	if (ends_with(path, c"/lib/page_size.w")): return c"3bb1e2cc78bf4dea25ab2c2b59af56be951f5b8fbf8de281710c5ab866c7f572"
+	# The start-up read and the probe moved, text unchanged, to
+	# lib/page_size_probe.w, which only the AArch64 targets import; the
+	# other targets, where runtime_page_size already answered 4096 without
+	# probing, get lib/page_size_fixed.w. Same answers on every target.
+	if (ends_with(path, c"/lib/page_size.w")): return c"837630e9b0518ecb48840544ede68c39da57427c3cc6c2f9332072e764231841"
+	if (ends_with(path, c"/lib/page_size_fixed.w")): return c"400b6b0ae950a8d00632f661ea0ff0a99577fa5b951b69124e5f405e9162af5a"
+	if (ends_with(path, c"/lib/page_size_probe.w")): return c"3cfd460efe91a94750b9e61c7702f779acf6e766fb5474d22caa29a845abb78d"
+	if (ends_with(path, c"/lib/__arch__/arm64_darwin/page_size.w")): return c"0a032df1a52f5b067ab52c730a1dc806edffdebf8b54be9761489718320f2402"
+	if (ends_with(path, c"/lib/__arch__/arm64/page_size.w")): return c"0a032df1a52f5b067ab52c730a1dc806edffdebf8b54be9761489718320f2402"
+	if (ends_with(path, c"/lib/__arch__/wasm/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/win64/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/x64/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/x86/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
 	if (ends_with(path, c"/lib/safe_foreign.w")): return c"bc265181309880ad5416d81d722a18b08cd0df30a4fb8ce3cf045aba52d5c18d"
 	# Defines main for checked command-line programs: it copies argv into
 	# checked byte strings and lends them to the program's safe_main. No

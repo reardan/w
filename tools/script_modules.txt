@@ -82,15 +82,18 @@ runtime lib/stack_trace.w
 runtime lib/stack_trace_no_macho.w
 runtime lib/crash_default.w
 runtime lib/page_size.w
+runtime lib/page_size_fixed.w
 runtime lib/linux.w
 runtime lib/not_android.w
 runtime lib/syscalls_linux_x86.w
 runtime lib/win32_stubs.w
 runtime code_generator/integer.w
 runtime lib/__arch__/x86/android.w
+runtime lib/__arch__/x86/page_size.w
 runtime lib/__arch__/x86/stack_trace_macho.w
 runtime lib/__arch__/x86/syscalls.w
 runtime lib/__arch__/x64/android.w
+runtime lib/__arch__/x64/page_size.w
 runtime lib/__arch__/x64/stack_trace_macho.w
 runtime lib/__arch__/x64/syscalls.w
 
