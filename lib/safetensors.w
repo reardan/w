@@ -106,7 +106,9 @@ ndf* st_get(st_file* f, char* name):
 void st_free(st_file* f):
 	for i in range(f.tensors.length):
 		st_tensor* entry = f.tensors[i]
-		if (entry.owned): free(entry.t.data.data)
+		# The buffer is a 'new float[n]' block, whose payload starts two
+		# words into the allocation: ndf_free releases the block itself.
+		if (entry.owned): ndf_free(&entry.t)
 		free(entry.name)
 		free(entry)
 	list_free[st_tensor*](f.tensors)

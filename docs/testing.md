@@ -266,6 +266,64 @@ infrastructure detects them, rather than changing when resources are freed.
    long-deadline timers grows without bound. Fix: compact the heap
    when the number of cancelled timers passes half its length.
 
+### The suite under the debug allocator
+
+`./wbuild --debug-alloc <targets>` runs the named targets with the
+guard-page allocator selected for the programs under test and for
+nothing else. `--debug-alloc-only` does the same and leaves out every
+target in which that changes nothing (a harness that only starts
+compilers, a fixture check), apart from the ones the others depend on:
+those targets would run exactly as in an ordinary run. The nightly run
+is:
+
+```sh
+sudo sysctl -w vm.max_map_count=1048576
+./wbuild --debug-alloc-only --keep-going tests
+```
+
+The default `./wbuild tests` is unchanged: the flag is the only switch,
+and a debug-allocator run and an ordinary run never share a cache
+stamp, because the rewrite below is part of the target's definition.
+
+`W_DEBUG_ALLOC=1` is read by every W program, so exporting it around a
+whole `./wbuild tests` would also put the compiler, `bin/wexec` and
+every helper tool on the debug allocator; a self-compile alone needs
+more mappings than `vm.max_map_count` allows. `--debug-alloc`
+(`tools/wexec_debug_alloc.w`) instead adds `W_DEBUG_ALLOC=1` to the
+`env` of a step when its program is one the same target compiled in an
+earlier step for x86 or x64 Linux. That is the test binary. It leaves a
+step alone when:
+
+- the program can start other programs (its import closure contains
+  `lib/process.w`). A child inherits the environment, so the compilers
+  and tools such a harness starts would run under the debug allocator
+  too, each several times slower, while the harness itself allocates
+  next to nothing;
+- the step already chooses its allocator (`W_DEBUG_ALLOC` or
+  `W_TEST_LEAKS` in its `env`, or an `env NAME=value program` command);
+- the target is listed in `tools/debug_alloc_exclude.txt`.
+
+That file is the one list of tests that cannot run under the debug
+allocator, each with its reason: the compiler compiling itself, and
+tests of the free-list allocator's own behaviour (they assert that a
+freed block is handed out again, bound how far the address space
+grows, or assert the text of its own error reports). A test that fails under the debug allocator because of a real
+memory error is fixed, not listed. wexec prints what the pass did:
+
+```
+wexec: --debug-alloc: W_DEBUG_ALLOC=1 on 1831 step(s) of 1396 target(s); 408 program(s) left alone because they start other programs; 25 target(s) excluded by tools/debug_alloc_exclude.txt
+wexec: --debug-alloc-only: running 1422 of 2082 target(s); the rest run no program on the debug allocator
+```
+
+`--debug-alloc=<file>` (or `--debug-alloc-only=<file>`) names another
+list. Neither flag combines with `--remote`, `--write-bundle` or
+`--trace`.
+`./wbuild wexec_debug_alloc_test` (in `tests`) checks the rule on a
+small manifest.
+
+The first full run (2026-12-23, `tests` on x86-64 Linux) is recorded in
+[`fundamentals_audit.md`](fundamentals_audit.md#the-suite-under-the-debug-allocator-2026-12-23).
+
 ## Coverage
 
 `./wbuild wcoverage_report` (or `bin/wcoverage` after

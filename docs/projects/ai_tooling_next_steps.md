@@ -2075,3 +2075,29 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   `tools/__pycache__/javascript_compatibility.cpython-313.pyc` shows as
   modified after every full run and has to be restored before a commit.
   Direction: untrack it and ignore `__pycache__/`.
+## Infrastructure-unit friction (2026-12-23, #932)
+
+Met while adding `--debug-alloc`:
+
+- **An interrupted wexec run loses its import closures.**
+  `bin/.wexec_deps_cache` is written when a run ends. A
+  `./wbuild tests` that is killed after computing 2,000 closures writes
+  none of them, and the next run starts with the same several minutes
+  of `bin/wv2 deps` calls before its first target. `--debug-alloc` now
+  saves the cache as soon as its pass has asked for the closures; an
+  ordinary run still does not. Direction: save the cache every few
+  hundred new records, as `bin/wtest` does for its own.
+- **wexec says nothing while it computes import closures.** With an
+  empty `bin/.wexec_deps_cache`, `./wbuild --debug-alloc-only tests`
+  ran `bin/wv2 deps` for eleven minutes on a shared four-core machine
+  before its first line of output; a log that is only tailed looks
+  hung. `bin/wtest` prints progress to stderr for the same work.
+  Direction: one stderr line per few hundred closures.
+- **A `step=` directive is refused on an `arch_only=x64` source.**
+  `libs/standard/orm/migrate/orm_migrate_state_test.w` could not get a
+  second run with `env="W_DEBUG_ALLOC=1"`: wbuildgen answers "'step='
+  needs a generated default-arch target", and after that error wexec
+  silently falls back to `build.base.json`'s targets only, so
+  `./wbuild --list` shrinks from 2,386 targets to 66 with one line of
+  explanation. Direction: allow `step=` on a single-arch target (its
+  binary name is not ambiguous), and make the fallback fail the run.

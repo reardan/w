@@ -1,0 +1,62 @@
+{
+	"dirs": ["bin"],
+	"targets": [
+		{
+			"name": "plain",
+			"steps": [
+				{"cmd": ["bin/wv2", "tests/wexec/debug_alloc/probe.w", "-o", "bin/wexec_debug_alloc_probe"]},
+				{"cmd": ["bin/wexec_debug_alloc_probe", "plain"]},
+				{"cmd": ["env", "PROBE_UNUSED=1", "bin/wexec_debug_alloc_probe", "wrapped"]},
+				{"cmd": ["bin/wexec_debug_alloc_probe", "other_env"], "env": ["PROBE_UNUSED=1"]},
+				{"cmd": ["bin/wexec_debug_alloc_probe", "own_choice"], "env": ["W_TEST_LEAKS=0"]},
+				{"cmd": ["env", "W_TEST_LEAKS=0", "bin/wexec_debug_alloc_probe", "wrapped_choice"]}
+			]
+		},
+		{
+			"name": "x86_program",
+			"steps": [
+				{"cmd": ["bin/wv2", "x86", "tests/wexec/debug_alloc/probe.w", "-o", "bin/wexec_debug_alloc_probe32"]},
+				{"cmd": ["bin/wexec_debug_alloc_probe32", "x86_program"]}
+			]
+		},
+		{
+			"name": "foreign",
+			"deps": ["plain"],
+			"steps": [
+				{"cmd": ["bin/wexec_debug_alloc_probe", "foreign"]}
+			]
+		},
+		{
+			"name": "spawner",
+			"deps": ["plain"],
+			"steps": [
+				{"cmd": ["bin/wv2", "tests/wexec/debug_alloc/spawner.w", "-o", "bin/wexec_debug_alloc_spawner"]},
+				{"cmd": ["bin/wexec_debug_alloc_spawner"]}
+			]
+		},
+		{
+			"name": "listed_one",
+			"steps": [
+				{"cmd": ["bin/wv2", "tests/wexec/debug_alloc/probe.w", "-o", "bin/wexec_debug_alloc_listed"]},
+				{"cmd": ["bin/wexec_debug_alloc_listed", "listed_one"]}
+			]
+		},
+		{
+			"name": "needs_foreign",
+			"deps": ["foreign"],
+			"steps": [
+				{"cmd": ["bin/wv2", "tests/wexec/debug_alloc/probe.w", "-o", "bin/wexec_debug_alloc_needs"]},
+				{"cmd": ["bin/wexec_debug_alloc_needs", "needs_foreign"]}
+			]
+		},
+		{
+			"name": "debug_alloc_cached",
+			"inputs": ["tests/wexec/debug_alloc/probe.w"],
+			"outputs": ["bin/wexec_debug_alloc_cached"],
+			"steps": [
+				{"cmd": ["bin/wv2", "tests/wexec/debug_alloc/probe.w", "-o", "bin/wexec_debug_alloc_cached"]},
+				{"cmd": ["bin/wexec_debug_alloc_cached", "cached"]}
+			]
+		}
+	]
+}

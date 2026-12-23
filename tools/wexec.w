@@ -71,7 +71,7 @@ always runs them. A step's captured stdout/stderr is re-emitted after
 the step finishes, so output is visible but not interleaved live.
 
 Usage: wexec [-f manifest.json] [--list [--json]] [--explain-cache target]
-             [--no-cache] [--keep-going] [--ordered-output] [--shard I/N] [--shard-costs path] [--timings path] [-j N] target...
+             [--no-cache] [--keep-going] [--debug-alloc[-only][=list]] [--ordered-output] [--shard I/N] [--shard-costs path] [--timings path] [-j N] target...
        wexec [-f manifest.json] --remote=<host> [--remote-dir=<dir>] target...
 
 Direct-file UX (issue #323 stage 1): in place of a target name, wexec
@@ -94,6 +94,16 @@ failure only poisons its dependents: independent subgraphs keep running,
 dependents of a failed target are skipped, and a summary on stderr names
 every failed and skipped target. Either way wexec exits nonzero when
 anything failed.
+
+With --debug-alloc the programs a target compiles and then runs get
+W_DEBUG_ALLOC=1 (the guard-page allocator, lib/memory_debug.w); the
+compiler, the tools, test programs that start other programs, and the
+targets listed in
+tools/debug_alloc_exclude.txt (or the list --debug-alloc=<path> names)
+do not. --debug-alloc-only also leaves out every target that the rule
+changes nothing in, apart from what the others depend on.
+tools/wexec_debug_alloc.w has the rule;
+'./wbuild --debug-alloc-only --keep-going tests' is the nightly run.
 
 Under -j > 1 the default scheduler still streams only the oldest
 in-flight target live and holds later ones back until it is their turn,
@@ -180,6 +190,7 @@ import tools.deps_cache
 import lib.str
 import lib.dir
 import tools.__arch__.wexec_sandbox
+import tools.wexec_debug_alloc
 
 const int wexec_cache_timeout_ms = 3000
 
@@ -195,6 +206,7 @@ list[char*] wexec_closure    # requested targets + deps, dependency order
 int wexec_completed          # targets finished this invocation
 int wexec_no_cache           # --no-cache: never skip cached targets
 int wexec_keep_going         # --keep-going: schedule past failed targets
+int wexec_debug_alloc        # --debug-alloc (1) or --debug-alloc-only (2): programs under test run with W_DEBUG_ALLOC=1
 int wexec_ordered_output     # --ordered-output: buffer each target's output, print atomically in completion order
 int wexec_jobs               # max targets in flight (-j), default nproc
 map[char*, int] wexec_broken    # name -> 1 once failed or skipped (--keep-going)
@@ -249,7 +261,7 @@ void wexec_error2(char* message, char* detail):
 
 void wexec_usage():
 	wstream* err = stderr_writer()
-	stream_write_line(err, c"usage: wexec [-f manifest.json] [--list [--json]] [--explain-cache target] [--no-cache] [--keep-going] [--ordered-output] [--shard I/N] [--shard-costs path] [--timings path] [-j N] target...")
+	stream_write_line(err, c"usage: wexec [-f manifest.json] [--list [--json]] [--explain-cache target] [--no-cache] [--keep-going] [--debug-alloc[-only][=list]] [--ordered-output] [--shard I/N] [--shard-costs path] [--timings path] [-j N] target...")
 	stream_write_line(err, c"       wexec [-f manifest.json] ... [selector] <file>.w")
 	stream_write_line(err, c"       wexec [-f manifest.json] --trace target [--hermetic]")
 	stream_write_line(err, c"       wexec [-f manifest.json] --remote=<host> [--remote-dir=<dir>] [--no-cache] [--keep-going] target...")
@@ -537,6 +549,28 @@ void wexec_deps_collect_roots(json_value* target, list[char*] archs, list[char*]
 					archs.push(arch)
 					roots.push(element)
 			i = i + 1
+
+
+# --debug-alloc (tools/wexec_debug_alloc.w): 1 when a program this
+# compile step builds can start other programs, which is when its
+# import closure contains lib/process.w. A root whose closure cannot be
+# computed does not compile, so its step fails whatever this answers.
+int wexec_step_spawns(json_value* step):
+	if (wexec_deps_usable() == 0): return 0
+	json_value* probe = json_object()
+	json_value* steps = json_array()
+	json_array_push(steps, json_clone(step))
+	json_object_set(probe, c"steps", steps)
+	list[char*] archs = new list[char*]
+	list[char*] roots = new list[char*]
+	wexec_deps_collect_roots(probe, archs, roots)
+	int spawns = 0
+	for r in range(roots.length):
+		deps_entry* entry = wexec_deps_lookup(archs[r], roots[r])
+		if ((entry.failed == 0) && (entry.blob != 0)):
+			if (index_of(entry.blob, c"\nlib/process.w") >= 0): spawns = 1
+	json_free(probe)
+	return spawns
 
 
 /* Direct-file UX (issue #323 stage 1).
@@ -2477,6 +2511,18 @@ int wexec_execute(list[char*] requested):
 		wexec_gen_gate = 1
 	for char* name in requested:
 		if (wexec_collect_closure(name)): return 1
+	# Before any cache key is computed: the rewrite is part of the
+	# definition the key hashes (tools/wexec_debug_alloc.w).
+	if (wexec_debug_alloc):
+		if (wexec_debug_alloc_apply(wexec_closure, wexec_targets)): return 1
+		if (wexec_debug_alloc == 2):
+			list[char*] always = new list[char*]
+			if (wexec_gen_gate):
+				for char* member in wexec_gen_members: always.push(member)
+			wexec_closure = wexec_debug_alloc_restrict(wexec_closure, wexec_targets, always)
+		# The pass asked for every compiled program's closure. Keep
+		# them now, so an interrupted run does not compute them again.
+		if (deps_dirty): deps_cache_save()
 
 	int total = wexec_closure.length
 	list[wexec_worker*] workers = new list[wexec_worker*]
@@ -4004,6 +4050,16 @@ int wexec_main(int argc, int argv):
 			write_bundle_path = *bundle_value
 		else if (strcmp(*arg, c"--no-cache") == 0): wexec_no_cache = 1
 		else if (strcmp(*arg, c"--keep-going") == 0): wexec_keep_going = 1
+		else if (strcmp(*arg, c"--debug-alloc") == 0): wexec_debug_alloc = 1
+		else if (strcmp(*arg, c"--debug-alloc-only") == 0): wexec_debug_alloc = 2
+		else if (starts_with(*arg, c"--debug-alloc=")):
+			char* list_arg = *arg
+			wexec_debug_alloc = 1
+			wexec_debug_alloc_list = list_arg + 14
+		else if (starts_with(*arg, c"--debug-alloc-only=")):
+			char* only_list_arg = *arg
+			wexec_debug_alloc = 2
+			wexec_debug_alloc_list = only_list_arg + 19
 		else if (strcmp(*arg, c"--ordered-output") == 0): wexec_ordered_output = 1
 		else if (strcmp(*arg, c"-j") == 0):
 			i = i + 1
@@ -4026,6 +4082,9 @@ int wexec_main(int argc, int argv):
 		return 1
 	if (wexec_remote_host != 0 && (wexec_shard_count != 0 || list_only || trace_target != 0 || explain_cache_target != 0 || write_bundle_path != 0)):
 		wexec_error(c"--remote runs targets; it does not combine with --list, --shard, --trace, --explain-cache or --write-bundle")
+		return 1
+	if (wexec_debug_alloc && (wexec_remote_host != 0 || write_bundle_path != 0 || trace_target != 0)):
+		wexec_error(c"--debug-alloc runs targets on this host; it does not combine with --remote, --write-bundle or --trace")
 		return 1
 
 	if (wexec_load_manifest(manifest_path)): return 1

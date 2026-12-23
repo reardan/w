@@ -1,0 +1,2 @@
+# Fixture of wexec_debug_alloc_test.
+listed_*	the fixture target that must stay on the free list
