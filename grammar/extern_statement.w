@@ -146,6 +146,7 @@ int extern_statement():
 		# Parameters need no symbols of their own (no body is emitted)
 		table_pos = saved_table
 		save_int(table + sym + 22, param_count)
+		effects_extern_function(sym)   # its body is not W: io (compiler/effects.w)
 
 		# Optional '= "symbol"' alias: the loader binds import_name while
 		# W code calls the declared name, so one library symbol can be

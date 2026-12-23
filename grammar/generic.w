@@ -1157,6 +1157,7 @@ int generic_inst_signature(int inst):
 # the cursor-protocol calls for_statement.w emits for generic
 # containers.
 void generic_inst_emit_callee(int inst):
+	if (effects_active): effects_note_generic(generic_inst_def(inst), generic_def_name(generic_inst_def(inst)))
 	generic_inst_set_chain(inst, addr_chain_link(generic_inst_chain(inst)))
 
 
@@ -1164,6 +1165,7 @@ void generic_inst_emit_callee(int inst):
 # whose displacement cell joins the instantiation's rel32 chain, patched
 # with the mov-imm chain once the body is compiled.
 void generic_inst_emit_call(int inst):
+	if (effects_active): effects_note_generic(generic_inst_def(inst), generic_def_name(generic_inst_def(inst)))
 	generic_insts[inst].rel_chain = call_direct_link(generic_insts[inst].rel_chain)
 
 
@@ -1738,6 +1740,7 @@ void generic_instantiate_function(int inst):
 	expect(c"]")
 	expect(c"(")
 	profile_use_definition_start = generic_def_offset(def)   # P2: --profile-use
+	effects_generic_instantiate(def)   # the definition's marks (compiler/effects.w)
 	function_definition(current_symbol)
 	if (table[current_symbol + 1] != 'D'):
 		error3(c"generic function '", generic_def_name(def), c"' has no body")
@@ -1814,6 +1817,7 @@ int generic_forward_call_expr():
 	rec.args = args
 	rec.arg_count = arg_count
 	rec.chain = addr_chain_link(0)
+	effects_note_named(name, effect_name_generic, effect_base)
 	rec.call_file = call_file
 	rec.call_line = call_line
 	generic_forwards.push(rec)

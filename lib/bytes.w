@@ -22,6 +22,7 @@
 import structures.string
 
 
+@pure
 int load_be16(char* p):
 	return ((p[0] & 255) << 8) | (p[1] & 255)
 
@@ -30,14 +31,17 @@ int load_be24(char* p):
 	return ((p[0] & 255) << 16) | ((p[1] & 255) << 8) | (p[2] & 255)
 
 
+@pure
 int load_be32(char* p):
 	return ((p[0] & 255) << 24) | ((p[1] & 255) << 16) | ((p[2] & 255) << 8) | (p[3] & 255)
 
 
+@pure
 int load_le16(char* p):
 	return (p[0] & 255) | ((p[1] & 255) << 8)
 
 
+@pure
 int load_le32(char* p):
 	return (p[0] & 255) | ((p[1] & 255) << 8) | ((p[2] & 255) << 16) | ((p[3] & 255) << 24)
 

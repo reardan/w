@@ -172,7 +172,11 @@ int expression():
 	# 'w check --lint' (compiler/lint.w): a single-token left side and
 	# where its '=' sits, for self-assign and assign-in-condition
 	int lhs_serial = token_serial
+	# The target's first identifier, for the assignment forms below: a
+	# store that begins at a global is a global write (compiler/effects.w)
+	int target_outer = effects_target_arm()
 	int type = conditional_expr()
+	int target_root = effects_target_take(target_outer)
 	int lhs_tokens = token_serial - lhs_serial
 	int eq_line = diag_token_line
 	int eq_column = diag_token_column
@@ -197,6 +201,7 @@ int expression():
 		if (stmt_context == 0): increment_expression_error()
 		get_token()
 		expression_is_assignment = 1
+		effects_note_store(target_root)
 		return increment_apply(inc_op, type)
 	# 'lv1, lv2[, ...] = e1, e2[, ...]' parallel assignment
 	# (grammar/multi_assign.w) claims a ',' after the first lvalue only
@@ -208,6 +213,7 @@ int expression():
 	if (stmt_context && (token_newline == 0)):
 		if (peek(c",")):
 			expression_is_assignment = 1
+			effects_note_store(target_root)
 			return multi_assign(type)
 	# A pending map element (grammar/hash_builtin.w) or ndarray element
 	# (grammar/ndarray_index.w, grammar/pending_element.w): '=' lowers
@@ -216,12 +222,14 @@ int expression():
 	if (hash_index_pending || nd_index_pending):
 		if (accept(c"=")):
 			expression_is_assignment = 1
+			effects_note_store(target_root)
 			if (hash_index_pending): return hash_finish_pending_assignment()
 			return nd_finish_pending_assignment()
 		int pending_op = compound_assign_op()
 		if (pending_op):
 			get_token()
 			expression_is_assignment = 1
+			effects_note_store(target_root)
 			if (hash_index_pending): return hash_finish_pending_compound(pending_op)
 			return nd_finish_pending_compound(pending_op)
 		type = hash_finalize_pending_read_if_needed(type)
@@ -230,6 +238,7 @@ int expression():
 	if (op):
 		get_token()
 		expression_is_assignment = 1
+		effects_note_store(target_root)
 		return compound_assign_scalar(op, type, 0, stmt_context)
 	if (accept(c"=")):
 		if (expression_lhs_readonly): error(c"cannot assign to read-only buffer field")
@@ -237,6 +246,7 @@ int expression():
 			error(c"assignment target is not assignable")
 		if (type_is_const(type)): error(c"assignment to const")
 		expression_is_assignment = 1
+		effects_note_store(target_root)
 		expression_lhs_readonly = 0
 		lint_check_condition_assign(eq_line, eq_column)
 		char* self_name = lint_self_assign_begin(lhs_tokens, last_identifier)

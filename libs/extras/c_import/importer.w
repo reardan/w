@@ -1133,6 +1133,7 @@ void ci_lower_extern_function(char* name, int ret_type, pg_ast_node* params, int
 	int param_count = 0
 	if (params != 0): param_count = ci_lower_params_from(params, sym, 0)
 	save_int(table + sym + 22, param_count)
+	effects_extern_function(sym)   # a C function: io (compiler/effects.w)
 	int got_vaddr = dyn_emit_import_slot()
 	dyn_add_import_weak(name, got_vaddr)
 	# The shim covers fixed-arity calls; direct calls of a variadic import

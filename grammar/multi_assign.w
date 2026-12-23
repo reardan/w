@@ -112,7 +112,9 @@ int multi_assign(int first_type):
 		lhs_count = lhs_count + 1
 		if (accept(c",") == 0): break
 		expression_lhs_readonly = 0
+		int target_outer = effects_target_arm()
 		type = conditional_expr()
+		effects_note_store(effects_target_take(target_outer))
 	expect(c"=")
 	expression_lhs_readonly = 0
 

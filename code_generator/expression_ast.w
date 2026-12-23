@@ -76,6 +76,23 @@ void ast_emission_scratch_release(ast_emission_scratch* scratch):
 	ast_emission_scratch_depth = scratch.index
 
 
+# The symbol an assignment target begins at, for the global-write
+# effect (compiler/effects.w): the tree's left links lead from the
+# target down to its first operand ('g.f[i]' to 'g'). A call's left link
+# is its first argument, not what it calls, so the walk stops there, as
+# the streaming grammar's first identifier is the callee. -1 when the
+# target does not begin at a symbol.
+int ast_store_target_symbol(expression_ast* tree, int id):
+	while (id >= 0):
+		int op = tree.op[id]
+		if (op == 'v'):
+			if (tree.binding_name[id] >= 0): return -1
+			return tree.symbol[id]
+		if ((op == 'C') || (op == 'X')): return -1
+		id = tree.left[id]
+	return -1
+
+
 # Parallel stores need slots for every pair, but ordinary recursive
 # expression emission must not reserve these arrays on every frame.
 void emit_ast_parallel(expression_ast* tree, int id):
@@ -89,6 +106,7 @@ void emit_ast_parallel(expression_ast* tree, int id):
 	int entry_stack = stack_pos
 	int pair = tree.left[id]
 	while (pair >= 0):
+		effects_note_store(ast_store_target_symbol(tree, tree.left[pair]))
 		emit_expression_ast(tree, tree.left[pair])
 		if (pair == tree.left[id]): entry_stack = stack_pos
 		# A register-resident target has no address to park (the
@@ -359,6 +377,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			save_ptr(rec.args + i * __word_size__, tree.value[argument])
 			argument = tree.next_arg[argument]
 		rec.chain = addr_chain_link(0)
+		effects_note_named(rec.name, effect_name_generic, effect_base)
 		rec.call_file = strclone(filename)
 		rec.call_line = tree.symbol[id]
 		generic_forwards.push(rec)
@@ -683,6 +702,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		sym_lookup(get_name)
 		if (op == ast_nd_store):
 			expression_is_assignment = 1
+			effects_note_store(ast_store_target_symbol(tree, receiver))
 			char* set_name = ndarray_accessor_name_for(tree.value[index], tree.high[index], c"_set")
 			sym_lookup(set_name)
 			int subop = tree.value[id]
@@ -719,6 +739,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		int element = type_map_value_type(map_type)
 		if (op == 'w'):
 			expression_is_assignment = 1
+			effects_note_store(ast_store_target_symbol(tree, receiver))
 			int subop = tree.value[id]
 			int loaded = type_value(element)
 			if (subop):
@@ -1024,6 +1045,11 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		if (tree.binding_name[id] >= 0): name = &tree.text[tree.binding_name[id]]
 		strcpy(last_identifier, name)
 		int sym = tree.symbol[id]
+		# A streaming assignment whose target holds this group: its
+		# first identifier (compiler/effects.w)
+		if (effects_target_first == -2):
+			effects_target_first = sym
+			if (tree.binding_name[id] >= 0): effects_target_first = -1
 		# A direct call (unit A4) neither materializes nor parks the
 		# callee: the record below stands in for the callee word. A C
 		# variadic import's inline ABI path never read the value either.
@@ -1143,6 +1169,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 	int left_type = tree.result_type[tree.left[id]]
 	if (op == 'U'):
 		expression_is_assignment = 1
+		effects_note_store(ast_store_target_symbol(tree, tree.left[id]))
 		compound_assign_scalar(tree.value[id], left_type, 1, 1)
 		return
 	if (op == 'H'):
@@ -1243,6 +1270,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		return
 	if (op == '='):
 		expression_is_assignment = 1
+		effects_note_store(ast_store_target_symbol(tree, tree.left[id]))
 		int subop = tree.value[id]
 		if (type_safe_kind(left_type) == 1):
 			int left = tree.left[id]

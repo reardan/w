@@ -155,6 +155,13 @@ char* libref_paragraph(list[char*] lines, int first, int last):
 # lines, or a '/* ... */' block whose '*/' ends the previous line.
 char* libref_doc_above(list[char*] lines, int line):
 	int last = line - 2
+	# attribute lines ('@pure') sit between the comment and the declaration
+	while ((last >= 0) && (last < lines.length)):
+		char* attribute = libref_trim(lines[last])
+		int is_attribute = attribute[0] == '@'
+		free(attribute)
+		if (is_attribute == 0): break
+		last = last - 1
 	if ((last < 0) || (last >= lines.length)): return 0
 	char* above = libref_trim(lines[last])
 	int is_hash = above[0] == '#'

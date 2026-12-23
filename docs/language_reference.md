@@ -177,6 +177,7 @@ when it runs.
 | Operator overload | `vec3 operator+(vec3 a, vec3 b):` | Struct operands only ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
 | Wasm export | `export int f(...)` | Accepted and ignored on native targets. |
+| Effect mark | `@no_io`, `@no_alloc`, `@pure` before a function or its prototype | Checked against the function's computed effect set; see [Effect marks](#effect-marks). |
 
 Initial values:
 
@@ -186,6 +187,40 @@ Initial values:
 | `new T[n]`, `new T(field: v)`, `T(field: v)` | Zero, apart from the named fields. |
 | Locals without an initializer; `new T`; `new T()` | **Indeterminate**: reading them is [undefined](#undefined-behaviour). #530 plans to zero `new T`. |
 | A container variable that was declared but never constructed (`list[int] l`) | Null: using it segfaults. Construct it with `new list[int]` or `list[int]{}`. |
+
+### Effect marks
+
+The compiler computes an effect set for every function: `io`, `alloc`,
+`global_write`, and `asm` and `indirect`, which each count as all three
+([effect_marks.md](projects/effect_marks.md)). A mark is a checked statement about
+that set, and a function that breaks its mark does not compile.
+
+| Mark | The function, and everything it calls directly, must not |
+|---|---|
+| `@no_io` | make a system call or call an `extern` function |
+| `@no_alloc` | reach `malloc`, `free` or `realloc`: no `new`, no container growth, no f-string |
+| `@pure` | do either, or assign to a global variable by name |
+
+```w
+@pure
+int clamp(int x, int low, int high):
+	if (x < low): return low
+	if (x > high): return high
+	return x
+```
+
+- A call through a function pointer, an `asm` body, `raw_asm` and an
+  unmarked prototype count as every effect. A prototype's marks are what
+  callers ahead of the definition are charged, and the definition is
+  checked against them.
+- Traps are not effects: an index, a division and a call of a function
+  that never returns (`exit`, a `die` helper) are allowed.
+- `@pure` allows reading globals and writing through parameters and
+  local pointers.
+- `@assume_pure` is the unchecked escape: the body is not looked at and
+  callers are charged nothing.
+- Marks emit no code. `w symbols --json` reports every function's
+  `effects`, and its `marks` when it has any.
 
 ## Expressions
 

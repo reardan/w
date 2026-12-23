@@ -41,6 +41,10 @@ int attribute_weak
 int attribute_used
 int attribute_align
 char* attribute_alias
+# How many of the attributes are effect marks ('@no_io', '@no_alloc',
+# '@pure', '@assume_pure'); the marks themselves are
+# effects_pending_marks (compiler/effects.w).
+int attribute_effect_marks
 
 
 # A "..." (or c"...") argument; returns a fresh copy.
@@ -57,6 +61,16 @@ char* attribute_string_argument(char* attribute):
 	return value
 
 
+# The effect marks: checked statements of what a function may do
+# (docs/projects/effect_marks.md). 0 when name is not one.
+int effect_mark_named(char* name):
+	if (strcmp(name, c"no_io") == 0): return effect_mark_no_io
+	if (strcmp(name, c"no_alloc") == 0): return effect_mark_no_alloc
+	if (strcmp(name, c"pure") == 0): return effect_mark_pure
+	if (strcmp(name, c"assume_pure") == 0): return effect_mark_assume
+	return 0
+
+
 # Parse the attributes at the current token ('@' ...) into the pending
 # set; returns the number parsed.
 int object_attributes_parse():
@@ -66,6 +80,8 @@ int object_attributes_parse():
 	attribute_used = 0
 	attribute_align = 0
 	attribute_alias = 0
+	attribute_effect_marks = 0
+	effects_pending_marks = 0
 	while (peek(c"@")):
 		get_token()
 		char* name = strclone(token)
@@ -88,6 +104,9 @@ int object_attributes_parse():
 			expect(c")")
 		else if (strcmp(name, c"weak") == 0): attribute_weak = 1
 		else if (strcmp(name, c"used") == 0): attribute_used = 1
+		else if (effect_mark_named(name)):
+			effects_pending_marks = effects_pending_marks | effect_mark_named(name)
+			attribute_effect_marks = attribute_effect_marks + 1
 		else: error3(c"unknown attribute '@", name, c"'")
 		free(name)
 	return attribute_count
@@ -96,6 +115,22 @@ int object_attributes_parse():
 # The declaration consumed the attributes.
 void object_attributes_done():
 	attribute_count = 0
+
+
+# A declaration that is not a function met effect marks.
+void object_attributes_no_effect_marks(char* what):
+	if (effects_pending_marks == 0): return
+	effects_pending_marks = 0
+	attribute_count = 0
+	error3(c"effect marks ('@no_io', '@no_alloc', '@pure', '@assume_pure') apply to a function, not to ", what, c"")
+
+
+# A generic function definition, registered as def: its marks are kept
+# for its instances (compiler/effects.w); nothing else applies to it.
+void object_attributes_generic(int def):
+	if (attribute_count == 0): return
+	effects_generic_definition(def)
+	if (attribute_effect_marks == attribute_count): object_attributes_done()
 
 
 void object_attributes_unconsumed():
@@ -107,6 +142,7 @@ void object_attributes_unconsumed():
 # An extern declaration: only the weak binding applies.
 void object_attributes_extern(char* import_name):
 	if (attribute_count == 0): return
+	object_attributes_no_effect_marks(c"an extern declaration")
 	if ((attribute_section != 0) || (attribute_align != 0) || (attribute_alias != 0)):
 		attribute_count = 0
 		error(c"an extern declaration takes no '@section', '@align' or '@alias'")
@@ -131,6 +167,7 @@ void object_attributes_function(int t, char* name, int start, int end):
 # A global variable named name (symbol t), before its storage is
 # reserved: returns 1 when it is an alias, which reserves none.
 int object_attributes_global_alias(int t, char* name, int has_initializer):
+	if (attribute_count): object_attributes_no_effect_marks(c"a global")
 	if ((attribute_count == 0) || (attribute_alias == 0)): return 0
 	if (has_initializer): error(c"an '@alias' declaration has no initializer")
 	object_note_alias(t, name, attribute_alias, 0)

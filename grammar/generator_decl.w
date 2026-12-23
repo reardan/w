@@ -86,6 +86,7 @@ void generator_function_definition(int current_symbol):
 	int param_count = 0
 	int saw_default = 0
 	int function_start = codepos
+	effects_definition_begin(current_symbol, last_global_declaration)   # compiler/effects.w
 	while (accept(c")") == 0):
 		param_count = param_count + 1
 		number_of_args = number_of_args + 1
@@ -113,7 +114,8 @@ void generator_function_definition(int current_symbol):
 	save_int(table + current_symbol + 22, param_count)
 	sym_set_generator(current_symbol)
 
-	if (accept(c";") == 0):
+	if (accept(c";")): effects_definition_prototype()
+	else:
 		# The hidden self parameter sits just above the return-address
 		# slot, like a real last parameter pushed by the trampoline
 		number_of_args = number_of_args + 1
@@ -138,6 +140,7 @@ void generator_function_definition(int current_symbol):
 			emit_generator_finish_call()
 			in_generator_body = 0
 			save_int(table + current_symbol + 14, codepos - function_start)
+		effects_definition_end(0)
 
 	table_pos = n
 

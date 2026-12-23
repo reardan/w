@@ -49,7 +49,10 @@ void bounds_trap_call(char* helper_name):
 	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
 	push_ebx()
 	push_eax()
+	# A trap path is not an effect of the function (compiler/effects.w)
+	effects_suspend()
 	call_symbol(t, helper_name)
+	effects_resume()
 
 
 # The division check's trap path (K3, code_generator/x86.w's
@@ -69,7 +72,9 @@ void div_trap_call():
 	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
 	int calls = inline_real_calls
 	call_noreturn_cold = 1
+	effects_suspend()
 	call_symbol(t, helper_name)
+	effects_resume()
 	call_noreturn_cold = 0
 	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
 
@@ -323,6 +328,9 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 			if (callee_is_stub): error(itoa(passed_args))
 			else: type_error(itoa(passed_args))
 	if (callee_name != 0): free(callee_name)
+	# A callee that is not a function's name: a function pointer, whose
+	# target no effect set can be read from (compiler/effects.w)
+	if (callee_type != 4): effects_note_construct(effect_reason_indirect)
 
 	# A known W callee (the call record for this base, unit A4) is one
 	# `call rel32` -- or, for a small leaf callee (kind 4, unit A5), its

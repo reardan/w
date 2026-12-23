@@ -457,6 +457,9 @@ void function_definition(int current_symbol):
 	# Inlining (unit A5, compiler/inline_table.w): a record of this
 	# definition, filled by the parameters and the body below
 	inline_definition_begin(current_symbol, last_global_declaration, declared_return_type)
+	# Effect set (unit F1, compiler/effects.w): the record the body's
+	# calls and stores fill, checked against the declaration's marks
+	effects_definition_begin(current_symbol, last_global_declaration)
 	int is_c_variadic = 0
 	while (accept(c")") == 0):
 		if (is_w_variadic): error(c"variadic parameter must be the last parameter")
@@ -539,6 +542,7 @@ void function_definition(int current_symbol):
 	int* lifetime_order = function_lifetime_order(current_symbol, declared_return_type, param_count)
 	if (accept(c";")):
 		inline_definition_abandon()
+		effects_definition_prototype()
 		if (ast_retain_mode):
 			int prototype = retained_enter(retained_function, filename, retained_start, retained_line, retained_column, last_global_declaration)
 			retained_function_prototype_parameters(current_symbol, written_return_type, lifetime_order)
@@ -548,6 +552,7 @@ void function_definition(int current_symbol):
 		# when the target's block is the whole function, else the token is
 		# the ':' of the portable body, compiled below as usual.
 		int asm_body = asm_function_body(current_symbol, last_global_declaration)
+		if (asm_body): effects_note_construct(effect_reason_asm_body)
 		if (asm_body && retained_semantic_mode):
 			int binding = retained_binding_note(current_symbol, retained_parent)
 			if (binding >= 0): retained_bindings[binding].assembly_body = 1
@@ -608,6 +613,7 @@ void function_definition(int current_symbol):
 			# Store length to symbol table:
 			save_int(table + current_symbol + 14, codepos - function_start)
 		inline_body_end()
+		effects_definition_end(function_is_noreturn(effects_cur_name))
 
 	table_pos = n
 
@@ -1417,6 +1423,7 @@ void program_declaration():
 	# scanned tokens are rebuilt into generic_scanned_type and the
 	# declared name is the current token (see grammar/generic.w).
 	if (generic_declaration_scan()):
+		object_attributes_generic(generic_def_count() - 1)
 		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
 		if (export_pending): error(c"'export' is not supported on generic functions")
 		if (static_pending): error(c"'static' is not supported on generic functions")

@@ -1159,3 +1159,8 @@ void diag_code_table():
 	diag_code_row(c"W0490", c"'@' clause needs a line of its own at the head of an indented or braced function body")
 	diag_code_row(c"W0491", c"unexpected '@' after the expression of a '@' clause")
 	diag_code_row(c"W0492", c"'@' clause continues past its last line; indent continuation lines deeper than the clause")
+	# effect marks (compiler/effects.w, docs/projects/effect_marks.md)
+	diag_code_row(c"W0500", c"function '@' is marked @no_io but @")
+	diag_code_row(c"W0501", c"function '@' is marked @no_alloc but @")
+	diag_code_row(c"W0502", c"function '@' is marked @pure but @")
+	diag_code_row(c"W0503", c"effect marks ('@no_io', '@no_alloc', '@pure', '@assume_pure') apply to a function, not to @")

@@ -1063,6 +1063,13 @@ type __repl_call_site_hook_callback = fn(char*, int, int) -> void
 
 void const_global_note(int t, int start); /* grammar/program.w */
 
+# Effect sets (compiler/effects.w, imported at the end of this file): 1
+# while a definition's body is being compiled and its effects are being
+# collected. The hooks below hand it every function symbol the emitters
+# name.
+int effects_active
+void effects_note_symbol(int t);
+
 int sym_emit_value(int t, char* s):
 	# A kernel's body lives in the PTX module, not at a host address:
 	# referencing its name as a value can only be a miscall.
@@ -1101,6 +1108,7 @@ int sym_emit_value(int t, char* s):
 		# A const integer global or enum constant: promote() may load
 		# its known value as an immediate instead (O1)
 		if ((scope_type == 'D') && (symtype == 1) && (target_isa == 0)): const_global_note(t, slot_start)
+		if ((symtype == 2) && effects_active): effects_note_symbol(t)
 
 	int k = 0
 	if (verbosity >= 2):
@@ -1243,6 +1251,7 @@ void sym_emit_call(int t, char* s):
 		print_error(s)
 		print_error(c": call ")
 		sym_info(t)
+	if (effects_active): effects_note_symbol(t)
 	int slot = 0
 	if (table[t + 1] == 'D'): slot = call_direct_to(sym_value_at(t))
 	else:
@@ -1508,3 +1517,6 @@ void emit_debugging_symbols(int word_size):
 # DWARF .debug_info/.debug_abbrev/.debug_frame writers: imported last
 # because they read the symbol and type tables (issue #536).
 import code_generator.dwarf_info
+# Effect records, keyed like everything else here by table offset
+# (docs/projects/effect_marks.md).
+import compiler.effects

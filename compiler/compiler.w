@@ -1541,6 +1541,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	strict_mode = 0
 	safe_reset()
 	script_profile_reset()
+	effects_reset()
 	type_safe_entrypoint = 1
 	warning_count = 0
 	type_error_count = 0
@@ -3040,6 +3041,10 @@ char* symbols_arch_name():
 # file_index -1 marks a type with no source location (c_import types in the
 # --layout view); it prints with the "<c_import>" file marker.
 void contract_notes_json();
+# The symbol-table offset of the function record symbols_dump is
+# emitting, so its JSON carries "effects" (compiler/effects.w); 0 for
+# every other record.
+int symbols_effects_sym
 
 
 void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, int line, int column, int type_index):
@@ -3066,6 +3071,9 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 			diag_write_cstr(c", ")
 			symbols_emit_fields_json(type_index)
 	else: contract_notes_json()
+	# Keep "effects" the last keys of a function record: tests/effects_test.w
+	# reads from them to the closing brace.
+	if (symbols_effects_sym > 0): effects_emit_json(symbols_effects_sym)
 	diag_write_cstr(c"}\x0a")
 	diag_flush()
 
@@ -3105,7 +3113,9 @@ void symbols_dump(int json):
 			char* type_name = symbols_type_display(load_int(table + t + 6))
 			char* kind = symbols_kind_name(load_int(table + t + 10))
 			contract_note_symbol = t
+			if (load_int(table + t + 10) == 2): symbols_effects_sym = t
 			symbols_emit(json, sym, kind, type_name, file_index, sym_decl_line(t), sym_decl_column(t), -1)
+			symbols_effects_sym = 0
 			free(type_name)
 		t = next_token(t)
 	# User-declared types: structs, unions, enums, and type aliases.

@@ -65,6 +65,7 @@ int levenshtein(char* a, char* b):
 # the fatal asserts on lib/stats.w domain errors, mismatched lengths
 # are a plausible runtime input, and -1 is unambiguous because a real
 # distance is never negative. Single pass, no allocation.
+@pure
 int hamming(char* a, char* b):
 	int distance = 0
 	int i = 0

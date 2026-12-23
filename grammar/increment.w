@@ -182,6 +182,8 @@ int increment_prefix_statement():
 		if (ast_expression_try_root(1) != -1): return 1
 	get_token()
 	expression_lhs_readonly = 0
+	int target_outer = effects_target_arm()
 	int type = unary_expression()
+	effects_note_store(effects_target_take(target_outer))
 	increment_apply(op, type)
 	return 1

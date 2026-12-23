@@ -271,6 +271,7 @@ int c_abi_calls_through_symbol(int t):
 # ('fp = f', '&f', an argument): the stub before its W entry, or for an
 # extern C function the C symbol, loaded from its import slot.
 int c_abi_function_value(int t, char* name):
+	if (effects_active): effects_note_symbol(t)
 	c_abi_init()
 	int slot = sym_got_vaddr(t)
 	if (slot != 0):
@@ -688,6 +689,7 @@ void c_variadic_record_call_emit(int t, int n, char* classes, int declared_retur
 
 
 void c_variadic_call_emit(int t, int n, char* classes, int declared_return):
+	if (effects_active): effects_note_symbol(t)
 	int ret_class = ffi_type_class(declared_return)
 	int got_vaddr = sym_got_vaddr(t)
 	for i in range(n):
