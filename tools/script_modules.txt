@@ -82,6 +82,7 @@ runtime lib/page_size.w
 runtime lib/linux.w
 runtime lib/not_android.w
 runtime lib/syscalls_linux_x86.w
+runtime lib/exit_hook.w
 runtime lib/win32_stubs.w
 runtime code_generator/integer.w
 runtime lib/__arch__/x86/android.w

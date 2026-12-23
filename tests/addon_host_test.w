@@ -362,7 +362,11 @@ void test_darwin_write_protection_and_data_rollback():
 	assert_true((data_offset >> 16) > 65535)
 	assert_equal(1, data_split)
 	assert_true(data_offset + data_size <= code_offset || data_offset >= code_offset + code_size)
-	char* source = c"int wx_value\nint wx_change(int x):\n\twx_value = x\n\treturn wx_value\n\nint wx_write_code(int x):\n\tchar* p = cast(char*, wx_change)\n\tp[0] = 0\n\treturn x\n\nint wx_unaligned(int x):\n\tint[2] words\n\twords[0] = x\n\tchar* p = cast(char*, &words[0])\n\treturn atomic_load(cast(int*, p + 1))\n"
+	# wx_unaligned loads a word that straddles a 16-byte boundary. An
+	# unaligned load-acquire inside one 16-byte block does not fault on
+	# Apple silicon (LSE2), and whether &words[0] + 1 crossed one depended
+	# on how deep the caller's stack happened to be.
+	char* source = c"int wx_value\nint wx_change(int x):\n\twx_value = x\n\treturn wx_value\n\nint wx_write_code(int x):\n\tchar* p = cast(char*, wx_change)\n\tp[0] = 0\n\treturn x\n\nint wx_unaligned(int x):\n\tint[4] words\n\twords[0] = x\n\tint a = (cast(int, &words[0]) | 15) - 3\n\treturn atomic_load(cast(int*, a))\n"
 	assert_equal(engine_ok, engine_load(c"wx_addon", source).status)
 	assert_equal(42, addon_test_call(c"wx_change", 42))
 	int address = engine_symbol(c"wx_value")
