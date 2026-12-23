@@ -132,6 +132,7 @@
 # change. tools/bench_vs_c.sh compares the same programs against their C
 # twins in tests/bench/c/ built with gcc/clang.
 import lib.args
+import lib.env
 import lib.file
 import lib.process
 import lib.str
@@ -1056,6 +1057,14 @@ int bench_lines_per_ginstr(int lines, int kir):
 	return lines * 1000 / mir
 
 
+# True under 'wcoverage suite', which points every compiler process at an
+# instrumented build through $W_COVERAGE_COMPILER[_64].
+int bench_coverage_redirect():
+	char* narrow = env_get(c"W_COVERAGE_COMPILER")
+	char* wide = env_get(c"W_COVERAGE_COMPILER_64")
+	return (narrow != 0 && narrow[0] != 0) || (wide != 0 && wide[0] != 0)
+
+
 # Checks one budget line against its workload's result; returns 1 when
 # the budget is exceeded.
 int bench_budget_one(bench_budget* b, bench_entry* e):
@@ -1079,11 +1088,19 @@ int bench_budget_one(bench_budget* b, bench_entry* e):
 	if (r.kir < 0):
 		bench_budget_line(e.name, c"budget skipped: lines per 10^9 instructions (floor ")
 		print(itoa(b.limit))
-		if (prog_valgrind == 0): println(c"): valgrind is not on PATH or --no-valgrind was given")
-		else: println(c"): the callgrind run failed")
+		if (prog_valgrind == 0):
+			println(c"): valgrind is not on PATH or --no-valgrind was given")
+			return 0
+		if (bench_coverage_redirect()):
+			# compiler/coverage_exec.w replaces the compiler process with
+			# the instrumented build, which callgrind does not follow, and
+			# whose instruction count would not be the compiler's anyway.
+			println(c"): the compiler is redirected to an instrumented coverage build")
+			return 0
+		println(c"): the callgrind run failed")
 		# A valgrind that is there and fails is a broken gate, not a
 		# machine without one.
-		return prog_valgrind != 0
+		return 1
 	int rate = bench_lines_per_ginstr(r.lines, r.kir)
 	if (rate < b.limit): bench_budget_line(e.name, c"OVER BUDGET: ")
 	else: bench_budget_line(e.name, c"budget ok: ")
