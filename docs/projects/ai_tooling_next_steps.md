@@ -2034,6 +2034,7 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   of a bare type parameter (the way a borrowed bare parameter is
   skipped already, `generic_check_needs_record`), or report the probe's
   failure as a note that names the probe.
+
 ## Build-runner friction met during the dead-function work (2026-12-23, #939)
 
 - **`./wbuild --help` is an unknown target.** `wexec: error: unknown
@@ -2075,8 +2076,11 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   `tools/__pycache__/javascript_compatibility.cpython-313.pyc` shows as
   modified after every full run and has to be restored before a commit.
   Direction: untrack it and ignore `__pycache__/`.
+
 ## Infrastructure-unit friction (2026-12-23, #932)
+
 ## Infrastructure-unit friction (2026-12-23, #932 #934)
+
 ## Infrastructure-unit friction (2026-12-23, #932 #934 #938)
 
 Met while adding `--debug-alloc`, `bin/wsafefuzz` and `bin/wllvm_oracle`:
