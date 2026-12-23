@@ -23,6 +23,7 @@
 # wbuild: deps=tests/safe_inflate_runtime_fixture.w deps=tests/safe_inflate_corpus.w deps=libs/extras/compress/inflate_checked.w deps=libs/extras/compress/inflate_scan.w
 # wbuild: deps=tests/safe_png_runtime_fixture.w deps=tests/safe_png_corpus.w deps=graphics/image/png_checked.w deps=graphics/image/png_scan.w deps=graphics/image/image_codes.w deps=libs/extras/compress/zlib_checked.w deps=libs/extras/compress/zlib_scan.w deps=libs/extras/compress/crc32_scan.w deps=libs/extras/compress/adler32_scan.w
 # wbuild: deps=tests/safe_jpeg_runtime_fixture.w deps=tests/safe_jpeg_corpus.w deps=graphics/image/jpeg_checked.w deps=graphics/image/jpeg_scan.w
+# wbuild: deps=tests/safe_bzip2_runtime_fixture.w deps=tests/safe_bzip2_corpus.w deps=libs/standard/compression/bzip2_checked.w deps=libs/standard/compression/bzip2_scan.w
 # wbuild: deps=tests/safe_thread_runtime_fixture.w deps=tests/safe_win64_runtime_fixture.w deps=tests/safe_generic_allocation_runtime_fixture.w deps=tests/safe_mutable_slice_runtime_fixture.w
 /*
 Ownership-preserving optimization: differential validation (#714,

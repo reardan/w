@@ -18,12 +18,14 @@ subset got in the way. The language rules themselves are in
 | zlib container, CRC-32, Adler-32 | `libs/extras/compress/zlib_scan.w`, `zlib_checked.w`, `crc32_scan.w`, `adler32_scan.w` | 39 + 40 + 46 + 20 | 0 | `zlib.w` (141 lines): the raw-pointer API and the compressor. `crc32.w` (88) and `adler32.w` (37): the raw-pointer API and the cached CRC table |
 | PNG decoding | `graphics/image/png_scan.w`, `graphics/image/png_checked.w`, `graphics/image/image_codes.w` | 463 + 164 + 29 | 0 | `graphics/image/png.w` (150 lines): the raw-pointer API, its storage, and the PNG writer. The decoder itself is all in the checked source |
 | JPEG decoding | `graphics/image/jpeg_scan.w`, `graphics/image/jpeg_checked.w` | 683 + 107 | 0 | `graphics/image/jpeg.w` (70 lines): the raw-pointer API, its storage, the `fcos` computation of the inverse DCT's basis (entry 30), and `jpeg_decode_oriented_n`, whose rotation is `image.w`'s. The decoder itself, floating point included, is all in the checked source |
+| bzip2 decoding | `libs/standard/compression/bzip2_scan.w`, `libs/standard/compression/bzip2_checked.w` | 673 + 161 | 0 | `libs/standard/compression/bzip2.w` (292 lines): the raw-pointer API (one-shot and incremental) and the buffers it grows. The decoder itself is all in the checked source |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
 had 262 lines, `structures/json.w` 791,
 `libs/extras/compress/inflate.w` 691, `graphics/image/png.w` 372,
-`zlib.w` 142, `crc32.w` 98, `adler32.w` 38 and
-`graphics/image/jpeg.w` 523.
+`zlib.w` 142, `crc32.w` 98, `adler32.w` 38,
+`graphics/image/jpeg.w` 523 and
+`libs/standard/compression/bzip2.w` 746.
 
 The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
@@ -504,6 +506,134 @@ A first port without those two changes was a third slower than the
 old decoder: the fixed arrays' bounds checks, inside the inverse DCT's
 loops.
 
+### bzip2
+
+- `libs/standard/compression/bzip2_scan.w` holds the bzip2 decoder:
+  the stream header, the block header with its used-byte bitmap,
+  selectors and code lengths, the Huffman and zero-run decoder,
+  move-to-front, the inverse Burrows-Wheeler transform, the run-length
+  stage, the block and stream CRCs, and the output cap. It is
+  resumable, as the old decoder was (a unit that runs out of input
+  rewinds and waits), and now also in the middle of a block's output:
+  `bzip2_run` returns to the caller for more input, for a larger
+  workspace, or for room to write, and continues where it stopped.
+- The scalars are in `bzip2_state`, a pointer-free record passed as a
+  type parameter. The tables are not in it. They are one caller-owned
+  sequence of ints, the workspace, laid out by offset functions: the
+  move-to-front list, the byte counts and their sums, the used-byte
+  map, the CRC table, the Huffman tables of the six groups, and then
+  one entry per byte of the block. Entry 31 says why.
+- `bzip2.w` keeps `bzip2_decompress`, the incremental
+  `bzip2_decompressor` and its five functions, the error constants and
+  strings. They are now the buffers around the shared decoder.
+- `bzip2_checked.w` is the checked counterpart of both:
+  `bzip2_decompress_bytes(ref byte[] data, int max_output)` returns an
+  owned `bzip2_decoded` with the error code and the bytes as an owned
+  `WByteString`; `bzip2_reader_new`, `bzip2_reader_feed(refmut
+  bzip2_reader* reader, ref byte[] data)`, `bzip2_reader_eof`,
+  `bzip2_reader_needs_input` and `bzip2_reader_unused` are the
+  incremental decoder, an owned record holding the state, the
+  workspace and the unread input. Nothing of the decoder was left out
+  of the checked subset.
+
+**Error contract.** A malformed, truncated or oversized input is
+reported as one of `bzip2_bad_magic_error()` 301 to
+`bzip2_too_large_error()` 307 (and `bzip2_eof_error()` 308 from a
+reader fed after the end of its stream), the same code `bzip2.w`
+reports for the same bytes, with no output. No input makes the checked
+decoder trap. The incremental decoders agree after every piece: on the
+error, the bytes that piece produced, end of stream, whether more
+input is needed and how many bytes are left unused. The rules of
+Python's `bz2.decompress` that `bzip2.w` follows hold for both:
+concatenated streams are all decoded, trailing bytes that are not a
+stream are ignored once one stream decoded, and a trailing stream that
+is cut short is an error.
+
+Tests under `--safe`: `safe_bzip2_runtime_test` checks, compiles and
+runs `tests/safe_bzip2_runtime_fixture.w` (300 lines) the same way as
+the framing fixture, and `safe_opt_diff_test` includes it. The fixture
+decodes a 72-input corpus (`tests/safe_bzip2_corpus.w`) and compares
+error, output length and a digest of the output with the corpus entry:
+34 inputs that decode (streams from Python's `bz2.compress` at levels
+1, 5 and 9: empty, one byte, all byte values, random bytes, text, runs
+around every boundary of the run-length stage, 250,000 bytes in three
+blocks, a million zero bytes; two and three streams joined; a stream
+followed by bytes or by a broken stream that must be ignored) and 38
+that must fail (6 bad magic, 14 truncated, 13 bad data, 2 block CRC, 2
+stream CRC, 1 randomised block), most of them a stream with one named
+field of its first block header or of its end changed at its bit
+offset. Python's `bz2.decompress` agrees on which decode and to what,
+except for randomised blocks, which libbzip2 still decodes and
+`bzip2.w` refuses by design. The fixture also rebuilds the one-shot
+decoder on the incremental reader and requires the same result for
+every input fed 1000 bytes at a time, and for the shorter ones fed 7
+and 1; checks what a reader
+says before, at and after the end of a stream and after an error; cuts
+the valid inputs short; flips bits of two short streams, through both
+decoders; and tries the output cap at, below and far below an output's
+length. `tests/safe_bzip2_tool.w` (41 lines, no `unsafe:` block) is a
+checked decompressor from standard input to standard output.
+
+`tests/safe_bzip2_diff_test.w` runs in default mode, for x86 and x64,
+and holds both decoders. It covers the corpus, one-shot and fed whole,
+a byte at a time and in pieces of fixed and random sizes, with and
+without an output cap; every prefix of every corpus input (a dozen
+prefixes of those over 1000 bytes); every single-bit flip of the valid
+inputs up to 150 bytes, one-shot and in random pieces; 250 random byte
+replacements in each longer stream; and 479 random pairs of corpus
+inputs joined: 35,350 comparisons and 78,065 pieces fed, all equal. It
+also compiles the checked tool under `--safe` and pipes the
+three-block stream through it.
+
+Five deliberate faults were each caught by the fixture and by the
+differential test: the checked one-shot decoder dropping the bytes of
+later streams, dropping one byte per flushed chunk, the reader
+forgetting its unread input, the shared decoder not checking the block
+CRC, and a repeat count off by one.
+
+The fixture has two `unsafe:` blocks (the debug allocator's live
+count, entry 11) and the corpus two (its string literals, entry 6).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `bzip2.w`, one decode each, identical output:
+
+| Input | Output | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|
+| W source text, level 9 | 582,200 bytes | 196 M | 438 M | 2.24 | 228 M | 449 M | 1.97 |
+| the same, level 1 (six blocks) | 582,200 bytes | 214 M | 423 M | 1.98 | 249 M | 434 M | 1.74 |
+| random bytes, level 9 | 1,000,000 bytes | 2,287 M | 6,750 M | 2.95 | 2,447 M | 6,814 M | 2.78 |
+| zero bytes, level 9 | 5,000,000 bytes | 170 M | 455 M | 2.67 | 213 M | 469 M | 2.20 |
+| runs of 1 to 300 bytes, level 9 | 3,008,400 bytes | 195 M | 536 M | 2.75 | 225 M | 545 M | 2.42 |
+
+Every table lookup of the decoder is an index into the workspace, so
+the checked build pays entry 27's price on all of them: per bit of a
+Huffman code, per step of the move-to-front shift (random bytes move a
+symbol 128 places on average, which is the 2.95), several per
+position of the inverse transform, and one per output byte for the
+CRC. The
+checked reader also grows its workspace an entry at a time and copies
+each output byte twice, once into a 4096-byte array on its stack and
+once into the result (entry 24).
+
+The unchecked decoder costs what it did. One decode before and after
+(a program that decodes and sums the output), same output:
+
+| Input | x64 before | x64 after | x86 before | x86 after |
+|---|---:|---:|---:|---:|
+| W source text, level 9 | 218.2 M | 199.9 M | 251.9 M | 233.7 M |
+| the same, level 1 | 233.7 M | 217.8 M | 271.1 M | 254.0 M |
+| random bytes | 2,239.8 M | 2,281.5 M | 2,459.1 M | 2,444.6 M |
+| zero bytes | 231.1 M | 230.1 M | 292.5 M | 288.1 M |
+| runs | 228.8 M | 229.7 M | 272.1 M | 268.9 M |
+| 59 bytes of text | 255,555 | 262,637 | 282,181 | 296,422 |
+
+Random bytes on x64 are 1.9% slower (one more comparison per symbol,
+for the workspace's room) and the smallest stream 3% to 5% (`new`
+clears the 18 KB state record, entry 26). Against that, a level 9
+stream no longer costs a 7 MB allocation whatever its size: `bzip2.w`
+gives the decoder room for a block of 4096 bytes, then of 65536, then
+of the stream's block size, as the stream turns out to need them.
+
 ## How checked and unchecked code mix
 
 These are the rules as the compiler enforces them today, each confirmed
@@ -641,11 +771,11 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 16 | 2009 | 0 | 0.0 |
-| Tests and fixtures | 34 | 4085 | 68 | 16.6 |
-| All | 50 | 6094 | 68 | 11.2 |
+| Libraries and tools | 18 | 2567 | 0 | 0.0 |
+| Tests and fixtures | 37 | 4624 | 72 | 15.6 |
+| All | 55 | 7191 | 72 | 10.0 |
 
-32 build targets compile or check 78 roots under `--safe`. Not counted,
+33 build targets compile or check 86 roots under `--safe`. Not counted,
 because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
@@ -675,13 +805,13 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds sixteen files: the
-framing, JSON, DEFLATE, zlib, PNG and JPEG sources and their checked
-readers described above, the shared CRC-32 and Adler-32 loops,
+The row to move is "Libraries and tools". It holds eighteen files: the
+framing, JSON, DEFLATE, zlib, PNG, JPEG and bzip2 sources and their
+checked readers described above, the shared CRC-32 and Adler-32 loops,
 `graphics/image/image_codes.w` and `lib/safe.w`. With framing and JSON
 alone it was 5 files and 483 code lines, with DEFLATE 7 files and 900,
-and with PNG 14 files and 1437. On the tree before this work the same
-report gave
+with PNG 14 files and 1437, and with JPEG 16 files and 2009. On the
+tree before this work the same report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
 files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
 overall.
@@ -926,6 +1056,39 @@ covers it.
     read a float's bits, after which `lib/fmath.w` could be audited or
     ported; a float32 constant table is entry 25 again).
 
+31. **A record's fixed arrays are bounds checked in the unchecked
+    build, and a hot loop cannot always pay for that.** Wanted: the
+    bzip2 decoder's tables as fixed-array fields of its state record,
+    as in the DEFLATE, PNG and JPEG ports. No diagnostic; the
+    unchecked decoder became 1.25 times slower on text and 2.9 times
+    on random bytes (6,582 M instructions against 2,240 M on x64),
+    where the move-to-front shift is two array accesses per step at
+    roughly 17 instructions more each. DEFLATE and JPEG had room to
+    win that back in the algorithm; a move-to-front shift has none.
+    Workaround: the tables are a caller-owned sequence passed as a type
+    parameter, unchecked in `bzip2.w` as they were and slice-checked
+    under `--safe`. The price is precision: an index is checked against
+    the whole workspace, not against its own table. Owner: new (the
+    cost of indexing a fixed-array field; the same code generation
+    question as entry 27).
+32. **An owned field cannot be replaced through `refmut`.** Wanted:
+    `reader.input = input` in `bzip2_reader_feed(refmut bzip2_reader*
+    reader, ...)`, to swap in a buffer holding the unread tail and the
+    new bytes. `safe: checked field replacement requires a stable
+    unique owner path` (W0413). Workaround: change the field's value in
+    place. A byte string cannot drop its front either (entry 24), so
+    the tail is copied out, the string cleared, and the tail copied
+    back. Owner: new.
+33. **A generic over a record consumes an owner.** Wanted:
+    `bzip2_begin(state, max_output)` with `own bzip2_state* state`,
+    then `new bzip2_reader(state, ...)`. The type parameter is
+    instantiated with the owner type, so the call moves `state`:
+    `safe: use of uninitialized or moved value` (W0413) at the next
+    use. Workaround: a one-line non-generic function taking `refmut
+    bzip2_state*`, which the call borrows for. Owner: new (inferring a
+    borrow for a type parameter that is only indexed and assigned
+    through).
+
 ## Findings outside the checker
 
 - **`Content-Length` caps below 10.** The overflow guard in the
@@ -973,6 +1136,35 @@ covers it.
   `jpeg_scan`, `jpeg_block`, ...) were replaced by `jpeg_state` and
   `jpeg_scan.w`'s generics, several under the same names with other
   parameters. Nothing outside `jpeg.w` used them.
+- **`lib/memory_freelist.w` never merges freed blocks.** A program
+  that keeps allocating and freeing large blocks of different sizes
+  grows its heap without bound: small requests are carved out of the
+  freed large blocks, which then no longer fit the next large request.
+  An early version of the bzip2 differential test reached 22 GB of
+  `brk` on x64 (after which `fork` failed with ENOMEM) and ran out of
+  address space on x86: the decoder then allocated 7.2 MB per level 9
+  stream, as the old `bzip2.w` did, and a damaged stream can ask
+  either decoder for megabytes of output. The test now
+  caps the output of the streams it damages and starts its subprocess
+  first, and still ends with a heap of 1.7 GB on x64 and 0.9 GB on
+  x86, nearly all of it never touched. Not fixed here.
+- **A damaged bzip2 stream can ask for megabytes before it fails.** A
+  changed run length is only caught by the block's CRC, after the
+  block's bytes have been produced: a few dozen bytes of input can
+  make `bzip2_decompress` (old and new) write hundreds of megabytes
+  first. `max_output` is the guard and callers reading untrusted input
+  should pass it.
+- **A cap equal to the output's length can fail.** When the input goes
+  on after its last good stream with a broken one, that stream's bytes
+  exceed the cap before its error would have had it ignored, and
+  `bzip2_decompress` returns `BZIP2_ERR_TOO_LARGE`. The old decoder
+  behaves the same way; the port preserved it.
+- **`bzip2.w`'s internals are gone.** The fields of
+  `bzip2_decompressor` other than its buffers moved into
+  `bzip2_state` (`d.s`), the `bz_*` decoding functions became
+  `bzip2_scan.w`'s `bzip2_*` generics, and `bzip2_crc_table_new` and
+  `bzip2_crc_run` no longer exist. Nothing outside `bzip2.w` used
+  them.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
@@ -987,7 +1179,9 @@ covers it.
    the sequence, with scalar results or an out-parameter that is a type
    parameter of its own (entry 7). State that outlives one call goes in
    a pointer-free record passed as a type parameter, with any tables as
-   its fixed-array fields. Rewire the existing module onto it and run
+   its fixed-array fields, unless a hot loop of the unchecked module
+   indexes them: then they are a sequence the caller owns (entry 31).
+   Rewire the existing module onto it and run
    its existing tests unchanged. Make sure the existing module uses
    every generic that takes a record, or `check` of its importers
    reports entry 20. Measure the existing module before and after: it
