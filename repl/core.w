@@ -1877,6 +1877,7 @@ void repl_inprocess_setup():
 	if (__target_isa__ == 1): define_asm_functions_arm64()
 	elif (word_size == 8): define_asm_functions_x64()
 	else: define_asm_functions()
+	runtime_helpers_declare()
 	import_module(c"structures.hash_table")
 	import_module(c"structures.w_list")
 	# A later entry may introduce an attested foreign boundary. Track the

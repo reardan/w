@@ -173,11 +173,33 @@ void sym_index_check():
 # is not merely an optimization -- its name bytes in the blob have been
 # deliberately corrupted, so reading a name here would repair the wrong
 # key and orphan the real one.
+#
+# sym_scope_drop_check (set by link_impl for the length of a compile):
+# a function symbol that is still undefined and has call sites threaded
+# on its chains must not leave the table, because the definition that
+# would patch them then declares a fresh record and every one of those
+# sites keeps its chain link as a call target. That happened to the trap
+# helpers called from the modules compiled before structures/w_list.w
+# defines them (declared on first use inside a function body, dropped at
+# the body's end); they are now declared up front
+# (runtime_helpers_declare, grammar/postfix_expr.w) and this makes a
+# repeat an internal error instead of a jump to garbage. The REPL and
+# wdbg's evaluator roll entries back, which drops such records on
+# purpose, so the check is off outside link_impl.
+int sym_scope_drop_check
+int sym_value_at(int t);
+int sym_rel_chain(int t);
 void sym_index_pop():
 	int p = sym_index_count - 1
 	int previous = load_int(sym_index_prev + p * 4)
 	if (previous != -2): sym_name_index[&table[sym_index_name_start(p)]] = previous
 	sym_index_count = p
+	if (sym_scope_drop_check == 0): return
+	int off = sym_index_offset(p)
+	if ((table[off + 1] != 'U') || (load_int(table + off + 10) != 2)): return
+	if ((sym_value_at(off) == code_offset) && (sym_rel_chain(off) == 0)): return
+	char* name = table + sym_index_name_start(p)
+	error3(c"internal error: function '", name, c"' was declared inside a scope that ended before its definition, so its call sites would never be patched (declare it in runtime_helpers_declare)")
 
 
 void sym_index_sync():
@@ -625,6 +647,10 @@ int sym_declare_global(char* s, int type, int symtype):
 		# Forward-referenced symbol (e.g. 'main' pre-declared by be_start):
 		# this explicit declaration is the real source location
 		sym_set_decl_location(current_symbol, decl_file_index(), diag_token_line, diag_token_column)
+		# A runtime helper declared before its module was read
+		# (runtime_helpers_declare) carries the asm stubs' pseudo-type
+		# until the definition names its real one (sym_is_asm_stub)
+		if ((table[current_symbol + 1] == 'U') && (load_int(table + current_symbol + 6) == 4)): save_int(table + current_symbol + 6, type)
 
 	sym_last_declared_offset = current_symbol
 	sym_last_declared_line = diag_token_line
@@ -679,6 +705,15 @@ void rel_chain_patch(int head, int value):
 		int next = load_int(code + p) - code_offset
 		save_int(code + p, value - (code_offset + p + 4))
 		p = next
+
+
+# Call sites linked onto the rel32 chain of a function that is not
+# defined yet, counted for --ast-opt: a dead arm that holds such a site
+# cannot be removed, because the chain runs through its bytes
+# (compiler/ast_opt.w, ast_opt_region_contained). emitted_call_count
+# does not serve: overflow_trap_call puts it back, so that an overflow
+# check does not make an operand look impure.
+int sym_rel_links
 
 
 int sym_rel_chain(int t):
@@ -1257,6 +1292,7 @@ void sym_emit_call(int t, char* s):
 	else:
 		int head = call_direct_link(sym_rel_chain(t))
 		sym_set_rel_chain(t, head)
+		sym_rel_links = sym_rel_links + 1
 		slot = head - code_offset
 	if (repl_call_site_hook != 0): (cast(__repl_call_site_hook_callback*, repl_call_site_hook))(s, slot, 1)
 

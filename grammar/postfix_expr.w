@@ -97,6 +97,29 @@ char* overflow_trap_name(int kind):
 	return c"__w_overflow_trap_div"
 
 
+# Declare every runtime helper that compiled code calls without the
+# source naming it, before the runtime itself is imported (link_impl,
+# the REPL). The modules compiled ahead of structures/w_list.w, where
+# the helpers are defined (the allocator, lib/stack_trace.w), are
+# checked like any other code, and a declaration first made inside one
+# of their function bodies would be dropped with the body's scope,
+# leaving the call unpatched (compiler/symbol_table.w,
+# sym_scope_drop_check). Declared without a source location, so the
+# definition supplies it together with the real return type.
+void runtime_helper_declare(char* name):
+	if (sym_lookup(name) >= 0): return;
+	int t = sym_declare_global(name, 4, 2)
+	sym_set_decl_location(t, -1, 0, 0)
+
+
+void runtime_helpers_declare():
+	runtime_helper_declare(c"__w_bounds_trap")
+	runtime_helper_declare(c"__w_div_trap")
+	runtime_helper_declare(c"__w_contract_trap")
+	runtime_helper_declare(c"__w_new_object")
+	for kind in range(1, 8): runtime_helper_declare(overflow_trap_name(kind))
+
+
 void overflow_trap_call(int kind):
 	char* helper_name = overflow_trap_name(kind)
 	int t = sym_lookup(helper_name)

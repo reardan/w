@@ -1886,17 +1886,20 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# --bool-ops's extra reporting, then restore.
 	int import_check_saved = check_imports_mode
 	int bool_ops_check_saved = check_bool_ops_mode
+	# From here to the end of the compile no undefined function with
+	# pending call sites may be dropped by a scope exit
+	# (compiler/symbol_table.w, sym_index_pop)
+	sym_scope_drop_check = 1
 	check_imports_mode = 0
 	check_bool_ops_mode = 0
 	# --freestanding: no container runtime, allocator or startup code;
 	# a feature that needs one is rejected where it is used.
 	if (freestanding_mode == 0):
-		# --overflow=trap: the runtime closure compiled before
-		# structures/w_list.w defines the trap helpers calls them too, and
-		# a declaration made inside a function body does not survive the
-		# body's scope truncation, so declare them here (K2).
-		if (overflow_mode):
-			for kind in range(1, 8): sym_declare_global(overflow_trap_name(kind), 4, 2)
+		# The runtime closure compiled before structures/w_list.w defines
+		# the trap helpers calls them too, and a declaration made inside
+		# a function body does not survive the body's scope truncation,
+		# so declare them here (grammar/postfix_expr.w).
+		runtime_helpers_declare()
 		import_module(c"structures.hash_table")
 		import_module(c"structures.w_list")
 	# P1: the counter flush runtime, only under --profile-generate.
@@ -2052,6 +2055,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		if (elf_object && kernel_codegen): x64_runtime_emit_if_used()
 		undefined_function_check()
 		global_address_finish()
+	sym_scope_drop_check = 0
 
 	# --strict: fail before any output is written so no artifact is
 	# produced when warnings fired. Warnings were already printed with

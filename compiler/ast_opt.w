@@ -67,6 +67,7 @@ struct ast_opt_region:
 	int rebases
 	int data_pos
 	int calls
+	int rel_links
 	int aligned_loops
 	int lines
 	int last_line
@@ -326,6 +327,7 @@ ast_opt_region* ast_opt_region_open():
 	region.rebases = rebase_count
 	region.data_pos = datapos
 	region.calls = emitted_call_count
+	region.rel_links = sym_rel_links
 	region.aligned_loops = profile_use_loops_aligned
 	region.lines = debug_line_count
 	if (debug_line_count > 0):
@@ -359,6 +361,7 @@ int ast_opt_region_contained(ast_opt_region* region):
 	if (rebase_count != region.rebases): return 0
 	if (datapos != region.data_pos): return 0
 	if (emitted_call_count != region.calls): return 0
+	if (sym_rel_links != region.rel_links): return 0
 	if (profile_use_loops_aligned != region.aligned_loops): return 0
 	if (dwarf_funcs.length != region.funcs): return 0
 	if (dwarf_block_stack.length != region.open_blocks): return 0
