@@ -6,7 +6,8 @@ siblings (helper binaries, assets) or re-execute themselves.
 
 Linux and Android read the /proc/self/exe link; Darwin asks the kernel
 through proc_info(PROC_PIDPATHINFO), the call behind libproc's
-proc_pidpath, since it has no /proc. Other targets have no
+proc_pidpath, since it has no /proc; Windows has GetModuleFileNameW, and
+the result uses forward slashes. Other targets have no
 implementation yet, so importing this module there fails to compile.
 */
 import lib.lib

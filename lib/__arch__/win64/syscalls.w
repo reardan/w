@@ -48,6 +48,24 @@ extern int FlushInstructionCache(int process, int addr, int size)
 extern int GetModuleHandleA(char* name)
 extern int LoadLibraryA(char* name)
 extern int GetProcAddress(int module, char* name)
+extern int GetFileInformationByHandle(int handle, char* info)
+extern int GetFileInformationByHandleEx(int handle, int kind, char* info, int size)
+extern int GetFileAttributesW(char* path)
+extern int SetFileAttributesW(char* path, int attributes)
+extern int MoveFileExW(char* oldpath, char* newpath, int flags)
+extern int GetFileType(int handle)
+extern int LockFileEx(int handle, int flags, int reserved, int length_low, int length_high, char* overlapped)
+extern int UnlockFileEx(int handle, int reserved, int length_low, int length_high, char* overlapped)
+extern int CreateProcessW(char* app, char* cmdline, int proc_attr, int thread_attr, int inherit_handles, int flags, char* env, char* dir, char* startup_info, char* proc_info)
+extern int ResumeThread(int thread)
+extern int CreateJobObjectW(int security, char* name)
+extern int AssignProcessToJobObject(int job, int process)
+extern int TerminateJobObject(int job, int exit_code)
+extern int GetConsoleCP()
+extern int OpenProcess(int access, int inherit, int pid)
+extern int SetNamedPipeHandleState(int pipe, int* mode, int max_collection, int collect_timeout)
+extern int AttachConsole(int pid)
+extern int SetStdHandle(int which, int handle)
 # The wide (UTF-16) entry points behind the UTF-8 file, directory and
 # startup wrappers below. W strings are UTF-8; the ANSI ("A") calls would
 # read them in the system code page instead.
@@ -161,6 +179,41 @@ char* win_wide_path(char* path):
 
 /* File IO: */
 
+# The negated errno (Linux numbering) for a Win32 error code: the result
+# convention lib/ shares with the Linux wrappers. Codes without an
+# equivalent become EIO. lib/fs.w's adapter keeps its own, finer table.
+int win_errno(int code):
+	if ((code == 2) || (code == 3) || (code == 15) || (code == 53) || (code == 67) || (code == 123) || (code == 161)): return -2
+	if (code == 4): return -24
+	if ((code == 5) || (code == 32) || (code == 1920)): return -13
+	if (code == 6): return -9
+	if ((code == 8) || (code == 14) || (code == 1450)): return -12
+	if (code == 17): return -18
+	if (code == 19): return -30
+	if ((code == 33) || (code == 232)): return -11
+	if ((code == 39) || (code == 112)): return -28
+	if ((code == 80) || (code == 183)): return -17
+	if (code == 87): return -22
+	if (code == 109): return -32
+	if (code == 145): return -39
+	if (code == 206): return -36
+	if (code == 267): return -20
+	return -5
+
+
+# Installed by the socket layer (lib/__arch__/win64/sockets.w) so that
+# close, poll, fcntl, read and write also accept its descriptors. Each hook returns
+# -4096 for a handle that is not a socket. Programs without sockets never
+# link ws2_32.
+type win_socket_fn = fn(int, int, int) -> int
+win_socket_fn* win_socket_close
+win_socket_fn* win_socket_fcntl
+win_socket_fn* win_socket_ready
+win_socket_fn* win_socket_read
+win_socket_fn* win_socket_write
+const int win_not_socket = -4096
+
+
 # Standard descriptors 0/1/2 map to the console handles; anything else is
 # already a Windows handle returned by open/create_file.
 int win_handle_for_fd(int fd):
@@ -171,22 +224,30 @@ int win_handle_for_fd(int fd):
 
 
 # mode uses the Linux open(2) flag encoding the rest of lib/ passes in:
-# low two bits select read/write, 0x40 is O_CREAT, 0x200 is O_TRUNC.
-int open(char *filename, int mode, int permissions):
+# low two bits select read/write, 0x40 is O_CREAT, 0x80 O_EXCL, 0x200
+# O_TRUNC, 0x400 O_APPEND. Files are shared for deletion too, so an open
+# file can be renamed over or unlinked as on POSIX. Returns -errno.
+int open(char* filename, int mode, int permissions):
 	int access = cast(int, 2147483648) /* GENERIC_READ */
 	int rw = mode & 3
 	if (rw == 1):
 		access = 1073741824 /* GENERIC_WRITE */
 	if (rw == 2): access = cast(int, 2147483648) + 1073741824
+	# FILE_APPEND_DATA without FILE_WRITE_DATA: every write lands at the
+	# end. The other rights are the rest of GENERIC_WRITE.
+	if ((mode & 1024) && (rw != 0)):
+		access = 1048576 + 131072 + 256 + 16 + 4
+		if (rw == 2): access = access | cast(int, 2147483648)
 	int creation = 3 /* OPEN_EXISTING */
 	if (mode & 64):
-		if (mode & 512):
+		if (mode & 128): creation = 1 /* CREATE_NEW */
+		else if (mode & 512):
 			creation = 2 /* CREATE_ALWAYS */
 		else:
 			creation = 4 /* OPEN_ALWAYS */
 	else if (mode & 512):
 		creation = 5 /* TRUNCATE_EXISTING */
-	/* share read+write, no security attributes, normal attributes */
+	/* no security attributes, normal attributes */
 	int flags = 128
 	if (rw == 0):
 		# FILE_FLAG_BACKUP_SEMANTICS lets a read-only open succeed on a
@@ -194,35 +255,53 @@ int open(char *filename, int mode, int permissions):
 		# probes rely on it); reads from such a handle simply fail.
 		flags = flags + 33554432
 	char* wide = win_wide_path(filename)
-	if (wide == 0): return -1
-	int handle = CreateFileW(wide, access, 3, 0, creation, flags, 0)
+	if (wide == 0): return -2
+	int handle = CreateFileW(wide, access, 7, 0, creation, flags, 0)
+	int code = 0
+	if (handle == -1): code = GetLastError()
 	win_wide_free(wide)
-	if (handle == -1): return -1
+	if (handle == -1): return win_errno(code)
 	return handle
 
 
 int create_file(char* filename, int permissions):
 	char* wide = win_wide_path(filename)
 	if (wide == 0): return -1
-	int handle = CreateFileW(wide, 1073741824, 3, 0, 2, 128, 0)
+	int handle = CreateFileW(wide, 1073741824, 7, 0, 2, 128, 0)
 	win_wide_free(wide)
 	if (handle == -1): return -1
 	return handle
 
 
 int write(int file, char* s, int length):
+	if (win_socket_write != 0):
+		int sent = win_socket_write(file, cast(int, s), length)
+		if (sent != win_not_socket): return sent
 	int written = 0
-	if (WriteFile(win_handle_for_fd(file), s, length, &written, 0) == 0): return -1
+	if (WriteFile(win_handle_for_fd(file), s, length, &written, 0) == 0):
+		int code = GetLastError()
+		if (code == 232): return -32 /* the reader is closing its end */
+		return win_errno(code)
 	return written
 
 
 int read(int file, char* buf, int size):
+	if (win_socket_read != 0):
+		int received = win_socket_read(file, cast(int, buf), size)
+		if (received != win_not_socket): return received
 	int nread = 0
-	if (ReadFile(win_handle_for_fd(file), buf, size, &nread, 0) == 0): return -1
+	if (ReadFile(win_handle_for_fd(file), buf, size, &nread, 0) == 0):
+		# A pipe whose writers are gone is end of file, not an error.
+		int code = GetLastError()
+		if ((code == 109) || (code == 38)): return 0
+		return win_errno(code)
 	return nread
 
 
 int close(int file):
+	if (win_socket_close != 0):
+		int closed = win_socket_close(file, 0, 0)
+		if (closed != win_not_socket): return closed
 	if (CloseHandle(file) == 0): return -1
 	return 0
 
@@ -237,19 +316,42 @@ int unlink(char* path):
 	char* wide = win_wide_path(path)
 	if (wide == 0): return -1
 	int ok = cast(int32, DeleteFileW(wide))
+	int code = 0
+	if (ok == 0): code = GetLastError()
 	win_wide_free(wide)
-	if (ok == 0): return -1
+	if (ok == 0): return win_errno(code)
 	return 0
 
 
+# Replaces an existing newpath, as rename(2) does (MOVEFILE_REPLACE_EXISTING).
 int rename(char* oldpath, char* newpath):
 	char* wide_old = win_wide_path(oldpath)
 	char* wide_new = win_wide_path(newpath)
 	int ok = 0
-	if ((wide_old != 0) && (wide_new != 0)): ok = cast(int32, MoveFileW(wide_old, wide_new))
+	int code = 2
+	if ((wide_old != 0) && (wide_new != 0)):
+		ok = cast(int32, MoveFileExW(wide_old, wide_new, 1))
+		if (ok == 0): code = GetLastError()
 	win_wide_free(wide_old)
 	win_wide_free(wide_new)
-	if (ok == 0): return -1
+	if (ok == 0): return win_errno(code)
+	return 0
+
+
+# Renames only while newpath does not exist (MoveFile never replaces), the
+# atomic no-replace placement link(2) gives on POSIX. -17 (EEXIST) when it
+# does.
+int win_rename_new(char* oldpath, char* newpath):
+	char* wide_old = win_wide_path(oldpath)
+	char* wide_new = win_wide_path(newpath)
+	int ok = 0
+	int code = 2
+	if ((wide_old != 0) && (wide_new != 0)):
+		ok = cast(int32, MoveFileW(wide_old, wide_new))
+		if (ok == 0): code = GetLastError()
+	win_wide_free(wide_old)
+	win_wide_free(wide_new)
+	if (ok == 0): return win_errno(code)
 	return 0
 
 
@@ -271,8 +373,10 @@ int mkdir(char* path, int mode):
 	char* wide = win_wide_path(path)
 	if (wide == 0): return -1
 	int ok = cast(int32, CreateDirectoryW(wide, 0))
+	int code = 0
+	if (ok == 0): code = GetLastError()
 	win_wide_free(wide)
-	if (ok == 0): return -1
+	if (ok == 0): return win_errno(code)
 	return 0
 
 
@@ -280,8 +384,10 @@ int rmdir(char* path):
 	char* wide = win_wide_path(path)
 	if (wide == 0): return -1
 	int ok = cast(int32, RemoveDirectoryW(wide))
+	int code = 0
+	if (ok == 0): code = GetLastError()
 	win_wide_free(wide)
-	if (ok == 0): return -1
+	if (ok == 0): return win_errno(code)
 	return 0
 
 
@@ -424,7 +530,6 @@ int madvise(int addr, int length, int advice):
 	return -1
 
 
-
 int munmap(int addr, int length):
 	if (VirtualFree(addr, 0, 32768) == 0): /* MEM_RELEASE frees the whole allocation */
 		return -1
@@ -472,7 +577,6 @@ int getdents(int file, char* buf, int count):
 	return -1
 
 
-# Portable metadata wrappers are Linux-first (lib/stat.w).
 int at_fdcwd():
 	return 0 - 100
 
@@ -480,8 +584,85 @@ int at_fdcwd():
 const int at_symlink_nofollow = 256
 
 
+# Unix seconds of a FILETIME (two 32-bit halves at p).
+int win_filetime_seconds(char* p):
+	return load_int64(p) / 10000000 - 134774 * 86400
+
+
+# 1 when the UTF-16 path ends in an extension the shell runs.
+int win_wide_runnable(char* wide):
+	int n = win_wide_length(wide)
+	if ((n < 5) || (load_int16(wide + (n - 4) * 2) != '.')): return 0
+	int kind = 0
+	for i in range(3):
+		int c = load_int16(wide + (n - 3 + i) * 2) & 65535
+		if ((c >= 'A') && (c <= 'Z')): c = c + 32
+		kind = kind * 256 + c
+	int exe = ('e' * 256 + 'x') * 256 + 'e'
+	int cmd = ('c' * 256 + 'm') * 256 + 'd'
+	int bat = ('b' * 256 + 'a') * 256 + 't'
+	int com = ('c' * 256 + 'o') * 256 + 'm'
+	return (kind == exe) || (kind == cmd) || (kind == bat) || (kind == com)
+
+
+# lib/stat.w's metadata call: fills the struct statx fields it reads from
+# GetFileInformationByHandle. Permission bits are synthesized (Windows
+# has ACLs, not modes): the read-only attribute clears the write bits and
+# runnable extensions get the execute bits. Owner and group are 0.
 int statx(char* path, int flags, int mask, char* buf):
-	return -1
+	char* wide = win_wide_path(path)
+	if (wide == 0): return -2
+	# FILE_FLAG_BACKUP_SEMANTICS opens directories, and
+	# FILE_FLAG_OPEN_REPARSE_POINT the link itself.
+	int options = 33554432
+	if (flags & at_symlink_nofollow): options = options + 2097152
+	int handle = CreateFileW(wide, 128, 7, 0, 3, options, 0)
+	# ERROR_CANT_ACCESS_FILE: a reparse point nothing resolves, such as an
+	# AF_UNIX socket. stat describes the socket itself.
+	if ((handle == -1) && (GetLastError() == 1920)):
+		flags = flags | at_symlink_nofollow
+		handle = CreateFileW(wide, 128, 7, 0, 3, options | 2097152, 0)
+	if (handle == -1):
+		int code = GetLastError()
+		win_wide_free(wide)
+		return win_errno(code)
+	char[56] info
+	if (cast(int32, GetFileInformationByHandle(handle, &info[0])) == 0):
+		int code = GetLastError()
+		CloseHandle(handle)
+		win_wide_free(wide)
+		return win_errno(code)
+	int attributes = load_int32(&info[0])
+	int mode = 32768 + 420
+	if (win_wide_runnable(wide)): mode = 32768 + 493
+	if (attributes & 16): mode = 16384 + 493
+	else if (attributes & 1): mode = mode & ~146
+	if ((attributes & 1024) && (flags & at_symlink_nofollow)):
+		# FileAttributeTagInfo: only symbolic links and junctions are
+		# links; other reparse points (cloud files) are plain files.
+		int tag_info = 0
+		GetFileInformationByHandleEx(handle, 9, cast(char*, &tag_info), 8)
+		int tag = (tag_info >> 32) & 0xffff
+		int kind = (tag_info >> 48) & 0xffff
+		if ((kind == 0xa000) && ((tag == 12) || (tag == 3))): mode = 40960 + 511
+		if ((kind == 0x8000) && (tag == 35)): mode = 49152 + 511
+	CloseHandle(handle)
+	win_wide_free(wide)
+	for i in range(256): buf[i] = 0
+	int size = ((load_int32(&info[32]) & 0x7fffffff) << 32) + (load_int32(&info[36]) & (((1 << 31) << 1) - 1))
+	int file_id = (load_int32(&info[44]) << 32) + (load_int32(&info[48]) & (((1 << 31) << 1) - 1))
+	int serial = load_int32(&info[28])
+	save_int32(buf + 16, load_int32(&info[40]))
+	save_int32(buf + 28, mode)
+	save_int64(buf + 32, file_id)
+	save_int64(buf + 40, size)
+	save_int64(buf + 48, (size + 511) / 512)
+	save_int64(buf + 64, win_filetime_seconds(&info[12]))
+	save_int64(buf + 96, win_filetime_seconds(&info[20]))
+	save_int64(buf + 112, win_filetime_seconds(&info[20]))
+	save_int32(buf + 136, (serial >> 8) & 4095)
+	save_int32(buf + 140, serial & 255)
+	return 0
 
 
 # inotify is Linux-only (lib/inotify.w).
@@ -497,8 +678,20 @@ int sys_inotify_rm_watch(int fd, int wd):
 	return -1
 
 
+# Only the owner-write bit exists here, as the read-only attribute of a
+# file. Access otherwise stays with the ACL inherited from the directory.
 int chmod(char* path, int mode):
-	return -1
+	char* wide = win_wide_path(path)
+	if (wide == 0): return -2
+	int attributes = cast(int32, GetFileAttributesW(wide))
+	int result = 0
+	if (attributes == -1): result = win_errno(GetLastError())
+	else if ((attributes & 16) == 0):
+		int wanted = attributes & ~1
+		if ((mode & 128) == 0): wanted = attributes | 1
+		if ((wanted != attributes) && (cast(int32, SetFileAttributesW(wide, wanted)) == 0)): result = win_errno(GetLastError())
+	win_wide_free(wide)
+	return result
 
 
 int utimensat(char* path, int times, int flags):
@@ -562,8 +755,23 @@ int dup2(int oldfd, int newfd):
 	return -1
 
 
+# Signal 0 asks whether pid is running; every other signal ends it.
 int kill(int pid, int sig):
-	return -1
+	if (pid <= 0): return -1
+	# SYNCHRONIZE to probe, PROCESS_TERMINATE to end it.
+	int access = 1048576
+	if (sig != 0): access = 1
+	int handle = OpenProcess(access, 0, pid)
+	if (handle == 0):
+		int code = GetLastError()
+		if (code == 5): return -1 /* exists, but not ours */
+		return -3
+	int result = 0
+	if (sig != 0):
+		if (cast(int32, TerminateProcess(handle, 1)) == 0): result = -1
+	else if (cast(int32, WaitForSingleObject(handle, 0)) == 0): result = -3
+	CloseHandle(handle)
+	return result
 
 
 # No Unix fd inheritance or process groups here: pipe2 ignores its flags,
@@ -583,6 +791,98 @@ int close_range(int first, int last, int flags):
 # Returns 1 when running on Windows, 0 on all other platforms.
 int os_windows():
 	return 1
+
+
+/* Child processes (lib/process.w) */
+
+# CREATE_UNICODE_ENVIRONMENT environment block for a NULL-terminated
+# char* vector: UTF-16 "NAME=value" entries, then an empty one.
+char* win_environment_block(char** envp):
+	int units = 1
+	int i = 0
+	while (envp[i] != 0):
+		units = units + cast(int32, MultiByteToWideChar(65001, 0, envp[i], -1, cast(char*, 0), 0))
+		i = i + 1
+	int block = mmap(0, (units + 1) * 2, 3, 34)
+	if (block < 0): return cast(char*, 0)
+	int at = 0
+	i = 0
+	while (envp[i] != 0):
+		at = at + cast(int32, MultiByteToWideChar(65001, 0, envp[i], -1, cast(char*, block + at * 2), units - at))
+		i = i + 1
+	save_int16(cast(char*, block + at * 2), 0)
+	save_int16(cast(char*, block + at * 2 + 2), 0)
+	return cast(char*, block)
+
+
+# 0 for a GUI-subsystem or detached process, which has no console for its
+# children to share.
+int win_has_console():
+	return cast(int32, GetConsoleCP()) != 0
+
+
+# For a GUI-subsystem program about to print (--help, a startup error):
+# sends stdout and stderr to the terminal it was started from. Streams
+# that are already redirected are kept. Returns 0 when there is no such
+# terminal.
+int win_attach_parent_console():
+	if (win_has_console()): return 1
+	if (cast(int32, AttachConsole(-1)) == 0): return 0
+	for which in range(-12, -10):
+		if (GetStdHandle(which) > 0): continue
+		int handle = CreateFileA(c"CONOUT$", cast(int, 0xc0000000), 3, 0, 3, 0, 0)
+		if (handle != -1): SetStdHandle(which, handle)
+	return 1
+
+
+# CreateProcessW for a UTF-8 command line, environment vector (0 =
+# inherit) and directory (0 = inherit). A parent without a console (a
+# GUI-subsystem program) gives the child none either, instead of letting
+# Windows open a console window for it. With job non-null the child
+# starts inside a new job object, stored there, whose termination takes
+# every descendant. extra_flags are further CREATE_* / STARTUPINFOEX
+# bits; CREATE_NO_WINDOW among them asks for that behavior from a parent
+# with a console too. Returns 1 on success.
+int win_spawn(char* cmdline, char** envp, char* dir, int inherit, int extra_flags, char* startup_info, char* process_info, int* job):
+	char* wide_cmd = win_wide(cmdline)
+	if (wide_cmd == 0): return 0
+	char* wide_dir = cast(char*, 0)
+	if (dir != 0): wide_dir = win_wide(dir)
+	char* block = cast(char*, 0)
+	if (envp != 0): block = win_environment_block(envp)
+	int flags = 1024 + extra_flags
+	# A pseudoconsole child (EXTENDED_STARTUPINFO_PRESENT) brings its own.
+	if ((win_has_console() == 0) && ((extra_flags & 524288) == 0)): flags = flags | 134217728 /* CREATE_NO_WINDOW */
+	int job_handle = 0
+	if (job != 0):
+		job_handle = CreateJobObjectW(0, cast(char*, 0))
+		if (job_handle != 0): flags = flags | 4 /* CREATE_SUSPENDED */
+	int ok = cast(int32, CreateProcessW(cast(char*, 0), wide_cmd, 0, 0, inherit, flags, block, wide_dir, startup_info, process_info))
+	win_wide_free(wide_cmd)
+	win_wide_free(wide_dir)
+	win_wide_free(block)
+	if (job_handle != 0):
+		if (ok):
+			if (cast(int32, AssignProcessToJobObject(job_handle, load_int64(process_info))) == 0):
+				CloseHandle(job_handle)
+				job_handle = 0
+			ResumeThread(load_int64(process_info + 8))
+		else:
+			CloseHandle(job_handle)
+			job_handle = 0
+	if (job != 0): *job = job_handle
+	return ok
+
+
+# Makes writes to a pipe return 0 bytes instead of waiting while it is full.
+void win_pipe_nowait(int pipe):
+	int mode = 1 /* PIPE_NOWAIT */
+	SetNamedPipeHandleState(pipe, &mode, 0, 0)
+
+
+int win_job_kill(int job):
+	if (cast(int32, TerminateJobObject(job, 1)) == 0): return -1
+	return 0
 
 
 /* C -> W callbacks */
@@ -832,6 +1132,9 @@ int sys_clone(int flags, int child_stack):
 
 
 int sys_fcntl(int fd, int cmd, int arg):
+	if (win_socket_fcntl != 0):
+		int result = win_socket_fcntl(fd, cmd, arg)
+		if (result != win_not_socket): return result
 	return -1
 
 
@@ -839,12 +1142,52 @@ int sys_ioctl(int fd, int request, int arg):
 	return -1
 
 
+# Readiness of one descriptor for the events asked: sockets through the
+# socket layer, pipes by peeking. A disk file is always ready.
+int win_poll_ready(int fd, int events):
+	if (win_socket_ready != 0):
+		int ready = win_socket_ready(fd, events, 0)
+		if (ready != win_not_socket): return ready
+	int handle = win_handle_for_fd(fd)
+	int kind = cast(int32, GetFileType(handle))
+	if (kind != 3): # FILE_TYPE_PIPE
+		if (kind == 0): return 32
+		return events & 5
+	int revents = events & 4
+	if (events & 1):
+		int available = 0
+		if (cast(int32, PeekNamedPipe(handle, cast(char*, 0), 0, cast(int*, 0), &available, cast(int*, 0))) == 0): revents = revents | 16
+		else if (available > 0): revents = revents | 1
+	return revents
+
+
+# poll(2) over 8-byte pollfd records. Windows has no wait shared by
+# sockets and anonymous pipes, so this scans, sleeping a millisecond
+# between passes.
 int sys_poll(int fds, int nfds, int timeout_ms):
-	return -1
+	int count = 0
+	int frequency = 0
+	QueryPerformanceFrequency(&frequency)
+	QueryPerformanceCounter(&count)
+	int start = count
+	while (1):
+		int ready = 0
+		for i in range(nfds):
+			char* p = cast(char*, fds + i * 8)
+			int fd = load_int32(p)
+			int revents = 0
+			if (fd >= 0): revents = win_poll_ready(fd, load_int16(p + 4) & 65535)
+			save_int16(p + 6, revents)
+			if (revents != 0): ready = ready + 1
+		if ((ready > 0) || (timeout_ms == 0)): return ready
+		if (timeout_ms > 0):
+			QueryPerformanceCounter(&count)
+			if ((count - start) * 1000 / frequency >= timeout_ms): return 0
+		Sleep(1)
 
 
 int poll(int* fds, int nfds, int timeout_ms):
-	return -1
+	return sys_poll(cast(int, fds), nfds, timeout_ms)
 
 
 # One MEMORY_BASIC_INFORMATION (48 bytes on x64) for sys_mincore, allocated
@@ -880,7 +1223,6 @@ int sys_mincore(int addr, int length, int vec):
 	return 0
 
 
-
 int rt_sigaction(int signum, int* act, int* oldact):
 	return -1
 
@@ -912,9 +1254,10 @@ char* win_utf8_environment(char* wide):
 int _main(int argc, int argv);
 
 
-# Splits the command line the way everything expects argv: arguments are
-# separated by spaces/tabs, double quotes group words. (The full
-# CommandLineToArgvW backslash rules are not implemented.) The
+# Splits the command line with the CommandLineToArgvW rules: arguments are
+# separated by spaces/tabs, double quotes group words, and backslashes
+# are literal except before a quote, where each pair is one backslash and
+# an odd one escapes the quote. The
 # environment vector after argv's terminator points into the process
 # environment block (NAME=value entries, each NUL-terminated, the block
 # ending in an empty entry), skipping the hidden "=C:=C:\..." per-drive
@@ -952,7 +1295,18 @@ int _win_start(int stub_argc, int stub_argv):
 		argc = argc + 1
 		int quoted = 0
 		while (cmd[i] != 0):
-			if (cmd[i] == 34): /* double quote toggles word grouping */
+			int slashes = 0
+			while (cmd[i + slashes] == 92): slashes = slashes + 1
+			if ((slashes > 0) && (cmd[i + slashes] == 34)):
+				i = i + slashes
+				for pair in range(slashes / 2):
+					buf[b] = 92
+					b = b + 1
+				if (slashes & 1):
+					buf[b] = 34
+					b = b + 1
+					i = i + 1
+			else if (cmd[i] == 34): /* double quote toggles word grouping */
 				quoted = 1 - quoted
 				i = i + 1
 			else if ((quoted == 0) && ((cmd[i] == ' ') || (cmd[i] == 9))): break
@@ -1003,9 +1357,8 @@ int eventfd2(int initval, int flags):
 	return -38
 
 
-# Positional I/O, truncate, openat and flock (lib/fs.w) are wired up on
-# Linux x86/x86-64 only. These explicit ENOSYS stubs make lib/fs.w report
-# IO_UNSUPPORTED here -- never an emulation through seek + write.
+# Positional I/O, truncate and openat live in lib/fs.w's win64 adapter
+# (fs_native.w) only; these stubs keep other importers linkable.
 int sys_pread(int fd, char* buf, int count, int offset):
 	return -38
 
@@ -1018,8 +1371,26 @@ int sys_ftruncate(int fd, int length):
 	return -38
 
 
+# flock(2) on one byte far beyond any file's data, so the lock (mandatory
+# on Windows) never blocks reads or writes. A second handle in the same
+# process contends like another process does. The same byte and rules as
+# lib/fs.w's fs_native_flock, so both exclude each other.
 int sys_flock(int fd, int operation):
-	return -38
+	if (fd < 0): return -9
+	int[4] overlapped
+	overlapped[0] = 0
+	overlapped[1] = 0
+	overlapped[2] = 1 << 62
+	overlapped[3] = 0
+	int ok = 0
+	if (operation & 8): ok = cast(int32, UnlockFileEx(fd, 0, 1, 0, cast(char*, &overlapped[0])))
+	else:
+		int flags = 0
+		if (operation & 2): flags = flags + 2 /* LOCKFILE_EXCLUSIVE_LOCK */
+		if (operation & 4): flags = flags + 1 /* LOCKFILE_FAIL_IMMEDIATELY */
+		ok = cast(int32, LockFileEx(fd, flags, 0, 1, 0, cast(char*, &overlapped[0])))
+	if (ok == 0): return win_errno(GetLastError())
+	return 0
 
 
 int sys_openat(int dirfd, char* path, int flags, int mode):
