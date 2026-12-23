@@ -2,8 +2,9 @@
 
 Status: units C2 and C3 of [rust_gap_plan.md](rust_gap_plan.md)
 (Workstream C, issue #939), both implemented, and the follow-up units
-C3b ([dead-data elimination](#dead-data-elimination-c3b)) and C3c
-([constants and names](#constants-cells-and-names-without-an-address-c3c)).
+C3b ([dead-data elimination](#dead-data-elimination-c3b)), C3c
+([constants and names](#constants-cells-and-names-without-an-address-c3c))
+and C3d ([another target's code](#another-targets-code-c3d)).
 x86 and x64 Linux executables only; the other targets are listed under
 [Follow-ups](#follow-ups).
 
@@ -448,6 +449,47 @@ code crossed one.
 | the REPL (`repl.w`) | 2,915,656 | 2,907,464 | 3,443,720 | 3,435,528 |
 | the compiler (`w.w`) | 3,342,256 | 3,334,068 | 3,928,280 | 3,920,096 |
 
+## Another target's code (C3d)
+
+The pass drops what nothing refers to. It cannot drop a function that
+kept code calls from a branch this target never takes: both arms of an
+`if` are compiled, whatever is known about the condition, and the call
+in the arm that never runs is a recorded site like any other. The
+stack-trace reader was the case that cost every Linux program: `st_init` and `st_func_entry` test at
+run time whether the mapped image is ELF or Mach-O, so the Mach-O
+reader (`st_init_macho`, `st_macho_func_entry`; 1.9 K of code on x64)
+was in every x86 and x64 image, which is never Mach-O.
+
+The reference is made unreachable by the module system instead of by
+the pass. `lib/stack_trace.w` imports `lib.__arch__.stack_trace_macho`
+at the place the reader was defined. On the Darwin targets
+(`arm64_darwin`, `arm64_ios`, `arm64_ios_sim`) that module is the
+reader, moved without a change (`lib/darwin/stack_trace_macho.w`). On
+every other target it is two stubs that read nothing
+(`lib/stack_trace_no_macho.w`): `st_init_macho` returns with the
+reader's state still "no image", `st_macho_func_entry` returns "no
+function". Nothing names a target or a function in the compiler.
+
+The same shape fits any code one target needs and the others only
+mention: put the two definitions in `lib/__arch__/<target>/` modules
+and let each target compile its own. The files `lib/stack_trace.w`
+imports are part of the `--safe` audited runtime, so each has a pin in
+`compiler/safe_runtime.w` and a line in `tools/wfmt_exclude.txt`.
+
+Hello world x64: the code segment ends 2,798 bytes earlier (40,866 to
+38,068: the reader, its two symbols, its line and frame records). The
+file stays 41,192 bytes, because the end of the code did not cross a
+page boundary; `tests/bench/map_ops.w` and the x64 REPL, which were
+closer to one, lose a page (107,080 to 102,984 and 3,435,528 to
+3,431,432). A program compiled with `--no-crash-handler` grows by 57
+bytes: the two new file names in the line table's file list.
+
+The crash report prints what it printed (`crash_default_test`,
+`crash_trace_test`, `stack_trace_test` and their x64 twins). The
+Darwin images still compile and carry the reader
+(`safe_darwin_runtime_compile_test`, `repl_darwin_compile_test`); this
+work ran no Mach-O binary, as it was done on Linux.
+
 ## Follow-ups
 
 In the order they would shrink a small program:
@@ -459,9 +501,6 @@ In the order they would shrink a small program:
   header, at the end of the segment.
 - **Descriptor blobs and imported objects** are gaps of the data
   segment and always kept.
-- **The Mach-O reader in a Linux image.** `st_init_macho` and
-  `st_macho_func_entry` are reached through a run-time test of the image
-  format; 1.9 K of code.
 - **Asm runtime stubs and import shims** are gaps and always kept.
 - arm64, Mach-O, PE and wasm record nothing. arm64 needs the `adrp`+`add`
   pair and `bl` as site kinds; wasm needs function indices rather than

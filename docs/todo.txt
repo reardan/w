@@ -341,6 +341,12 @@ current state:
 				of a laid-out image lists only what has an address in it
 				(no record, enum or namespace names); hello world x64
 				45 KB -> 41 KB (8 KB with --no-crash-handler)
+			another target's code (dead_functions.md, C3d): the Mach-O
+				half of the stack-trace reader is a per-target module
+				(lib/__arch__/<target>/stack_trace_macho.w: the reader on
+				the Darwin targets, two stubs elsewhere), so an ELF image
+				no longer carries it; 2.8 KB off the code segment of
+				every x64 program with the default crash report
 			core-dump processing (tools/wcore.w, ./wbuild wcore, issue
 				#378's tooling half): bin/wcore [--json] <core> [<binary>]
 				reads a Linux ET_CORE dump of a W x86/x86-64 binary (word

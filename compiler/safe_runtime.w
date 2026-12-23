@@ -95,7 +95,19 @@ char* safe_runtime_digest(char* path):
 	# instead of a 16-byte malloc: one allocation fewer, same bound, and
 	# the default crash report no longer keeps the allocator in an image
 	# that does not use it (docs/projects/dead_functions.md).
-	if (ends_with(path, c"/lib/stack_trace.w")): return c"544d8e8a0a5411b20245072eb35c3f23eece8c19774b6aefba6fbd8a04647654"
+	# The Mach-O reader (st_init_macho, st_macho_func_entry) moved, text
+	# unchanged, to lib/darwin/stack_trace_macho.w, which only the Darwin
+	# targets import; the other targets get two stubs that read nothing
+	# (lib/stack_trace_no_macho.w). Same reads and bounds on every target.
+	if (ends_with(path, c"/lib/stack_trace.w")): return c"f14a2c25b9e4413af1bbd8339aa8b2978eb33b380625967b461717facb01b60a"
+	if (ends_with(path, c"/lib/darwin/stack_trace_macho.w")): return c"c6c93b18afc6a3b7b0f8426c80c562203f3ba1ff2e62fa258ed8984814d1ea83"
+	if (ends_with(path, c"/lib/stack_trace_no_macho.w")): return c"84f56fd2d72c159fd77e4eb4bd391cfdd5361ac66e7a5cef97113c31f1294328"
+	if (ends_with(path, c"/lib/__arch__/arm64_darwin/stack_trace_macho.w")): return c"2f707d39d870af0a7e43d4a2e1f8321d12c147a58e5b07ff926780b675c4ffb5"
+	if (ends_with(path, c"/lib/__arch__/arm64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/wasm/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/win64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/x64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/x86/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
 	# The default crash report (W0.2), installed by the entry stub: one
 	# 17-page mmap kept for the process (handler buffers and the alternate
 	# signal stack), no malloc, and no entry point a program calls.
