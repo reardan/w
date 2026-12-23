@@ -14,16 +14,20 @@ subset got in the way. The language rules themselves are in
 | Content-Length framing | `lib/framing_scan.w`, `lib/framing_checked.w` | 163 + 179 | 0 | `lib/framing.w` (230 lines): the raw-pointer API its 7 importers call |
 | JSON | `structures/json_scan.w`, `structures/json_checked.w` | 229 + 205 | 0 | `structures/json.w` (716 lines): the value tree, the tree parser and the serializer |
 | Process arguments | `tests/safe_args_tool.w` (a checked command-line tool) over the audited `lib/safe_args.w` | 138 | 0 | nothing: `lib/safe_args.w` (36 lines) is audited runtime, pinned in `compiler/safe_runtime.w` |
+| DEFLATE decoding | `libs/extras/compress/inflate_scan.w`, `libs/extras/compress/inflate_checked.w` | 557 + 148 | 0 | `libs/extras/compress/inflate.w` (247 lines): the raw-pointer API and the output buffer it grows. The decoder itself is all in the checked source |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
-had 262 lines and `structures/json.w` 791.
+had 262 lines, `structures/json.w` 791 and
+`libs/extras/compress/inflate.w` 691.
 
-Both ports follow the same shape, described under "One source, two
+The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
 once, is compiled under `--safe` for checked programs, and is the same
-code the existing unchecked API runs. Neither existing module changed
-behaviour, and no existing test was changed except
-`lib/framing_test.w`, which gained one test.
+code the existing unchecked API runs. No existing module changed its
+API or its results. The existing tests were left alone except
+`lib/framing_test.w`, which gained one test, and
+`libs/standard/archive/zip_test.w` and `tar_test.w`, whose leak checks
+freed the constant-table caches `inflate.w` no longer has.
 
 ### Framing
 
@@ -91,6 +95,134 @@ strings and integer values: 1,245 comparisons.
 The fixture has two `unsafe:` blocks (the debug allocator's live count,
 entry 11) and the corpus two (its string literals, entry 6).
 
+### DEFLATE
+
+- `libs/extras/compress/inflate_scan.w` holds the whole RFC 1951
+  decoder: the bit reader, the canonical Huffman construction and
+  decode, the stored, fixed and dynamic blocks, and the match copy. It
+  is generic over four things and names no pointer type: the input
+  bytes, the output bytes, and two pointer-free records passed as type
+  parameters (`inflate_state*` or `refmut inflate_state*`), one holding
+  the position and limits, one the code tables as fixed arrays. The
+  decoder is resumable: `inflate_step` returns when the stream ends,
+  when an error is found, or when the caller's output buffer is full,
+  and the caller makes room and calls it again.
+- `libs/extras/compress/inflate.w` keeps `inflate`, `inflate_ex`,
+  `inflate_ex_limit`, `inflate_window`, its result type, its error
+  codes and strings, and the table accessors `deflate.w` uses. What is
+  left in it is the loop that grows a `string_builder` each time
+  `inflate_step` reports a full buffer.
+- `libs/extras/compress/inflate_checked.w` is the checked counterpart:
+  `inflate_bytes(ref byte[] input, int max_output)` returns an owned
+  `WByteString` with the error code and the input length consumed,
+  `inflate_bytes_window` decodes one piece of a stream against a preset
+  window, and `inflate_into` decodes into a `refmut byte[]` the caller
+  owns. Nothing of the decoder was left out of the checked subset.
+
+In the checked build every input byte read, every index into the code
+length, count and symbol tables, every byte a match copies from the
+window and every output write is bounds checked. In the unchecked
+build the tables are bounds checked too, because they are fixed arrays
+in a record, which W checks in every mode; before the port they were
+`malloc`ed `int*` blocks.
+
+Three things changed shape to fit the checked subset, and the
+unchecked decoder runs the new shape as well:
+
+- The constant tables of RFC 1951 (length and distance bases and extra
+  bits, the code length order) were parsed from string literals into
+  global caches. Checked code has neither (entries 5 and 6), so they
+  are computed: `inflate_length_base(symbol)` and its four siblings are
+  a few arithmetic lines each, compared with the RFC's tables by
+  `tests/safe_inflate_diff_test.w`.
+- The fixed block's Huffman tables were built once and cached in a
+  global. Its codes are now decoded by arithmetic on the 7, 8 or 9 bits
+  read (`inflate_fixed_literal`), and the same test decodes every
+  symbol both ways.
+- The output was a `string_builder` the decoder appended to and copied
+  matches inside. It is now a buffer the caller owns, which is what
+  lets one decoder serve a growing unchecked buffer and a fixed checked
+  window.
+
+**Error contract.** A malformed, truncated or oversized stream is
+reported as one of six codes (`inflate_bad_btype_error()` 1,
+`inflate_bad_stored_len_error()` 2, `inflate_bad_huffman_error()` 3,
+`inflate_bad_distance_error()` 4, `inflate_truncated_error()` 5,
+`inflate_too_large_error()` 6), the same code `inflate.w` reports for
+the same bytes, with no output and 0 bytes consumed. No input makes
+the checked decoder trap: every length, distance and table size the
+stream supplies is validated before it is used as an index, so a
+bounds trap would be a decoder bug, and the differential test below
+would not reach its last line. `max_output` bounds the output before
+it is produced; negative means unbounded.
+
+Tests under `--safe`: `safe_inflate_runtime_test` checks, compiles and
+runs `tests/safe_inflate_runtime_fixture.w` (267 lines) the same way as
+the framing fixture, and `safe_opt_diff_test` includes it. The fixture
+decodes a 37-stream corpus (`tests/safe_inflate_corpus.w`: the six
+streams of `tests/compress/deflate_corpus.txt`, 13 more well-formed
+ones covering stored, fixed, dynamic and multi-block streams, 13
+malformed ones and 5 pieces of longer streams), every prefix of the
+well-formed ones, every single-bit flip of the short ones, pieces
+against their windows, and three streams it builds itself that are 206
+to 207 kilobytes long with matches at distance 300 and 32,768, which
+cross the reader's window several times. `tests/safe_inflate_tool.w`
+(34 lines, no `unsafe:` block) is a checked filter from standard input
+to standard output.
+
+`tests/safe_inflate_diff_test.w` runs in default mode, for x86 and
+x64, and holds both decoders: for each input it requires the same
+error code, the same number of bytes consumed and the same output
+bytes. It covers the corpus at several output caps and into caller
+storage, every prefix and every single-bit flip of every corpus
+stream, the output of this package's `deflate()` at its three levels
+for four kinds of data and eight sizes up to 100,000 bytes with random
+corruptions, and pieces compressed against a window: 32,915
+comparisons, all equal. It also compiles the checked tool under
+`--safe` and pipes a megabyte through it.
+
+The fixture has two `unsafe:` blocks (the debug allocator's live
+count, entry 11) and the corpus five (its string literals, entry 6).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `inflate.w`, decoding 4,194,304 bytes of this
+repository's source text from three kinds of stream, and 1,048,576
+random bytes from stored blocks. Both write identical output.
+
+| Stream | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| zlib level 6, dynamic codes (1,430,021 bytes) | 1,055 M | 1,496 M | 1.42 | 1,177 M | 1,516 M | 1.29 |
+| zlib level 1 (1,705,762 bytes) | 1,258 M | 1,736 M | 1.38 | 1,399 M | 1,753 M | 1.25 |
+| fixed codes only (1,681,511 bytes) | 866 M | 1,339 M | 1.55 | 993 M | 1,343 M | 1.35 |
+| stored blocks (1,048,896 bytes) | 6.9 M | 102.9 M | 15.0 | 8.1 M | 107.1 M | 13.2 |
+
+Wall time on a shared machine, best of nine runs, gave the same
+picture: 0.111 s against 0.150 s for the first row on x64, 0.137 s
+against 0.189 s on x86.
+
+Where the cost is: a bounds-checked slice index is about 17 to 20
+instructions in today's code generator against 3 to 5 for a raw
+pointer index, and the decoder indexes once per input byte, once or
+twice per table step and twice per output byte. Appending the finished
+window to the owned result costs 27 instructions a byte
+(`byte_string_append`). Stored blocks show the worst case, because
+there the unchecked decoder does almost nothing per byte: about 7
+instructions a byte against about 98. The first version of the checked
+reader was 1.74 times the unchecked one on the first row; it pushed
+each output byte onto a `WBuffer` (69 instructions a push) and read
+the input slice once per bit. The sliding window and one input read
+per byte brought it to the numbers above.
+
+The unchecked decoder did not get slower from sharing its source. The
+benchmark `inflate_corpus` (`tests/bench/`) went from 2,983,984 to
+1,873,578 thousand instructions on x86 and from 2,415,666 to 1,666,283
+on x64, and `tests/bench/baseline.txt` carries the new rows. On the
+megabyte streams above it executes 6% (x64) to 16% (x86) fewer
+instructions than before on dynamic codes and 31% to 37% fewer on
+fixed codes. Stored blocks are the exception: about 1 instruction a
+byte more on x64 and 2 on x86, 6.9 M against 5.8 M and 8.1 M against
+6.0 M for the megabyte.
+
 ## How checked and unchecked code mix
 
 These are the rules as the compiler enforces them today, each confirmed
@@ -126,14 +258,14 @@ caller would become checked.
 
 ### One source, two instantiations
 
-The pattern both ports use, for a library that serves checked and
+The pattern the ports use, for a library that serves checked and
 unchecked programs:
 
 - The code that interprets untrusted bytes is written once, as generic
   functions over the byte sequence: `int frame_header_end[T](T bytes,
   int length, int start)`. It touches `bytes` only by indexing, masks
   each byte with `& 255` (a `byte` and a `char` are signed), and in
-  these two ports takes and returns scalars. It declares no raw pointer
+  the framing and JSON ports takes and returns scalars. It declares no raw pointer
   types, globals, named constants or string literals, because checked
   code has none of those (entries 1, 5 and 6).
 - The existing module instantiates it with `char*`. Nothing about that
@@ -143,6 +275,15 @@ unchecked programs:
   supplies checked storage and I/O. Under `--safe` each index is
   bounds-checked, so a parser bug that would read past the buffer traps
   instead (exit status 255 in the experiment that confirmed it).
+
+A decoder with state does not have to return scalars only. The DEFLATE
+port passes its state as one more type parameter: a record of integers
+and fixed arrays, which is `inflate_state*` in the unchecked
+instantiation and `refmut inflate_state*` in the checked one. The
+shared source reads and writes its fields without naming either type.
+The record must be pointer-free, and its tables must be fields of the
+record that owns them: a fixed-array field cannot be handed on to a
+generic helper in checked code (entry 23).
 
 What the pattern buys: the parsing logic exists once, the checked
 instantiation is the same text the unchecked API runs, and a
@@ -219,12 +360,12 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 5 | 483 | 0 | 0.0 |
-| Tests and fixtures | 25 | 2056 | 48 | 23.3 |
-| All | 30 | 2539 | 48 | 18.9 |
+| Libraries and tools | 7 | 900 | 0 | 0.0 |
+| Tests and fixtures | 28 | 2368 | 55 | 23.2 |
+| All | 35 | 3268 | 55 | 16.8 |
 
-29 build targets compile or check 54 roots under `--safe`. Not counted,
-because the checker trusts them: 58 audited runtime files and 2 attested
+30 build targets compile or check 62 roots under `--safe`. Not counted,
+because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
 `--files` adds a row per counted file with one target that checks it.
@@ -253,9 +394,10 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds five files: the
-framing and JSON scanners and their checked readers described above,
-and `lib/safe.w`. On the tree before this work the same report gave
+The row to move is "Libraries and tools". It holds seven files: the
+framing, JSON and DEFLATE sources and their checked readers described
+above, and `lib/safe.w`. With framing and JSON alone it was 5 files and
+483 code lines. On the tree before this work the same report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
 files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
 overall.
@@ -395,6 +537,77 @@ covers it.
     clean and fails only when compiled (`function 'safe_main' is
     declared but never defined`). Owner: new (tooling).
 
+20. **`check` probes a generic over a record with `int`.** Wanted:
+    `bin/wv2 check` clean on a shared source whose generics take a
+    record as a type parameter. `check` instantiates every generic that
+    nothing in the checked root uses with `int` for each type parameter,
+    and reports `member 'byte_pos' on non-struct type 'int'` (W0019) for
+    the body. A generic called only from
+    another generic's body counted as unused; that part is fixed
+    (`compiler/compiler.w` compiles the instantiated bodies before
+    probing the rest, `tests/check_generic_nested_fixture.w`). What
+    remains: `check` of a `*_scan.w` file on its own, and of any root
+    that imports one without instantiating all of its record generics.
+    Workaround: every such generic in a shared source is used by the
+    unchecked module, and a helper only the checked reader needs lives
+    in the checked module (`inflate_slide`). Owner: new (tooling; also
+    in `docs/projects/ai_tooling_next_steps.md`).
+21. **A field cannot be assigned from a call that borrows its record.**
+    Wanted: `s.final = inflate_bits(s, input, length, 1)`, and
+    `buffer_set[byte](out, last, cast(byte, buffer_get[byte](out, last)
+    | bit))`. `safe: conflicting access during call argument
+    evaluation` (W0413). The same diagnostic rejects a slice passed
+    with its own length, `fill(out, out.length)`. Workaround: bind the
+    call's result, or the length, to a local first. Owner: new (the
+    two accesses are sequential, not overlapping).
+22. **A view cannot be advanced.** Wanted: `rest = rest[written:]` in a
+    write loop, and a view of a stack buffer taken once outside a read
+    loop. `safe: references cannot be reassigned`; `safe: conflicting
+    access while a borrow is live` at the `foreign_read` that refills
+    the buffer. Workaround: keep an index and take the view again
+    inside the loop. Owner: #697 (checked iteration and cursors).
+23. **A record's array field is not a slice.** Wanted: pass `t.first`,
+    an `int[16]` field of a `refmut` record, to a generic helper that
+    indexes its parameter, as the unchecked instantiation does. `safe:
+    checked pointer/slice representation mismatch`. Workaround: the
+    helper takes the record and an offset, and the two Huffman tables
+    of a block share one record (`count[which * 16 + ...]`). Owner:
+    #697.
+24. **No bulk growth, and no mutable view, on an owned byte buffer.**
+    Extends entry 12. Wanted: decode into the spare capacity of the
+    result, or copy a match inside it. `WBuffer[byte]` grows by one
+    `buffer_push` (69 instructions on x64); `WByteString` grows by a
+    slice (`byte_string_append`, 27 instructions a byte) but has no
+    mutable view, so a match cannot read back what was appended.
+    Workaround: the checked reader decodes into a stack array that
+    holds 32,768 bytes of history and new bytes after them, appends
+    the new bytes each time it fills and slides the history down. The
+    array is 65,536 bytes for inputs up to 4,096 bytes and 262,144
+    above, because W zeroes a stack array on entry. Owner: #697.
+25. **Constant tables.** Extends entry 5. Wanted: the 29-entry and
+    30-entry tables of RFC 1951 and the fixed Huffman code as data.
+    Checked code has no globals, constants or literals to hold them.
+    Workaround: arithmetic (`inflate_length_base` and its siblings,
+    `inflate_fixed_literal`), which also turned out faster than the
+    cached tables. A table that is not a formula, such as CRC-32's,
+    has to be rebuilt by each caller. Owner: new.
+26. **`new` zeroes, and nothing else may allocate a record with
+    arrays.** Wanted: allocate the 304-word table record without
+    clearing it, since every decode fills what it reads.
+    `cast(inflate_tables*, malloc(...))` is warning W0415 in unchecked
+    code (the fixed-array fields' descriptors are left unset) and
+    unavailable in checked code; `new` clears the record, about 1,900
+    instructions for this one. Workaround: the unchecked decoder
+    allocates the tables only when a stream has a dynamic block
+    (`inflate_step` returns 2 to ask for them). Owner: new.
+27. **Bounds-checked indexing is expensive where it is the whole
+    loop.** No diagnostic. A checked slice index compiles to 17 to 20
+    instructions and a call on failure, so a copy loop is several times
+    its unchecked cost (the stored-block row of the DEFLATE cost table
+    above). Workaround: fewer indexes (one input read per byte, not per
+    bit) and bulk appends. Owner: new (code generation for checked
+    indexing; hoisting a range check out of a counted loop).
+
 ## Findings outside the checker
 
 - **`Content-Length` caps below 10.** The overflow guard in the
@@ -404,6 +617,15 @@ covers it.
   shared parser behave identically here (the port preserved it), and no
   caller sets a cap that small. Fixing it is a behaviour change and was
   left alone; the fixtures use caps of 11 and above.
+- **`inflate.w` keeps no process-lifetime caches.** Its five parsed
+  tables and two fixed Huffman tables were allocated on first use and
+  never freed; they are gone, so a leak check no longer has to release
+  them, and a first call from two threads no longer races to build
+  them.
+- **The `inflate_corpus` benchmark's C twin** (`tests/bench/c/
+  inflate_corpus.c`) is a port of the decoder as it was before this
+  work. It still decodes the same way (canonical codes, a bit at a
+  time), but it is no longer a line-for-line twin.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
@@ -416,8 +638,13 @@ covers it.
    stay free of checked types.
 2. Move the byte-reading logic into a `*_scan.w` file as generics over
    the sequence, with scalar results or an out-parameter that is a type
-   parameter of its own (entry 7). Rewire the existing module onto it
-   and run its existing tests unchanged.
+   parameter of its own (entry 7). State that outlives one call goes in
+   a pointer-free record passed as a type parameter, with any tables as
+   its fixed-array fields. Rewire the existing module onto it and run
+   its existing tests unchanged. Make sure the existing module uses
+   every generic that takes a record, or `check` of its importers
+   reports entry 20. Measure the existing module before and after: it
+   now runs the shared source.
 3. Write `*_checked.w` with checked storage over the same scanners.
 4. Add `tests/safe_<name>_runtime_fixture.w` (a `--safe` program whose
    exit status names the failed check) and

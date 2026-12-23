@@ -2197,8 +2197,14 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# deps/symbols/defhash share check_mode but never arm it): queue a
 	# synthetic [int] instantiation for every generic definition nothing
 	# instantiated, so the drain below type-checks its body too
-	# (grammar/generic.w, generic_check_instantiate_all).
+	# (grammar/generic.w, generic_check_instantiate_all). The bodies the
+	# files above instantiated compile first: a generic that only another
+	# generic's body calls is requested by that drain, and must count as
+	# used before the [int] probe picks its candidates.
 	if (analysis_errors > 0): return 1
+	if (generic_check_mode):
+		generic_finish_instantiations()
+		if (analysis_errors > 0): return 1
 	generic_check_instantiate_all()
 
 	# User generic instantiations drain first, outside the --bool-ops

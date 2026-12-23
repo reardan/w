@@ -1,10 +1,13 @@
 # bench inflate_corpus: libs/extras/compress/inflate.w over the DEFLATE
 # round-trip corpus (tests/compress/deflate_corpus.txt), decompressed
-# size times. Bit-at-a-time Huffman decoding through a context struct:
-# pointer-field traffic rather than scalar locals. The checksum folds
-# every decompressed byte and length. C twin: tests/bench/c/inflate_corpus.c,
-# a port of inflate.w. Run from the repository root (the corpus path is
-# relative).
+# size times. Bit-at-a-time Huffman decoding through a state record:
+# field traffic rather than scalar locals. The checksum folds every
+# decompressed byte and length. C twin: tests/bench/c/inflate_corpus.c,
+# a port of inflate.w as it was before its decoder moved to
+# inflate_scan.w (the same canonical-code decoding, with parsed constant
+# tables and a growing output where the W decoder now computes the
+# tables and fills a buffer its caller grows). Run from the repository
+# root (the corpus path is relative).
 # wbuild: target=bench_inflate_corpus tag=bench dep=wv2 data=tests/compress/deflate_corpus.txt
 # wbuild: step="bin/wv2 tests/bench/inflate_corpus.w -o bin/bench_inflate_corpus"
 # wbuild: step="bin/bench_inflate_corpus" expect_stdout="inflate_corpus size=6000 checksum=06fa0a40"

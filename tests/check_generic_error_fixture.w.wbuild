@@ -13,3 +13,5 @@
 # wbuild: step="test ! -s bin/check_generic_used.ndjson"
 # wbuild: step="bin/wv2 check --json --quiet structures/heap.w" stdout_file="bin/check_generic_heap.ndjson"
 # wbuild: step="test ! -s bin/check_generic_heap.ndjson"
+# wbuild: step="bin/wv2 check --json --quiet tests/check_generic_nested_fixture.w" stdout_file="bin/check_generic_nested.ndjson"
+# wbuild: step="test ! -s bin/check_generic_nested.ndjson"

@@ -2017,3 +2017,20 @@ receiver by pointer ('point* p')`. Found while probing for
 [bounded_generics.md](bounded_generics.md) (P7), which also records
 that `string + string`, `char* + char*` and `list < list` compile
 without a diagnostic and that printing the `string` sum crashes (P20).
+- **`check` reports a generic over a record as ill-typed.** Met while
+  porting `libs/extras/compress/inflate.w` (#933, A4a). `bin/wv2 check`
+  instantiates every generic nothing uses with `int` for each type
+  parameter, so `void f[S](S s): s.length = 0` in a file checked on its
+  own reports `member 'length' on non-struct type 'int'` (W0019). One
+  cause is fixed: a
+  generic called only from another generic's body used to count as
+  unused, because the probe ran before the bodies of the instantiated
+  generics were compiled (`compiler/compiler.w`,
+  `tests/check_generic_nested_fixture.w`). Still open: `check` of a
+  library of such generics on its own
+  (`bin/wv2 check libs/extras/compress/inflate_scan.w`), and of any
+  program that imports one and does not call all of them. Direction:
+  skip the probe for a definition whose body reads a member of a value
+  of a bare type parameter (the way a borrowed bare parameter is
+  skipped already, `generic_check_needs_record`), or report the probe's
+  failure as a note that names the probe.
