@@ -2564,11 +2564,13 @@ int rl_declare_pending(int t, char* name, int type):
 # them in their homes, and fetch them back afterwards.
 void regalloc_call_spill():
 	if (rl_sym == 0): return;
+	if (call_noreturn_cold): return;
 	for i in range(rl_sym.length):
 		if (rl_entry_live(i) && (rl_kind[i] != 'H')): mov_ebp_disp_reg(rl_reg[i], rl_home_disp(i))
 
 void regalloc_call_reload():
 	if (rl_sym == 0): return;
+	if (call_noreturn_cold): return;
 	for i in range(rl_sym.length):
 		if (rl_entry_live(i)): mov_reg_ebp_disp(rl_reg[i], rl_home_disp(i))
 	ivopt_call_reload()

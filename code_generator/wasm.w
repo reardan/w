@@ -440,9 +440,18 @@ void wasm_be_pop(int n):
 
 ########################### accumulator operations ############################
 
+# The constant note (K3): $ax holds wasm_const_note_value while codepos
+# is still wasm_const_note_end, which is all a division's divisor check
+# reads (code_generator/x86.w, div_const_known). Every write of $ax
+# emits bytes, so the note goes stale by itself.
+int wasm_const_note_end
+int wasm_const_note_value
+
 void wasm_mov_eax_int(int v):
 	wasm_i32_const(v)
 	wasm_set_ax()
+	wasm_const_note_end = codepos
+	wasm_const_note_value = v
 
 void wasm_mov_eax_ebx():
 	wasm_get_bx()
@@ -479,6 +488,28 @@ void wasm_pop_op_ax(int opcode):
 	wasm_reg_get(3)
 	wasm_get_ax()
 	wasm_op(opcode)
+	wasm_set_ax()
+
+# Signed division whose divisor may be -1 (K3): i32.div_s traps on
+# INT_MIN / -1, where W defines the wrapped quotient INT_MIN, so
+# $ax = ($ax == -1) ? 0 - $cx : $cx / $ax. The then arm is the one
+# place the policy lives on wasm, as div_minus_one_x86 is on x86.
+void wasm_idiv_guarded():
+	wasm_pop_ecx()
+	wasm_cand_drop_all()
+	wasm_get_ax()
+	wasm_i32_const(0 - 1)
+	wasm_op(0x46)   # i32.eq
+	wasm_op(0x04)   # if (result i32)
+	wasm_op(0x7f)
+	wasm_i32_const(0)
+	wasm_reg_get(3)
+	wasm_op(0x6b)   # i32.sub
+	wasm_op(0x05)   # else
+	wasm_reg_get(3)
+	wasm_get_ax()
+	wasm_op(0x6d)   # i32.div_s
+	wasm_op(0x0b)   # end
 	wasm_set_ax()
 
 void wasm_add_ebx_int(int v):

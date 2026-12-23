@@ -1,9 +1,9 @@
 /*
 Crash-report fixture (lib/crash.w, issue #378): an integer division by
-zero (SIGFPE). The divisor comes from argc so the division cannot be
-folded away at compile time. The hand-written crash_trace_test target
-in build.base.json runs the binary with expect_fail and asserts the
-stderr report names crash_divide and main.
+zero (SIGFPE), its divisor from argc so no fold sees it. The
+crash_trace_test targets build it with --div-check=off, since the default
+check stops in __w_div_trap before the hardware faults
+(tests/div_trap_fixture.w), and assert the report names crash_divide and main.
 */
 import lib.lib
 import lib.crash

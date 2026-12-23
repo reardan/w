@@ -44,6 +44,7 @@ void analysis_capture(analysis_state* state):
 	state.defer_function_body_pending = defer_function_body_pending
 	state.target_isa = target_isa
 	state.bounds_mode = bounds_mode
+	state.div_check_mode = div_check_mode
 	state.in_generator_body = in_generator_body
 	state.in_gpu_for_body = in_gpu_for_body
 	state.device_symbol_base = device_symbol_base
@@ -114,6 +115,7 @@ void analysis_restore(analysis_state* state):
 	defer_function_body_pending = state.defer_function_body_pending
 	target_isa = state.target_isa
 	bounds_mode = state.bounds_mode
+	div_check_mode = state.div_check_mode
 	in_generator_body = state.in_generator_body
 	in_gpu_for_body = state.in_gpu_for_body
 	device_symbol_base = state.device_symbol_base

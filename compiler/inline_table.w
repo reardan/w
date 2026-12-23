@@ -501,6 +501,15 @@ void inline_note_call(char* name):
 	if (function_is_noreturn(name)): inline_noreturn_calls = inline_noreturn_calls + 1
 
 
+# The bytes start..codepos just emitted are a check's guard and trap
+# path (the division check, K3: code_generator/x86.w), not the body's
+# own code. The byte budget measures the body alone, as it does past a
+# register entry stub (compiler/regalloc_scan.w), so a small body that
+# divides inlines exactly where it did before the check existed.
+void inline_exclude_bytes(int start):
+	if (inline_capture_active): inline_capture_codepos = inline_capture_codepos + (codepos - start)
+
+
 # A copy of the source bytes offset..end of the file being compiled,
 # with a newline appended; compiler/regalloc_scan.w owns the file image
 # it reads from. Returns the length, 0 when the bytes are not at hand.

@@ -4026,11 +4026,88 @@ void alu_imul():
 		emit(3, c"\x0f\xaf\xc3")
 
 
+######################## integer division checks (K3) #########################
+# --div-check=on (the default; docs/projects/division_check.md) gives
+# integer division one behaviour on every target. A division's divisor is
+# in the accumulator when its emitter runs, and the emitter asks div_guard
+# what it must guard:
+#   bit 0  a zero divisor: branch around a call of the noreturn runtime
+#          helper __w_div_trap (structures/w_list.w), which prints
+#          'division by zero' and a stack trace and exits 1, where the
+#          hardware would raise SIGFPE (x86, x64), yield 0 (arm64) or
+#          trap without a message (wasm);
+#   bit 1  the divisor -1 of a signed division: the quotient is the
+#          wrapped negation of the dividend and the remainder 0, where
+#          idiv faults on INT_MIN / -1 (x86, x64) and i32.div_s traps
+#          (wasm). arm64's sdiv already computes exactly that, so the bit
+#          is never set there.
+# A divisor the instruction just emitted materialized as a constant needs
+# no check it cannot fail: a constant other than 0 and -1 returns 0, and
+# the emitters then produce the bytes they produced before the unit. So
+# does --div-check=off, and so does gpu code (grammar/kernel_decl.w).
+void div_trap_call();   /* grammar/postfix_expr.w */
+void inline_exclude_bytes(int start);   /* compiler/inline_table.w */
+
+# 1 when the constant divisor's value is known, in div_const_value.
+int div_const_value
+int div_const_known():
+	if (target_isa == 2):
+		if ((wasm_const_note_end == 0) || (wasm_const_note_end != codepos)): return 0
+		div_const_value = wasm_const_note_value
+		return 1
+	if ((imm_note_end != 0) && (imm_note_end == codepos)):
+		div_const_value = imm_note_value
+		return 1
+	# 'mov rax,imm64' (x64) holds a value outside int32: neither 0 nor -1
+	if ((target_isa == 0) && (wimm_note_end != 0) && (wimm_note_end == codepos)):
+		div_const_value = 2
+		return 1
+	return 0
+
+int div_guard(int is_signed):
+	if ((div_check_mode == 0) || (target_isa == 3)): return 0
+	int guard = 1
+	if (is_signed && (target_isa != 1)): guard = 3
+	if (div_const_known()):
+		if (div_const_value == 0): return 1
+		if (div_const_value != 0 - 1): return 0
+		return guard & 2
+	return guard
+
+# The zero check: the divisor is in the accumulator and stays there.
+# Reached only on the trap path, the call's register and stack state
+# is disposable, like the bounds trap's (grammar/postfix_expr.w).
+void div_zero_check():
+	int start = codepos
+	int h_nonzero = be_ctrl_block()
+	be_br_nonzero(h_nonzero)
+	div_trap_call()
+	be_ctrl_end(h_nonzero)
+	inline_exclude_bytes(start)
+
+# A signed division on the x86 family whose divisor, in ebx, is -1 at
+# run time, the dividend in eax: 'neg eax ; neg ebx' turns it into the
+# division of the negated dividend by 1, which idiv cannot fault on, so
+# INT_MIN / -1 is the wrapped INT_MIN and INT_MIN % -1 is 0. This arm is
+# the one place the INT_MIN / -1 policy lives: under --overflow=trap
+# (K2) it becomes 'cmp eax,INT_MIN' and a trap call instead.
+void div_minus_one_x86():
+	emit_x64_opcode()
+	emit(2, c"\xf7\xd8")
+	emit_x64_opcode()
+	emit(2, c"\xf7\xdb")
+
+
 /* mov %eax,%ebx ; pop %eax ; cdq/cqo ; idiv %ebx (quotient in eax) */
 void alu_idiv():
 	if (target_isa == 3): ptx_alu_pop(c"div.s64")
-	elif (target_isa == 2): wasm_pop_op_ax(0x6d)
+	elif (target_isa == 2):
+		int guard = div_guard(1)
+		if (guard & 1): div_zero_check()
+		if (guard & 2): wasm_idiv_guarded()
+		else: wasm_pop_op_ax(0x6d)
 	elif (target_isa == 1):
+		if (div_guard(1)): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
 		a64(op(0x9a, 0xc00d20))   # sdiv x0,x9,x0
 	else: alu_idiv_x86(0)
@@ -4043,12 +4120,24 @@ void alu_idiv_x86(int remainder):
 	int op = '/'
 	if (remainder): op = '%'
 	if (k64_fold_pushed(op)): return
+	int guard = div_guard(1)
+	if (guard & 1): div_zero_check()
 	# cdq/cqo and idiv write edx: a park there goes to the stack first (A3)
 	ers_hazard_regs(4)
 	rl_hazard_begin(4)
 	emit_x64_opcode()
 	emit(2, c"\x89\xc3")
 	ers_pop_eax()
+	if (guard & 2):
+		# cmp ebx,-1 ; jne idiv ; <the -1 arm>
+		int guard_start = codepos
+		emit_x64_opcode()
+		emit(4, c"\x83\xfb\xff\x75")
+		int not_minus_one = codepos
+		emit_int8(0)
+		div_minus_one_x86()
+		code[not_minus_one] = codepos - not_minus_one - 1
+		inline_exclude_bytes(guard_start)
 	emit_x64_opcode()
 	emit(1, c"\x99")
 	emit_x64_opcode()
@@ -4062,8 +4151,12 @@ void alu_idiv_x86(int remainder):
 /* idiv, then mov %edx,%eax to keep the remainder */
 void alu_imod():
 	if (target_isa == 3): ptx_alu_pop(c"rem.s64")
-	elif (target_isa == 2): wasm_pop_op_ax(0x6f)
+	elif (target_isa == 2):
+		# i32.rem_s of INT_MIN by -1 is 0 already: only the zero check
+		if (div_guard(1) & 1): div_zero_check()
+		wasm_pop_op_ax(0x6f)
 	elif (target_isa == 1):
+		if (div_guard(1)): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
 		a64(op(0x9a, 0xc00d2a))   # sdiv x10,x9,x0
 		a64(op(0x9b, 0x00a540))   # msub x0,x10,x0,x9  (x0 = x9 - x10*x0)
@@ -4075,14 +4168,18 @@ void alu_imod():
    (grammar/binary_op.w, unsigned_word_operand) */
 void alu_udiv():
 	if (target_isa == 3): ptx_alu_pop(c"div.u64")
-	elif (target_isa == 2): wasm_pop_op_ax(0x6e)   # i32.div_u
+	elif (target_isa == 2):
+		if (div_guard(0)): div_zero_check()
+		wasm_pop_op_ax(0x6e)   # i32.div_u
 	elif (target_isa == 1):
+		if (div_guard(0)): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
 		a64(op(0x9a, 0xc00920))   # udiv x0,x9,x0
 	else: alu_udiv_x86(0)
 
 
 void alu_udiv_x86(int remainder):
+	if (div_guard(0)): div_zero_check()
 	ers_hazard_regs(4)
 	rl_hazard_begin(4)
 	emit_x64_opcode()
@@ -4101,8 +4198,11 @@ void alu_udiv_x86(int remainder):
 /* div, then mov %edx,%eax to keep the unsigned remainder */
 void alu_umod():
 	if (target_isa == 3): ptx_alu_pop(c"rem.u64")
-	elif (target_isa == 2): wasm_pop_op_ax(0x70)   # i32.rem_u
+	elif (target_isa == 2):
+		if (div_guard(0)): div_zero_check()
+		wasm_pop_op_ax(0x70)   # i32.rem_u
 	elif (target_isa == 1):
+		if (div_guard(0)): div_zero_check()
 		a64(op(0xf8, 0x408789))   # ldr x9,[x28],#8   (pop left operand)
 		a64(op(0x9a, 0xc0092a))   # udiv x10,x9,x0
 		a64(op(0x9b, 0x00a540))   # msub x0,x10,x0,x9  (x0 = x9 - x10*x0)

@@ -52,6 +52,28 @@ void bounds_trap_call(char* helper_name):
 	call_symbol(t, helper_name)
 
 
+# The division check's trap path (K3, code_generator/x86.w's
+# div_zero_check): call the noreturn __w_div_trap(), found and declared
+# like the bounds helpers above. The inline table counts the call
+# instruction as one that never returns, so a body whose only call is
+# this trap keeps its call-free fast path and can still be inlined
+# (compiler/inline_table.w, inline_body_end).
+void div_trap_call():
+	char* helper_name = c"__w_div_trap"
+	int t = sym_lookup(helper_name)
+	# --freestanding (x64 objects only): the same ud2 as a failed
+	# bounds check, unless the object defined the helper above
+	if (freestanding_mode && (t < 0)):
+		emit(2, c"\x0f\x0b")
+		return;
+	if (t < 0): t = sym_declare_global(helper_name, 4, 2)
+	int calls = inline_real_calls
+	call_noreturn_cold = 1
+	call_symbol(t, helper_name)
+	call_noreturn_cold = 0
+	inline_noreturn_calls = inline_noreturn_calls + inline_real_calls - calls
+
+
 void buffer_bounds_check():
 	if (bounds_mode == 0): return;
 	# eax = index, stack top = the buffer descriptor. Load the length

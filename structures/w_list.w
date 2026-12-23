@@ -74,6 +74,18 @@ void __w_bounds_trap(int index, int length):
 	__w_list_index_trap(c"index out of range", index, length)
 
 
+# Compiler-emitted division checks (--div-check=on, the default;
+# docs/projects/division_check.md): an integer '/' or '%' whose divisor
+# is zero calls this instead of dividing, so the failure is one message
+# and one exit status on every target, where the hardware would raise
+# SIGFPE (x86, x64), yield 0 (arm64) or trap without a message (wasm).
+# Never returns.
+void __w_div_trap():
+	__w_trap_cstr(c"division by zero\n")
+	print_stack_trace()
+	exit(1)
+
+
 # new type[count] with a negative or implausibly large element count
 # (grammar/unary_expression.w). Never returns.
 void __w_alloc_trap(int length, int limit):

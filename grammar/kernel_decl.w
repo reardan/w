@@ -43,6 +43,7 @@ int device_saved_break_in_switch
 int device_saved_bounds
 int device_saved_num_args
 int device_saved_function_symbol
+int device_saved_div_check
 int device_saved_symbol_base
 
 
@@ -52,6 +53,7 @@ void device_mode_enter():
 	device_saved_switch_depth = switch_depth
 	device_saved_break_in_switch = break_in_switch
 	device_saved_bounds = bounds_mode
+	device_saved_div_check = div_check_mode
 	device_saved_num_args = number_of_args
 	device_saved_function_symbol = current_function_symbol
 	device_saved_symbol_base = device_symbol_base
@@ -60,6 +62,7 @@ void device_mode_enter():
 	switch_depth = 0
 	break_in_switch = 0
 	bounds_mode = 0
+	div_check_mode = 0
 	number_of_args = 0
 	device_symbol_base = table_pos
 	target_isa = 3
@@ -72,6 +75,7 @@ void device_mode_exit():
 	switch_depth = device_saved_switch_depth
 	break_in_switch = device_saved_break_in_switch
 	bounds_mode = device_saved_bounds
+	div_check_mode = device_saved_div_check
 	number_of_args = device_saved_num_args
 	current_function_symbol = device_saved_function_symbol
 	device_symbol_base = device_saved_symbol_base

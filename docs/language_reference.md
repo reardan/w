@@ -124,8 +124,8 @@ at runtime.
 | `+ - *` on `int`/`uint` | Two's complement, wrapping at the **word** width. No trap. `2147483647 + 1` (at runtime) is -2147483648 on x86 and 2147483648 on x64/arm64. |
 | Sub-word operands (`char`, `int8`..`int32`, `uint8`..`uint32` narrower than the word) | Loaded and widened to the word (sign- or zero-extended by type), computed in the word, and **truncated on store**. On x64, `int32 x = 2147483647` gives `x + 1 == 2147483648`, but `x = x + 1` stores -2147483648. |
 | `/`, `%` | Truncate toward zero; the remainder takes the dividend's sign (`-7 / 2 == -3`, `-7 % 2 == -1`, `7 % -2 == 1`). Unsigned when either operand is an unsigned word type. |
-| Division by zero | x86 and x64: the process dies with SIGFPE (exit 136, no message). arm64: `a / 0 == 0` and `a % 0 == a`. Constant expressions: compile error. |
-| `INT_MIN / -1` | x86 and x64: SIGFPE. arm64: INT_MIN, and `INT_MIN % -1 == 0`. |
+| Division by zero | The same on every target: the program prints `division by zero` and a stack trace on stderr and exits with status 1, like a failed bounds check. The check is compiled in by `--div-check=on`, the default, before every integer `/`, `%`, `/=` and `%=`, signed or unsigned, whose divisor is not a non-zero constant ([division_check.md](projects/division_check.md)). Constant expressions: compile error. With `--div-check=off` the hardware decides: x86 and x64 die with SIGFPE (exit 136, no message), arm64 gives `a / 0 == 0` and `a % 0 == a`, and wasm traps in the host. |
+| `INT_MIN / -1` | The same on every target: the quotient wraps to `INT_MIN` and `INT_MIN % -1 == 0`, as `0 - INT_MIN` wraps. `INT_MIN` is the word's most negative value; a narrower operand is widened first, so on x64 an `int32` holding -2³¹ divided by -1 is 2147483648 in the word and -2³¹ again once stored. With `--div-check=off`: x86 and x64 die with SIGFPE, arm64 wraps, and wasm traps on the quotient. |
 | `>>` | Arithmetic (sign-filling) on signed operands, logical when the left operand is an unsigned word type. |
 | Shift count ≥ width or negative | The hardware masks the count: x86 uses `count & 31`, so `1 << 40 == 256`; x64 and arm64 use `count & 63`. Constant expressions reject counts outside 0..31. |
 | Signed/unsigned mixing | An operation is unsigned when either operand is `uint`, or `uint32`/`uint64` where that is the word size. Narrower unsigned types do not make it unsigned. So `uint32 a = 1; a > -1` is **false on x86 and true on x64**. Full rules: [unsigned operations](projects/type_system_p0.md#unsigned-operations). |
@@ -152,7 +152,9 @@ constants. Comparisons and `&&`/`||` are **not** accepted
 folded in **signed 32-bit** arithmetic on every target, and these are
 compile errors: overflow (`constant expression overflows 32 bits`),
 division by zero, and a shift count outside 0..31. The same expression
-inside a function body is computed at runtime and is not checked.
+inside a function body is computed at runtime and is not checked at
+compile time: `x / 0` there compiles and stops in the division check
+when it runs.
 
 ## Declarations
 
@@ -244,6 +246,7 @@ the function exits, not where the `defer` is written
 | **Fixed arrays inside structs** | A `T[N]` field is a *storage object*, not a C array: a two-word descriptor (`data`, `length`) sits **before** the payload, so `struct arr3: int64[3] a` has `sizeof` 40 on x64 with `a[0]` at offset 16, and 24 on x86. The layout is not C-compatible, and the descriptor must be initialized: `new T`, `T(...)` and declared locals do it, but a struct obtained from `malloc` (or from C) has garbage descriptors (`cast(T*, malloc(n))` warns). For C interop use separate scalar fields, a pointer field, or `c_import`, which lays imported C arrays out inline. Unions and sum-type variants cannot hold fixed arrays (`fixed array fields are not implemented in unions`), even wrapped in a struct, because another member would overwrite the descriptor. See [arrays_slices_strings.md](projects/arrays_slices_strings.md#core-design-descriptors-not-naked-pointers). |
 | `void*` → `T*` | Requires `cast(T*, raw)` (`[void-pointer-conversion]`). **(#532)** |
 | Bounds checks | `--bounds=on` (the default) checks indexing of fixed arrays `T[N]` and slices `T[]` (including `int[] s = new int[n]`), and traps with a stack trace. Indexing a raw `T*` is never checked, even when it holds a `new T[n]` result. `--bounds=off` removes the checks ([arrays_slices_strings.md](projects/arrays_slices_strings.md)). |
+| Division checks | `--div-check=on` (the default) checks the divisor of every integer `/` and `%`: zero traps with `division by zero` and a stack trace, and a signed division by -1 yields the wrapped negation instead of faulting on `INT_MIN`. A divisor that is a constant other than 0 and -1 is not checked. `--div-check=off` removes the checks from the whole program, the runtime included, and gives the per-target behaviour in the [arithmetic table](#arithmetic) ([division_check.md](projects/division_check.md)). |
 | Null | There is no null keyword; `0` is the null pointer. Dereferencing it is not checked (Linux delivers SIGSEGV). |
 
 ## Statements
@@ -341,10 +344,20 @@ run to run.
 
 These are **defined** by this reference, so they are not undefined:
 signed wrap-around at the word width (hash functions rely on it); the
-narrowing store; the hardware shift-count masking above; and integer
-division by zero and `INT_MIN / -1`, which follow the table above for
-each target (a SIGFPE trap on the x86 family). The last two differ by
-target, so portable code must avoid them.
+narrowing store; the hardware shift-count masking above; and, under the
+default `--div-check=on`, integer division by zero (a trap with a
+message and exit status 1 on every target) and `INT_MIN / -1` (the
+wrapped `INT_MIN`, remainder 0, on every target).
+
+Code compiled without the division check keeps the hardware's result
+for those two cases, which differs by target as the arithmetic table
+says (SIGFPE on x86 and x64; 0, and `a % 0 == a`, on arm64; a host trap
+on wasm), so portable code must not rely on it there. That is a program
+built with `--div-check=off`, an entry compiled inside a REPL or
+debugger session (a fault there is caught and the entry rolled back),
+and GPU kernel code. A `--freestanding` object keeps the check but has
+no runtime to print the message: a zero divisor stops on `ud2` unless
+the object defines `__w_div_trap()` above the code that divides.
 
 ## Reserved identifiers and prelude names
 

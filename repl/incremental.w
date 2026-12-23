@@ -63,6 +63,7 @@ char* incremental_options_key():
 	incremental_option(key, target_os)
 	incremental_option(key, data_split)
 	incremental_option(key, bounds_mode)
+	incremental_option(key, div_check_mode)
 	incremental_option(key, strict_mode)
 	incremental_option(key, safe_mode)
 	incremental_option(key, check_bool_ops_mode)

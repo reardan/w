@@ -19,6 +19,9 @@ int statement_line_tab
 int line_number
 int column_number
 int bounds_mode
+# --div-check=on|off (K3, docs/projects/division_check.md): 1 when integer
+# '/' and '%' check their divisor (code_generator/x86.w, div_guard)
+int div_check_mode
 
 # Namespaces (compiler/namespace.w, docs/projects/namespaces.md): the
 # number of declared namespaces (0 in every program without one, which
@@ -94,6 +97,11 @@ int inline_depth
 int inline_capture_active
 int inline_real_calls
 int inline_noreturn_calls
+# Set around a call that never returns and is reached only on a trap
+# path (the division check's __w_div_trap, K3): the loop-owned registers
+# need neither their homes written before it nor a reload after it, so
+# regalloc_call_spill / _reload (compiler/regalloc_scan.w) emit nothing.
+int call_noreturn_cold
 int inline_loop_count
 int inline_hazard_count
 # Sequences that write ecx/edx on x86 (code_generator/x86.w, the shift,

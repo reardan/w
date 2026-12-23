@@ -80,6 +80,7 @@ struct analysis_state:
 	int defer_function_body_pending
 	int target_isa
 	int bounds_mode
+	int div_check_mode
 	int in_generator_body
 	int in_gpu_for_body
 	int device_symbol_base
