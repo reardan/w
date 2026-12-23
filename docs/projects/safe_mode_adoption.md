@@ -17,11 +17,13 @@ subset got in the way. The language rules themselves are in
 | DEFLATE decoding | `libs/extras/compress/inflate_scan.w`, `libs/extras/compress/inflate_checked.w` | 557 + 148 | 0 | `libs/extras/compress/inflate.w` (247 lines): the raw-pointer API and the output buffer it grows. The decoder itself is all in the checked source |
 | zlib container, CRC-32, Adler-32 | `libs/extras/compress/zlib_scan.w`, `zlib_checked.w`, `crc32_scan.w`, `adler32_scan.w` | 39 + 40 + 46 + 20 | 0 | `zlib.w` (141 lines): the raw-pointer API and the compressor. `crc32.w` (88) and `adler32.w` (37): the raw-pointer API and the cached CRC table |
 | PNG decoding | `graphics/image/png_scan.w`, `graphics/image/png_checked.w`, `graphics/image/image_codes.w` | 463 + 164 + 29 | 0 | `graphics/image/png.w` (150 lines): the raw-pointer API, its storage, and the PNG writer. The decoder itself is all in the checked source |
+| JPEG decoding | `graphics/image/jpeg_scan.w`, `graphics/image/jpeg_checked.w` | 683 + 107 | 0 | `graphics/image/jpeg.w` (70 lines): the raw-pointer API, its storage, the `fcos` computation of the inverse DCT's basis (entry 30), and `jpeg_decode_oriented_n`, whose rotation is `image.w`'s. The decoder itself, floating point included, is all in the checked source |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
 had 262 lines, `structures/json.w` 791,
 `libs/extras/compress/inflate.w` 691, `graphics/image/png.w` 372,
-`zlib.w` 142, `crc32.w` 98 and `adler32.w` 38.
+`zlib.w` 142, `crc32.w` 98, `adler32.w` 38 and
+`graphics/image/jpeg.w` 523.
 
 The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
@@ -325,8 +327,9 @@ the same filter over `png.w`, one decode each, identical output:
 
 That is a larger ratio than DEFLATE's, for two reasons. The work per
 byte is all indexing: the two largest compress about 60 to 1, so
-inflating them is match copying, and after it come the Adler-32 loop, the filter and
-the conversion, each a pass over every byte at entry 27's cost. And
+inflating them is match copying, and after it come the Adler-32 loop,
+the filter and the conversion, each a pass over every byte at entry
+27's cost. And
 the checked reader copies where the unchecked one works in place: it
 reconstructs each scanline into one of two scanline buffers, because
 the inflated bytes are an owned byte string with no mutable view, and
@@ -344,6 +347,162 @@ build of today costs what the unchecked build cost before. `crc32.w`
 and `adler32.w` moved to the shared loops without loss: 8 MiB through
 both went from 329 M to 313 M instructions on x64 and from 430 M to
 397 M on x86.
+
+### JPEG
+
+- `graphics/image/jpeg_scan.w` holds the baseline JPEG decoder: the
+  caller's limits, the marker and segment walk, the quantisation and
+  Huffman tables, the frame and scan headers with every check on
+  component ids, sampling factors and table selectors, the entropy
+  decoder with restart intervals, the inverse DCT, the conversion to
+  RGBA with nearest-neighbor chroma, and the EXIF orientation lookup.
+  Everything a decode keeps is in `jpeg_state`, a pointer-free record
+  passed as a type parameter: the Huffman tables are `int[136] counts`
+  and `byte[2048] symbols` for the eight table slots, the quantisation
+  tables `int[256]`, the inverse DCT's basis `float32[64]`, and the
+  blocks of the current MCU `byte[3072]`. The old decoder allocated
+  each of these with `malloc` per decode and indexed them unchecked;
+  they are bounds checked in both builds now. Storage stays with the
+  caller: `jpeg_read_headers` stops at the scan, the caller allocates
+  the pixels, and `jpeg_mcu_row` decodes one row of MCUs into them.
+- `graphics/image/jpeg.w` keeps `jpeg_decode_n`,
+  `jpeg_decode_orientation` and `jpeg_decode_oriented_n` with their
+  results. `jpeg_decode_n` is now the storage around the shared
+  decoder, and the one function that computes the basis with `fcos`.
+- `graphics/image/jpeg_checked.w` is the checked counterpart:
+  `jpeg_decode_bytes(ref byte[] data, int max_input_bytes, int
+  max_width, int max_height, int max_rgba_bytes)` and
+  `jpeg_decode_default` return an owned `jpeg_decoded` with the error
+  code, the size, and the pixels as an owned `WByteString`;
+  `jpeg_orientation_of(ref byte[] data)` is the checked
+  `jpeg_decode_orientation`.
+
+The floating-point parts did not fight the checker. `float32` locals,
+record fields, fixed arrays, literals, casts and arithmetic all compile
+under `--safe`, so the inverse DCT and the color conversion are in the
+shared source and checked like the rest. Two things stayed outside:
+
+- **The cosines.** `lib/fmath.w` does not compile under `--safe` (entry
+  30), so the checked reader cannot call `fcos`. `jpeg_scan.w` carries
+  the 64 basis values as literals (`jpeg_basis_value`), the values
+  `jpeg.w`'s computation gives on x64, and `jpeg.w` keeps computing
+  them.
+- **Rotation.** `jpeg_decode_oriented_n` rotates through
+  `rgba_image_apply_orientation` of `graphics/image/image.w`, which is
+  raw-pointer code over `rgba_image` shared with the other decoders. A
+  checked caller gets the orientation number and the upright pixels.
+
+**Error contract.** A malformed, truncated, oversized or unsupported
+file is reported as one of the six `image_*_error()` codes, the same
+code `jpeg.w` reports for the same bytes, with width 0, height 0 and
+no pixels. No input makes the checked decoder trap. The four limits
+fail a file before anything of that size is allocated. A JPEG has no
+checksum, so a damaged file can decode; the two decoders then produce
+the same image.
+
+**Pixel contract.** On one target, the checked reader's pixels are
+byte for byte those of the same decoder instantiated with raw pointers
+and given the same basis; the differential test holds that
+instantiation. On x64 that is `jpeg_decode_n` exactly, because its
+computed basis is the table (the test compares all 64 bit patterns).
+On x86 it is not: x87 arithmetic gives 27 of the 64 cosines a few parts
+in a million away from the x64 values, so `jpeg_decode_n`'s pixels on
+x86 differ from the checked reader's where a sample rounds the other
+way. Over everything the differential test decodes, damaged files
+included, the largest difference is 2 per sample; the test fails above
+3. This is not new with the port: `jpeg.w`'s x86 and x64 builds
+already produced different pixels for the same file (findings below),
+and its own golden test allows 2.
+
+Tests under `--safe`: `safe_jpeg_runtime_test` checks, compiles and
+runs `tests/safe_jpeg_runtime_fixture.w` (344 lines) the same way as
+the framing fixture, and `safe_opt_diff_test` includes it. The fixture
+decodes a 128-file corpus (`tests/safe_jpeg_corpus.w`) and compares
+error, size, orientation and every sample (within 2) with the corpus
+entry: the six seed files of `tools/fuzz/seeds/jpeg/`, of which the
+progressive one must fail as unsupported, 42 more that decode (gray,
+4:4:4, 4:2:2 and 4:2:0 at sizes around the MCU edges, default and
+optimized Huffman tables, restart intervals, RGB and Adobe-marked
+files, the eight EXIF orientations and both byte orders, malformed
+EXIF segments that must read as upright, and files with segments
+added), and 80 broken in one named way each
+(36 bad format, 13 truncated, 4 over a limit, 19 unsupported, 8 bad
+entropy-coded data). Expected pixels come from a reference decoder in
+the script that wrote the corpus, the same baseline algorithm in
+double precision. The fixture also cuts every valid file at every
+eleventh byte, flips every bit of the files up to 150 bytes, replaces
+every eighth byte of every file by 0xFF, builds flat gray images in
+checked code up to 640 by 481 pixels with and without restart
+intervals (the restart counter wraps many times) and one with a wrong
+restart marker far into the scan, and tries each limit at and just
+below an image's size. `tests/safe_jpeg_tool.w` (46 lines, no
+`unsafe:` block) is a checked decoder from standard input to standard
+output.
+
+`tests/safe_jpeg_diff_test.w` runs in default mode, for x86 and x64,
+and holds three decoders: `jpeg_decode_n`, the checked reader, and the
+raw-pointer instantiation with the table basis. For each file it
+requires what the two contracts above say, and the same orientation
+from `jpeg_decode_orientation` and `jpeg_orientation_of`. It covers
+the corpus, also under limits at and just below each image's size;
+every prefix of every corpus file; every single-bit flip of the 22
+files up to 400 bytes; every segment length of every file replaced by
+twelve nearby and extreme values; every byte of every valid file
+replaced twice, by a value that makes a marker, a zero count or a
+large selector and by a random one; and 120 images written by
+`graphics/image/jpeg_encode.w` at both subsamplings, qualities 1 to
+100 and sizes up to 349 pixels a side, each also with random bytes
+changed and cut short: 171,827 comparisons, all equal on x64, all
+within the pixel contract on x86. Both outcomes are common among the
+damaged files (the test requires more than a thousand of each), so
+the comparison of images is exercised as much as the comparison of
+errors. It also compiles the checked tool under `--safe` and pipes a
+403 by 301 image through it.
+
+Three deliberate faults were each caught by the fixture and by the
+differential test: the checked reader not calling `jpeg_finish`, the
+checked reader appending one line too few per row of MCUs, and the
+shared decoder accepting any restart marker number.
+
+The fixture has two `unsafe:` blocks (the debug allocator's live
+count, entry 11) and the corpus five (its string literals, entry 6).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `jpeg.w`, one decode each. The files were written
+by Pillow from two of this repository's PNG screenshots:
+
+| File | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| 900 x 600, 4:2:0 | 401 M | 494 M | 1.23 | 404 M | 495 M | 1.23 |
+| 900 x 600, 4:4:4 | 561 M | 653 M | 1.16 | 558 M | 647 M | 1.16 |
+| 900 x 600, 4:2:2, restart intervals | 442 M | 533 M | 1.21 | 443 M | 532 M | 1.20 |
+| 900 x 600, gray | 222 M | 312 M | 1.41 | 225 M | 314 M | 1.39 |
+| 720 x 1600, 4:2:0 | 828 M | 1,021 M | 1.23 | 835 M | 1,024 M | 1.23 |
+
+The ratio is small because most of the decoder's indexing is into
+`jpeg_state`'s fixed arrays, which are bounds checked in the unchecked
+build too; the checked build adds the checks on the file's bytes and
+on the pixel writes, and one copy of each row of MCUs (it decodes a
+row into a band buffer and appends the lines that belong to the image,
+entry 24).
+
+The unchecked decoder did not pay for its new bounds checks either.
+The shared inverse DCT sums only up to the last nonzero row and column
+of each block (skipped terms are exact zeros, so the result is bit for
+bit the same) and the conversion loop computes its row offsets once
+per line. One decode, before and after, same pixels on each target:
+
+| File | x64 before | x64 after | x86 before | x86 after |
+|---|---:|---:|---:|---:|
+| 900 x 600, 4:2:0 | 1,002 M | 421 M | 1,004 M | 426 M |
+| 900 x 600, 4:4:4 | 1,662 M | 580 M | 1,632 M | 578 M |
+| 900 x 600, 4:2:2, restart intervals | 1,217 M | 462 M | 1,208 M | 465 M |
+| 900 x 600, gray | 571 M | 246 M | 570 M | 251 M |
+| 720 x 1600, 4:2:0 | 2,096 M | 872 M | 2,101 M | 883 M |
+
+A first port without those two changes was a third slower than the
+old decoder: the fixed arrays' bounds checks, inside the inverse DCT's
+loops.
 
 ## How checked and unchecked code mix
 
@@ -387,9 +546,9 @@ unchecked programs:
   functions over the byte sequence: `int frame_header_end[T](T bytes,
   int length, int start)`. It touches `bytes` only by indexing, masks
   each byte with `& 255` (a `byte` and a `char` are signed), and in
-  the framing and JSON ports takes and returns scalars. It declares no raw pointer
-  types, globals, named constants or string literals, because checked
-  code has none of those (entries 1, 5 and 6).
+  the framing and JSON ports takes and returns scalars. It declares no
+  raw pointer types, globals, named constants or string literals,
+  because checked code has none of those (entries 1, 5 and 6).
 - The existing module instantiates it with `char*`. Nothing about that
   module's API, targets or front end changes, so it still builds with
   the seed, with `--streaming`, and for `arm64_android`.
@@ -482,11 +641,11 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 14 | 1437 | 0 | 0.0 |
-| Tests and fixtures | 31 | 3235 | 61 | 18.9 |
-| All | 45 | 4672 | 61 | 13.1 |
+| Libraries and tools | 16 | 2009 | 0 | 0.0 |
+| Tests and fixtures | 34 | 4085 | 68 | 16.6 |
+| All | 50 | 6094 | 68 | 11.2 |
 
-31 build targets compile or check 70 roots under `--safe`. Not counted,
+32 build targets compile or check 78 roots under `--safe`. Not counted,
 because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
@@ -516,12 +675,13 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds fourteen files: the
-framing, JSON, DEFLATE, zlib and PNG sources and their checked readers
-described above, the shared CRC-32 and Adler-32 loops,
+The row to move is "Libraries and tools". It holds sixteen files: the
+framing, JSON, DEFLATE, zlib, PNG and JPEG sources and their checked
+readers described above, the shared CRC-32 and Adler-32 loops,
 `graphics/image/image_codes.w` and `lib/safe.w`. With framing and JSON
-alone it was 5 files and 483 code lines, and with DEFLATE 7 files and
-900. On the tree before this work the same report gave
+alone it was 5 files and 483 code lines, with DEFLATE 7 files and 900,
+and with PNG 14 files and 1437. On the tree before this work the same
+report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
 files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
 overall.
@@ -681,9 +841,11 @@ covers it.
     `buffer_set[byte](out, last, cast(byte, buffer_get[byte](out, last)
     | bit))`. `safe: conflicting access during call argument
     evaluation` (W0413). The same diagnostic rejects a slice passed
-    with its own length, `fill(out, out.length)`. Workaround: bind the
-    call's result, or the length, to a local first. Owner: new (the
-    two accesses are sequential, not overlapping).
+    with its own length, `fill(out, out.length)`, and a record's field
+    read as an argument of a call that takes the record,
+    `jpeg_symbol(s, data, length, s.dc_table[c])`. Workaround: bind
+    the call's result, the length or the field to a local first.
+    Owner: new (the two accesses are sequential, not overlapping).
 22. **A view cannot be advanced.** Wanted: `rest = rest[written:]` in a
     write loop, and a view of a stack buffer taken once outside a read
     loop. `safe: references cannot be reassigned`; `safe: conflicting
@@ -752,6 +914,18 @@ covers it.
     operation`. Workaround: `(c >> 8) & 0xffffff`, an arithmetic shift
     and a mask, in the shared loop both builds run. Owner: new.
 
+30. **`lib/fmath.w` is not checked code.** Wanted: `fcos` in the
+    checked JPEG reader, to compute the inverse DCT's basis as
+    `jpeg.w` does. Importing `lib/fmath.w` under `--safe` is rejected
+    whether or not anything is called: `safe: unsupported type or
+    reference-bearing aggregate` (W0413) at `lib/fmath.w:18`, the
+    `int32* p = cast(int32*, &f)` of `float_bits`, which `fcos` uses
+    for its range reduction. Workaround: the 64 values as `float32`
+    literals in the shared source, with the differential test
+    comparing them to the computation. Owner: new (a checked way to
+    read a float's bits, after which `lib/fmath.w` could be audited or
+    ported; a float32 constant table is entry 25 again).
+
 ## Findings outside the checker
 
 - **`Content-Length` caps below 10.** The overflow guard in the
@@ -782,6 +956,23 @@ covers it.
   (they are `png_scan.w`'s generics); `png_paeth`, `png_adam7_start`,
   `png_adam7_step`, `png_pass_size` and `png_sample_to_8` keep their
   signatures. Nothing outside `png.w` called the three that changed.
+- **`jpeg.w` decodes to different pixels on x86 and x64.** Its
+  inverse DCT basis comes from `lib/fmath.w`'s `fcos`, whose x86 build
+  (x87 arithmetic) returns values up to 126 units in the last place
+  away from the x64 build's for 27 of the 64 entries, and the x87 sums
+  and color conversion round differently as well. The two builds of
+  the old decoder already disagreed (different pixels for each of the
+  five files of the cost table above); `graphics/image/jpeg_test.w`
+  compares with its goldens within 2. Neither build's basis is the
+  correctly rounded cosines.
+  The port keeps each target's pixels exactly as they were (same pixel
+  hashes before and after on five 900 by 600 and larger files and the
+  seeds, on both targets).
+- **`jpeg.w`'s internals are gone.** `jpeg_decoder`, `jpeg_huffman`,
+  `jpeg_component` and the functions over them (`jpeg_decoder_new`,
+  `jpeg_scan`, `jpeg_block`, ...) were replaced by `jpeg_state` and
+  `jpeg_scan.w`'s generics, several under the same names with other
+  parameters. Nothing outside `jpeg.w` used them.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
@@ -809,6 +1000,10 @@ covers it.
    List the fixture and the new sources in `tests/safe_opt_diff_test.w`'s
    `deps=`.
 5. Add a default-mode differential test where the two instantiations
-   can disagree in more than bounds checks.
+   can disagree in more than bounds checks. Where the module computes
+   in floating point, state the contract per target and test it on
+   each: x86 and x64 round differently, and a library function the
+   checked side cannot call (entry 30) becomes a table whose values
+   are one target's (the JPEG record).
 6. Count the `unsafe:` blocks, justify each in a comment, and add the
    friction met here.
