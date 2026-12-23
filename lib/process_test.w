@@ -78,17 +78,11 @@ void test_stdin_to_a_child_that_never_reads():
 	free(text)
 
 
-# The write itself, on a pipe with no reader: EPIPE comes back as a
-# result, and the SIGPIPE it raised is gone. Afterwards the signal is
-# neither blocked nor ignored: a forked child that does a plain write to
-# the same kind of pipe still dies of it.
-void test_write_stdin_reports_a_closed_pipe():
-	int reader = -1
-	int writer = -1
-	assert_equal(0, process_make_pipe(&reader, &writer))
-	close(reader)
-	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
-	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
+# What a plain write to a pipe with no reader does to a forked child:
+# the signal that ended it (13 where SIGPIPE has its default action, 0
+# where the environment started this process with SIGPIPE ignored, as
+# hosted CI runners do).
+int plain_write_ending(int writer):
 	int pid = fork()
 	asserts(c"fork failed", pid >= 0)
 	if (pid == 0):
@@ -96,7 +90,23 @@ void test_write_stdin_reports_a_closed_pipe():
 		exit(0)
 	int status = 0
 	assert_equal(pid, wait4(pid, &status, 0, 0))
-	assert_equal(13, status & 127)
+	return status & 127
+
+
+# The write itself, on a pipe with no reader: EPIPE comes back as a
+# result, and the SIGPIPE it raised is gone. Afterwards the signal is
+# neither blocked nor ignored by the call: a forked child that does a
+# plain write to the same kind of pipe ends as it did before the call.
+void test_write_stdin_reports_a_closed_pipe():
+	int reader = -1
+	int writer = -1
+	assert_equal(0, process_make_pipe(&reader, &writer))
+	close(reader)
+	int before = plain_write_ending(writer)
+	asserts(c"a plain write to a closed pipe ends with SIGPIPE or with none", before == 13 || before == 0)
+	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
+	assert_equal(0 - 32, process_write_stdin(writer, c"lost", 4))
+	assert_equal(before, plain_write_ending(writer))
 	close(writer)
 	# A pipe that has a reader takes the bytes as write() would.
 	assert_equal(0, process_make_pipe(&reader, &writer))
