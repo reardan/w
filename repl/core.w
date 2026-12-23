@@ -789,6 +789,12 @@ void repl_entry_item(int entry_symbol):
 	repl_item_kind = 0
 	repl_item_name_at = token_start_offset
 
+	# Privacy words that have no meaning for an entry: 'module private'
+	# scopes a source file, and 'private' marks a member inside a
+	# namespace block (which namespace_declaration parses itself)
+	if (namespace_word_ahead(c"module")): error(c"'module private' is a file-level directive; the REPL has no file to make private")
+	if (namespace_word_ahead(c"private")): error(c"'private' is only allowed on a declaration inside a namespace block")
+
 	# Pure declarations: none of this executes now, but imports and extern
 	# shims emit code, so the entry function jumps over the region
 	# A namespace block (its functions emit code) or a 'using' line

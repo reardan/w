@@ -909,7 +909,11 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 							free(method_symbol)
 							method_symbol = strclone(member_name)
 						int callee = sym_lookup(method_symbol)
+						# a private method of a namespaced type, called from
+						# outside the namespace (compiler/namespace.w)
+						if (callee >= 0): ns_private_check(method_symbol)
 						if (callee < 0):
+							ns_module_private_error(method_symbol)
 							diag_part(c"struct method '")
 							diag_part(type_get_name(type))
 							diag_part(c".")

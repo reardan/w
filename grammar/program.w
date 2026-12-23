@@ -1317,6 +1317,8 @@ void program_global(int current_symbol, int decl_type, char* init_name, char* na
 
 void program_item():
 	attribute_count = 0
+	ns_private_pending = 0
+	ns_export_pending = 0
 	if (peek(c"@")): object_attributes_parse()
 	program_declaration()
 	object_attributes_unconsumed()
@@ -1327,6 +1329,9 @@ void program_declaration():
 	if (analysis_mode && peek(c"}")): error(c"unmatched '}' at module scope")
 	if (import_statement()): return
 	if (c_import_statement()): return
+	if (module_directive()): return
+	if (private_declaration()): return
+	if (module_export_declaration()): return
 	if (namespace_declaration()): return
 	if (using_statement()): return
 	if (type_alias_declaration()): return
@@ -1369,6 +1374,7 @@ void program_declaration():
 	# Script mode: a token that cannot start a declaration begins
 	# the implicit main; it consumes the rest of the file
 	if (script_statement_starts_here()):
+		if (ns_in_module()): error3(c"a 'module private' file cannot hold statements (found '", token, c"')")
 		if (ns_current != 0): error3(c"statements are not allowed inside a namespace (found '", token, c"')")
 		script_main()
 		return;
@@ -1416,7 +1422,7 @@ void program_declaration():
 	# scanned tokens are rebuilt into generic_scanned_type and the
 	# declared name is the current token (see grammar/generic.w).
 	if (generic_declaration_scan()):
-		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
+		ns_generic_check()
 		if (export_pending): error(c"'export' is not supported on generic functions")
 		if (static_pending): error(c"'static' is not supported on generic functions")
 		return;
@@ -1442,6 +1448,7 @@ void program_declaration():
 		defhash_column = diag_token_column
 		get_token()
 		if (operator_definition_starts_here()):
+			if (ns_private_pending): error(c"'private' is not supported on 'operator'")
 			if (export_pending): error(c"'export' is not supported on operator overloads")
 			if (static_pending): error(c"'static' is not supported on operator overloads")
 			char* defhash_op_name = operator_definition(decl_type)

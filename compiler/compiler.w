@@ -770,8 +770,12 @@ int compile_file(char* filename):
 # (#190, docs/projects/ai_tooling_next_steps.md).
 int compile_input_file(char* path):
 	path_normalize_sep(path)
+	# A root file's 'module private' namespace ends with the file
+	# (ns_module_leave); an imported file's is left by compile_save.
 	if (path_is_absolute(path)):
-		if (compile_attempt(path)): return 1
+		if (compile_attempt(path)):
+			ns_module_leave()
+			return 1
 	else:
 		int max_path_size = 4096
 		char* cwd = cast(char*, malloc(max_path_size))
@@ -779,7 +783,9 @@ int compile_input_file(char* path):
 		path_normalize_sep(cwd)
 		int result = compile_joined(cwd, path)
 		free(cwd)
-		if (result): return 1
+		if (result):
+			ns_module_leave()
+			return 1
 	missing_file_reset(path)
 	error3(c"no such file: '", path, c"'")
 	return 0
@@ -3299,6 +3305,13 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 	diag_write_json_int_field(c"column", column)
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", symbols_arch_name())
+	# A private namespace member, or an unexported declaration of a
+	# 'module private' file: name the namespace or module it is private to
+	char* private_to = ns_private_owner(name)
+	if (private_to != 0):
+		diag_write_cstr(c", ")
+		diag_write_json_field(c"private_to", private_to)
+		free(private_to)
 	if (type_index >= 0):
 		if ((strcmp(kind, c"struct") == 0) | (strcmp(kind, c"union") == 0)):
 			diag_write_cstr(c", ")
@@ -3325,6 +3338,12 @@ void symbols_emit_human(char* name, char* kind, char* type_name, int file_index,
 	diag_write_cstr(name)
 	diag_write_cstr(c": ")
 	diag_write_cstr(type_name)
+	char* private_to = ns_private_owner(name)
+	if (private_to != 0):
+		diag_write_cstr(c" (private to ")
+		diag_write_cstr(private_to)
+		diag_write_cstr(c")")
+		free(private_to)
 	diag_write_cstr(c"\x0a")
 	diag_flush()
 

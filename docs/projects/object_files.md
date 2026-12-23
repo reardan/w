@@ -73,6 +73,14 @@ long w_add(long a, long b);
   It is contextual like `export` (a type or symbol named `static`
   keeps the identifier meaning), and other outputs accept and ignore
   it, so one source compiles everywhere.
+- **`export` in a `module private` file is not a host export.** A file
+  that opts in to module privacy
+  ([namespaces.md](namespaces.md#export-two-meanings-kept-apart)) uses
+  `export` to keep a declaration's name visible to its importers; such a
+  declaration gets no adapter and no `GLOBAL` symbol from the word. A
+  function C calls is declared in a file that does not opt in. `static`
+  is unrelated to either: it changes a symbol's ELF binding, not which
+  W code can name it.
 - **Static C-layout data.** A brace initializer
   (`global_brace_initializer`) lays a global's bytes out item by item,
   with no implicit alignment and no code run at startup:

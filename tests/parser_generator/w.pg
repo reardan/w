@@ -251,8 +251,14 @@ rule message_line = NEWLINE tab_prefix message_field | NEWLINE tab_prefix | NEWL
 rule message_field = IDENT type_ref name_token message_number | type_ref name_token message_number
 rule message_number = ASSIGN NUMBER |
 # wasm real-signature exports: 'export' marks a function definition
-# (grammar/program.w; docs/projects/wasm_backend.md stage 5)
-rule export_decl = KW_EXPORT function_decl
+# (grammar/program.w; docs/projects/wasm_backend.md stage 5). In a
+# 'module private' file 'export' marks any declaration whose name stays
+# global (grammar/namespace_declaration.w; docs/projects/namespaces.md).
+# The 'module private' line itself needs no rule: it reads as a
+# global_decl (type 'module', name 'private'), and 'private' before a
+# namespace member is inside a namespace body, which is free-form.
+rule export_decl = KW_EXPORT export_target
+rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | global_decl
 # file-local functions and globals: 'static' before the definition
 rule static_decl = KW_STATIC static_target
 rule static_target = function_decl | global_decl

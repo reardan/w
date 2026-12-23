@@ -410,6 +410,9 @@ int import_alias_module_generic(int alias_index, char* name):
 	return def
 
 
+char* import_spelling_dotted(char* spelling);
+
+
 # Qualified access through an import alias. The caller has just seen the
 # alias identifier with '.' as the next character. Consumes ".member",
 # checks the member was declared in the aliased module's file, and then
@@ -430,6 +433,14 @@ int import_alias_member(int alias_index):
 		if (file_index >= 0):
 			in_module = import_path_matches_file(import_alias_path(alias_index), debug_file_name(file_index))
 	if (in_module == 0):
+		# a name the aliased 'module private' file does not export
+		char* module_name = import_spelling_dotted(import_alias_path(alias_index))
+		if (ns_is_module(module_name)):
+			if (sym_lookup_quiet(ns_join_n(module_name, strlen(module_name), token)) >= 0):
+				diag_part(c"'")
+				diag_part(token)
+				error3(c"' is private to module '", module_name, c"'")
+		free(module_name)
 		diag_part(c"symbol '")
 		diag_part(token)
 		error3(c"' is not defined in module imported as '", import_alias_name(alias_index), c"'")

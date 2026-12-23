@@ -3914,7 +3914,9 @@ void ast_expression_capture_stack_bindings(expression_ast* tree):
 # diagnostics. The current token is the source token at that offset.
 void ast_expression_replay_event(expression_ast* tree, int id, int at):
 	if ((tree.op[id] == ast_warning) && (tree.offset[id] == at)): ast_expression_replay_warning(tree, id)
-	if ((tree.op[id] == 'z') && (tree.offset[id] == at)): sym_lookup(table + tree.value[id])
+	if ((tree.op[id] == 'z') && (tree.offset[id] == at)):
+		sym_lookup(table + tree.value[id])
+		ns_private_check(table + tree.value[id])
 	if ((tree.op[id] == 'M') && (tree.value[id] & 256) && (tree.offset[id] == at)): sym_lookup(c"it")
 	if ((tree.op[id] == 'W') && (tree.offset[id] == at)):
 		int before = type_count()

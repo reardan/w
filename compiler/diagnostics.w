@@ -1199,3 +1199,11 @@ void diag_code_table():
 	diag_code_row(c"W0442", c"operator '@' must return bool")
 	# list.sort() / sorted() on struct elements (grammar/list_builtin.w)
 	diag_code_row(c"W0443", c"list @ on struct elements needs 'bool operator<(@ a, @ b)'; define it, or pass a comparator to @_by")
+	# private namespace members and 'module private' (compiler/namespace.w,
+	# grammar/namespace_declaration.w; rust_gap_plan B2)
+	diag_code_row(c"W0444", c"'@' is private to namespace '@'")
+	diag_code_row(c"W0445", c"'@' is private to module '@'")
+	diag_code_row(c"W0446", c"'private' is only allowed on a declaration inside a namespace block")
+	diag_code_row(c"W0447", c"'@' is not supported on '@'")
+	diag_code_row(c"W0448", c"'module private' is @")
+	diag_code_row(c"W0449", c"a 'module private' file cannot @")

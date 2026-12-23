@@ -1,20 +1,26 @@
 # Namespaces and module privacy
 
-Status: first slice landed (December 2026). `namespace NAME:` blocks
+Status: stages 1 and 2 landed (December 2026). `namespace NAME:` blocks
 (functions, globals, constants, structs, unions, enums, sum types, type
 aliases and nested namespaces), qualified names (`geo.area(...)`,
 `geo.rect* r`, `geo.shape.circle(2)`, `geo.inner.depth()`), unqualified
-lookup inside a namespace, and `using NAME`, on both front ends and every
-backend. Module privacy (names a module does not export) is the next
-stage; see [Staging](#staging).
-Implementation: `compiler/namespace.w` (lookup and qualification) and
-`grammar/namespace_declaration.w` (the two statements), with hooks in
-`compiler/tokenizer.w`, `compiler/symbol_table.w`, `compiler/type_table.w`
-and the declaration rules of `grammar/`. Tests: `tests/namespaces_test.w`
-(x86, x64, `--streaming`, `--ast-required`, `--inline`),
-`tests/namespace_*_fixture.w` (`namespace_error_test`),
-`namespace_diagnostic_test` (`tests/diagnostics_suite.w`) and a REPL step
-in `tests/repl_fixture.w.wbuild`.
+lookup inside a namespace, and `using NAME`; `private` namespace members;
+and the opt-in `module private` file directive with `export`, on both
+front ends and every backend. See [Privacy](#privacy) and
+[Staging](#staging) for what is left.
+Implementation: `compiler/namespace.w` (lookup, qualification and the
+privacy check) and `grammar/namespace_declaration.w` (the statements),
+with hooks in `compiler/tokenizer.w`, `compiler/symbol_table.w`,
+`compiler/type_table.w` and the declaration rules of `grammar/`. Tests:
+`tests/namespaces_test.w` (x86, x64, `--streaming`, `--ast-required`,
+`--inline`), `tests/namespace_*_fixture.w` (`namespace_error_test`),
+`namespace_diagnostic_test` (`tests/diagnostics_suite.w`) and REPL steps
+in `tests/repl_fixture.w.wbuild`; for privacy,
+`tests/namespace_private_test.w`, `tests/module_private_test.w` and
+`tests/module_private_main_test.w` (x86, x64, `--streaming`,
+`--ast-required`, plus `symbols` and `check` steps), and the
+`namespace_private_error_test` and `module_private_error_test` fixture
+groups. `lib/passwd.w` is the first library that opts in.
 
 ## Why
 
@@ -154,8 +160,196 @@ int main():
   the enclosing namespaces and before the global names. A name that two
   `using` namespaces both declare is an error at the use
   (`ambiguous name 'f': declared in namespaces 'a' and 'b' (qualify it)`).
-- `namespace` and `using` are contextual words: a type or symbol of that
-  name keeps its meaning, as with `kernel` or `export`.
+- `namespace` and `using` (and `private` and `module`, below) are
+  contextual words: a type or symbol of that name keeps its meaning, as
+  with `kernel` or `export`.
+
+## Privacy
+
+Two forms, both built on the namespace of the previous section.
+
+### `private` namespace members
+
+```w
+namespace geo:
+	private int scale = 3            # only geo and its nested namespaces
+
+	private struct node:
+		int v
+
+	struct rect:
+		int w
+		int h
+
+	private int rect_secret(rect* r):   # a private method of a public struct
+		return r.w
+
+	int rect_area(rect* r):
+		return r.w * r.h * scale + r.secret()
+
+	private namespace detail:        # everything in it is hidden with it
+		int depth():
+			return 7
+
+	namespace inner:
+		int twice():
+			return scale * 2 + detail.depth()   # a nested namespace sees them
+
+
+int main():
+	geo.rect r
+	r.w = 2
+	r.h = 5
+	return r.area()                  # fine
+	# geo.scale, geo.node, r.secret(), geo.detail.depth():
+	#   error: 'scale' is private to namespace 'geo'
+```
+
+- `private` goes before any declaration a namespace block can hold:
+  a function, a global, a `const`, a `thread_local`, a struct, a union,
+  an enum (its constants are private with it), a sum type, a `type`
+  alias, or a nested `namespace` block (which hides every member of the
+  nested namespace from code outside the parent).
+- A private member is visible to code inside the declaring namespace:
+  the block that declares it, every other block that reopens the
+  namespace in any file, and every namespace nested in it. Privacy opens
+  inward only: a private member of `geo.inner` is hidden from `geo`.
+- From anywhere else, naming it is an error, however the name is
+  reached: a qualified spelling (`geo.scale`), a name found through
+  `using geo`, or a method call whose function is private
+  (`r.secret()`). A `using` namespace that declares a private `helper`
+  therefore does not fall through to a global `helper`: the name is an
+  error at the use, so removing `private` later never changes which
+  function an existing call reaches.
+- `private` is not allowed on `using`, on `import`, or on an operator
+  definition (operators are found by operand type and are always
+  global), and it is only allowed inside a namespace block: a top-level
+  declaration has no namespace to be private to.
+
+**Why the word `private` and not a leading `_`.** The staging note left
+this open. `private` won on three counts. It changes no existing
+program: `private` is a contextual word (a type or symbol of that name
+keeps its meaning), whereas a naming rule would silently change the
+visibility of every existing `_name` the day a file is moved into a
+namespace (the tree has 337 top-level functions whose names start with
+`_`, most of them the `__w_` runtime, which must stay reachable). It is
+what the translators have in hand: C++ `private:` and a Rust item
+without `pub` are properties of the declaration, not of its spelling,
+so a translator emits the word instead of renaming the identifier and
+every reference to it. And visibility can change without a rename, so
+exposing a helper is a one-word diff.
+
+### `module private`
+
+```w
+# lib/shapes.w
+import lib.lib
+module private
+
+int scale = 2                        # private to this file
+
+int helper(int x):                   # so is this; another module's
+	return x * scale                 # 'helper' does not collide with it
+
+export struct rect:                  # exported: a global name, as before
+	int w
+	int h
+
+export int rect_area(rect* r):
+	return helper(r.w) * r.h
+```
+
+```w
+import lib.shapes
+
+int helper(int x):                   # a different function
+	return 0 - x
+
+int main():
+	rect r
+	r.w = 3
+	r.h = 4
+	return r.area() + helper(1)      # helper is this file's
+	# scale, lib.shapes.helper(1):
+	#   error: 'scale' is private to module 'lib.shapes'
+```
+
+- `module private` is a line of its own at the top level of a file. From
+  that line to the end of the file, every declaration is compiled inside
+  an implicit namespace named after the file's module path (`lib/shapes.w`
+  imported as `lib.shapes` is the namespace `lib.shapes`; a root file is
+  named by the path it was given on the command line, `tests/a.w` is
+  `tests.a`, or by its base name when that path is absolute). Every
+  member of that namespace is private to the file.
+- `export` before a declaration keeps its name global, exactly as if the
+  file had not opted in. It applies to functions, globals, `const`s,
+  structs, unions, enums and sum types (with their constants and
+  constructors), `type` aliases and generics.
+- Inside the file, unqualified names find the file's own declarations
+  first, then `using` namespaces, then the global names, so the file can
+  declare a `helper`, `init` or `input` that other modules and the
+  runtime also declare (divergence #12 of the language reference).
+- An importer sees only the exported names. A private name is an error
+  to use, with the module named, whether it is written unqualified
+  (`helper(1)`), with the module's path (`lib.shapes.helper(1)`),
+  through an import alias (`import lib.shapes as sh` then `sh.helper(1)`)
+  or as a method (`r.hidden()`). A file that does not opt in is
+  unchanged, and may import and be imported by files that do.
+- `import` lines may come before or after the directive: an imported
+  file is always compiled outside every namespace.
+- An exported function may take or return a private type. Importers can
+  pass such a value around but cannot name its type.
+- A `module private` root file exports its `main`
+  (`export int main():`); `'main' is private to module 'm'; the
+  program's entry point needs 'export'` otherwise. `test_*` functions of
+  a `module private` test file are still collected and run
+  (`compiler/test_registry.w`): they are named
+  `tests.shapes_test.test_area` in the report.
+
+What a `module private` file cannot hold, each with its own error:
+
+- a `namespace` block (the file is one namespace already; nesting a
+  block in a namespace whose dotted name is a path would make `lib` and
+  `lib.shapes` look like enclosing namespaces of it);
+- an unexported generic function, struct or sum type. A generic body is
+  compiled where it is instantiated, outside the file (stage 3), so an
+  exported generic's body can name exported and global declarations
+  only; a private name in it is reported at the instantiation with the
+  usual "in instantiation" note;
+- script statements (they build the implicit `main`, a global name);
+- `private` (every declaration without `export` is private already);
+- `export` on `using`, `import` or another `export`.
+
+Declarations that keep their global names in a `module private` file
+without `export`: operator definitions (found by operand type), and
+`extern`, `c_lib`, `c_import`, `generator`, `kernel` and `message`
+declarations (the same set a namespace block does not hold yet, stage 5).
+
+### `export`: two meanings, kept apart
+
+`export` already marks a function as a host export: a wasm export, a
+`--shared` dynamic symbol, or a C-ABI adapter in an object file
+([wasm_backend.md](wasm_backend.md) stage 5,
+[object_files.md](object_files.md)). The two meanings are reconciled by
+the file, not fused:
+
+| File | `export` on a declaration means |
+|---|---|
+| does not opt in | a host export (functions only), as before; every name is global anyway |
+| `module private` | the name stays global for importers; it is **not** a host export |
+
+They are kept apart because a host export carries obligations a module
+interface should not: an adapter per function, a restricted set of
+signatures (no variadics, limited float and struct forms), and an entry
+in the wasm export table or the dynamic symbol table for every function
+a library exposes to other W code. Fusing them would make every
+exported helper of every opted-in library a host export of the final
+image. The cost of the split is that a host export cannot be declared
+in a `module private` file: it goes in a file that does not opt in
+(typically the root), which calls into the private module. An explicit
+spelling for "host export" that works in both kinds of file (an
+`@export` attribute next to `@section` and `@weak`) is the natural
+follow-up; see stage 7.
 
 ## Implementation
 
@@ -223,6 +417,44 @@ Scope boundaries:
 - `w symbols --json`, `w check`, defhash and the retained AST report the
   qualified names (`{"name": "geo.area", ...}`).
 
+Privacy adds one set and one check, and no new lookup path:
+
+- `private` records the member's qualified name in `ns_private`
+  (`ns_private_note`, called from `ns_qualify_token` while
+  `ns_private_pending` is set, so an enum's constants are recorded with
+  it). `module private` declares the file's namespace flat, without
+  registering its dotted prefixes as namespaces, marks it in
+  `ns_modules` (`ns_module_enter`) and makes it the current namespace
+  until the file ends (`ns_scope_restore` for an imported file,
+  `ns_module_leave` for the root). `export` sets `ns_export_pending`,
+  which makes `ns_qualify_token` leave the declared name alone.
+- `ns_private_owner(name)` walks the dotted prefixes of a qualified name
+  and returns the namespace that hides it from the code being compiled:
+  the parent of the first prefix recorded private, or a module namespace
+  that a member follows, unless the current namespace is that owner or
+  nested in it. `ns_private_check` turns a hit into the error.
+- The check runs at the three places a name can reach a namespace
+  member from outside: when the tokenizer has merged a qualified
+  spelling (`ns_token_absorb`); when a `using` resolution finds the
+  member (`ns_resolve`; a probe stays silent and the committed lookup
+  reports); and when a method call has built its callee's name from the
+  receiver's type (`grammar/postfix_expr.w` for the streaming front end,
+  the method event of `ast_expression_replay_event` for the AST one).
+  Unqualified lookup through the enclosing namespaces needs no check: it
+  only finds members of namespaces the code is inside.
+- Two details follow from the tokenizer reading one token ahead. A
+  `namespace` block is entered before its `:` is consumed, so the first
+  token of the body is resolved inside the namespace; and `ns_leave`
+  checks the lookahead token again, because the token after a block was
+  merged while the block was still open.
+- A name that is simply not found, but that a `module private` file
+  declares, gets the privacy message instead of "Cannot find symbol"
+  (`ns_module_private_error`, from `ns_not_found_error`, the method-call
+  miss and the import-alias member check).
+
+Programs with no `private` and no `module private` skip all of it:
+`ns_private_count` and `ns_module_count` stay 0.
+
 ## Diagnostics
 
 | Message | Fixture |
@@ -238,6 +470,19 @@ Scope boundaries:
 | `identifier expected after namespace 'geo'` | `namespace_member_expected_error_fixture.w` |
 | `statements are not allowed inside a namespace (found 'return')` | `namespace_diagnostic_test` |
 | `namespace name must be a single identifier, not 'geo.inner'; nest the blocks instead` | `namespace_diagnostic_test` |
+| `'helper' is private to namespace 'geo'` (W0444) | `namespace_private_*_error_fixture.w` (function, global, type, enum constant, method, nested and sibling namespace, `using`, the token after a block; both front ends) |
+| `'helper' is private to module 'tests.module_private_shapes'` (W0445; also `...; the program's entry point needs 'export'` for a private `main`) | `module_private_{name,type,enum,method,qualified,alias,main}*_error_fixture.w` |
+| `'private' is only allowed on a declaration inside a namespace block` (W0446) | `namespace_diagnostic_test` |
+| `'private' is not supported on 'using'` (W0447; also `'operator'`, `'import'`, and `'export' is not supported on 'using'`) | `namespace_private_using_line_error_fixture.w`, `namespace_private_operator_error_fixture.w`, `module_private_export_using_error_fixture.w` |
+| `'module private' is the only module directive, found 'module public'` (W0448) | `module_private_directive_error_fixture.w` |
+| `'module private' is a file-level directive; it cannot appear inside a namespace block` (W0448) | `module_private_in_namespace_error_fixture.w` |
+| `a 'module private' file cannot hold a namespace block` (W0449) | `module_private_namespace_error_fixture.w` |
+| `a 'module private' file cannot hold an unexported generic declaration (write 'export' before it)` (W0449) | `module_private_generic_error_fixture.w`, `module_private_generic_struct_error_fixture.w` |
+| `a 'module private' file cannot hold statements (found 'print')` (W0449) | `module_private_statement_error_fixture.w` |
+| `a 'module private' file cannot hold a 'private' declaration (every declaration without 'export' is private already)` (W0449) | `module_private_private_error_fixture.w` |
+| `a 'module private' file cannot be reopened with a namespace block ('lib.shapes')` (W0449) | `module_private_reopen_error_fixture.w` |
+| `a 'module private' file cannot take the name of an existing namespace ('lib.shapes')` (W0449) | `module_private_taken_error_fixture.w` |
+| REPL: `'module private' is a file-level directive; the REPL has no file to make private` (W0448) | `repl_test` |
 
 ## Tooling
 
@@ -250,23 +495,37 @@ Scope boundaries:
   `wfmt` leaves namespace bodies as written for the same reason
   (`tools/wfmt_lib.w`). An indentation-aware PG lexer (or a dedent
   re-parse of the body) would remove both limits.
+- Privacy in the tools. `private` inside a namespace body needs no PG
+  rule (the body is free-form). The `module private` line reads as a
+  global declaration (type `module`, name `private`), and `export_decl`
+  accepts every declaration kind, not only functions. A fixture that
+  writes `private` at the top level does not parse under `w.pg`, so it
+  lives in `tests/diagnostic_inputs/` like the other unparseable inputs.
+  `wfmt` formats a `module private` file like any other file.
+- `w symbols` shows a private name under its qualified name and says who
+  it is private to: `"private_to": "geo"` (or the module's name) in the
+  JSON records, `(private to geo)` in the text listing. Exported names
+  of a `module private` file are listed unqualified, as before.
+- The REPL accepts `private` inside a `namespace` entry and enforces it
+  for later entries. It rejects `module private` (an entry is not a
+  file) and a top-level `private`.
 
 ## Staging
 
 1. **This slice.** Blocks, qualified names, nested namespaces, `using`,
    enclosing-scope lookup, the diagnostics above, REPL and tooling
    support.
-2. **Privacy.** `private` on a namespace member (or a leading `_`, to be
-   decided with the translators' needs) makes it visible only to code
-   inside the same namespace (any file that reopens it) and its nested
-   namespaces. The check sits in the three lookup hooks: a qualified or
-   `using` resolution from outside the namespace that lands on a private
-   member is an error. Module-level privacy follows as an opt-in
-   directive (`module private`) that wraps a file's declarations in an
-   implicit namespace named after the module path, with `export` marking
-   the names that stay global, which addresses divergence #12 (a
-   module's helpers leaking into its importers' namespace) without
-   touching modules that do not opt in.
+2. **Privacy (landed).** `private` namespace members and the opt-in
+   `module private` directive with `export`, as described under
+   [Privacy](#privacy). `lib/passwd.w` opted in as the proof: its eight
+   lookups are exported, its path constants and line/field helpers are
+   private (`lib.passwd.passwd_line_usable`, ...), and its three
+   importers (`tools/stat.w`, `lib/shell_commands.w`,
+   `lib/passwd_test.w`) compile unchanged. Left for later stages:
+   private generics (stage 3), a host-export spelling for `module
+   private` files (stage 7), and opting more of `lib/` in. Nothing in
+   `w.w`'s import graph can opt in until the pinned seed understands the
+   directive (`SEEDS` bump).
 3. **Generics in namespaces.** Generic functions, generic structs and
    generic sum types inside a block: record the declaring namespace with
    the generic's definition and restore it (instead of hiding it) when
@@ -285,3 +544,9 @@ Scope boundaries:
 6. **Tooling.** Indentation-aware PG parsing of namespace bodies and
    `wfmt` formatting inside them; `wdbg` expression evaluation of
    qualified names.
+7. **Host exports in `module private` files.** A spelling for "host
+   export" that does not depend on the kind of file (`@export`, next to
+   `@section` and `@weak`), after which plain `export` could mean "part
+   of the module's interface" everywhere. Also a lint that reports a
+   top-level name no other file uses in a module that has not opted in,
+   as the migration aid for the rest of `lib/`.

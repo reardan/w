@@ -1975,3 +1975,30 @@ Met while porting `lib/framing.w` and `structures/json.w`
   on a host without `qemu-aarch64-static`, and the run then fails with
   `wrun: qemu-aarch64-static: command not found`. Direction: skip
   leading `env NAME=value` words before matching the runner shape.
+
+## A diagnostic fixture that `w.pg` cannot parse fails only at the formatting gate (2026-12-23, #935)
+
+`tests/namespace_private_toplevel_error_fixture.w` (a top-level
+`private int helper(int x):`, which the compiler rejects by design)
+passed `bin/wfixture` and then failed `bin/wfmt --check` with
+`<file>:5: syntax error`: every tracked `.w` file has to parse under
+`tests/parser_generator/w.pg`, error fixtures included, and nothing in
+the fixture workflow or in the message says so. The fix was to move the
+input to `tests/diagnostic_inputs/*.w.txt` and add `cp` + compile steps
+to `namespace_diagnostic_test`, which is the existing convention but is
+only discoverable by reading `tests/diagnostics_suite.w`. Direction:
+have `wfmt`'s message name the rule (`does not parse under w.pg; an
+intentionally unparseable fixture belongs in tests/diagnostic_inputs/`),
+or give `wfixture` a directive (`# wfixture: unparseable`) that the
+formatter and `parser_generator_w_test` honour, so such a fixture can
+stay a single self-describing file.
+
+## `w symbols` lists a struct twice, and private names need a filter (2026-12-23, #935)
+
+`w symbols` prints a struct once as `object` (its symbol-table entry)
+and once as `struct` (its type-table entry). With `module private`
+every private name now carries `"private_to"`, but a caller that wants
+"the interface of this module" still has to filter the listing itself
+and drop the duplicate records. Direction: a `--exported` flag (names
+an importer can use, one record each) so an agent can read a module's
+interface without reading its source.

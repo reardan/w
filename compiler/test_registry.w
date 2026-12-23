@@ -21,6 +21,25 @@ int test_registry_is_test(int symbol):
 	return sym_num_args(symbol) == 0
 
 
+# A test_* function of a 'module private' file: its name is qualified
+# with the file's namespace ('tests.shapes_test.test_area'), and it is
+# still a test. A test_* member of a namespace block is not one.
+int test_registry_module_test(char* name):
+	if (ns_module_count == 0): return 0
+	int last_dot = 0
+	int i = 0
+	while (name[i]):
+		if (name[i] == '.'): last_dot = i
+		i = i + 1
+	if (last_dot == 0): return 0
+	if (starts_with(name + last_dot + 1, c"test_") == 0): return 0
+	char* owner = strclone(name)
+	owner[last_dot] = 0
+	int result = ns_is_module(owner)
+	free(owner)
+	return result
+
+
 # Emit __w_run_tests(name, fn) with both operands materialized inline:
 # callee first, then the arguments (the first at the highest stack
 # offset), the same layout for_iter_call and the postfix call path use.
@@ -49,7 +68,7 @@ void test_registry_finish():
 	while (t <= table_pos - 1):
 		char* name = table + t
 		t = t + strlen(table + t)
-		if (starts_with(name, c"test_")):
+		if (starts_with(name, c"test_") || test_registry_module_test(name)):
 			if (test_registry_is_test(t)): test_registry_emit_call(name)
 		t = next_token(t)
 	be_return_bare()
