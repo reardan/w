@@ -1,0 +1,85 @@
+# The variants of bin/wmutate's own test (wmutate_test, declared in
+# tools/wmutate.w): one of each outcome. The real list is
+# tests/mutate/variants.txt.
+
+variant toy-killed
+rule: the comparison in toy_max
+file: toy.w
+find: if (a > b): return a
+replace: if (a < b): return a
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check max
+
+variant toy-survives
+rule: the lower bound of toy_clamp, which no case exercises
+file: toy.w
+find:
+|	if (v < lo): return lo
+replace:
+|	if (0): return lo
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check clamp_high
+
+variant toy-drifted
+rule: text that is no longer in the file
+file: toy.w
+find: if (a >= b): return a
+replace: if (a < b): return a
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check max
+
+variant toy-ambiguous
+rule: text that is in the file twice
+file: toy.w
+find: return a
+replace: return b
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check max
+
+variant toy-vacuous
+rule: a check that fails without the edit proves nothing
+file: toy.w
+find: if (v > hi): return hi
+replace: if (v > hi): return lo
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check clamp_high
+expect_status: 1
+
+variant toy-hangs
+rule: the loop counter of toy_sum_below
+file: toy.w
+find: i = i + 1
+replace: i = i + 0
+timeout: 4000
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check spin
+
+variant toy-bad-edit
+rule: an edit that does not compile is the variant's fault
+file: toy.w
+find:
+|	return b
+replace:
+|	return no_such_name
+setup: bin/wv2 toy_check.w -o bin/toy_check
+check: bin/toy_check max
+
+variant toy-build-breaks
+rule: a build failure that the variant says is the expected outcome
+file: toy.w
+find:
+|	return b
+replace:
+|	return no_such_name
+build: compiler
+build_failure: killed
+
+variant toy-build-error
+rule: a build failure nobody asked for is an error
+file: toy.w
+find:
+|	return v
+replace:
+|	return no_such_name
+build: compiler
+check: bin/wv2 --help

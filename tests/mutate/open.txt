@@ -1,0 +1,113 @@
+# Must-break edits that SURVIVE today (bin/wmutate, docs/projects/mutation_testing.md).
+#
+# Same format as tests/mutate/variants.txt, but nothing runs this file
+# in the suite: it is the list of rules in compiler/safe.w that no test
+# reaches and for which no program that reaches them was found. Each is
+# either a second line of defence behind an earlier rule or dead code;
+# deciding which is a design call, so they are written down instead of
+# being deleted. Reproduce with
+#
+#   bin/wmutate --variants tests/mutate/open.txt -j 2
+#
+# (each variant runs the eight safe-mode test programs in full, so allow
+# several minutes). All three also survive the other 49 compile-style
+# tests/safe_*_test.w programs, checked once by hand with the same edits
+# (December 2026). When a variant here is KILLED, a test now reaches
+# the rule: move it to variants.txt with that test as its check. When
+# the code it edits is removed, delete it here.
+
+# safe_thread_reason ends with this refusal for "raw pointers, unions,
+# containers and unaudited resources". Every such type tried (raw
+# pointer, void*, union, list, map and string fields; a raw pointer
+# payload) is refused before the thread analysis runs, by the checked
+# type rules ("unsupported type or reference-bearing aggregate"), so the
+# final return was never reached from a program the checker accepts up
+# to that point. The early 'type < 0' return of the same function has
+# the same text and is not covered by this variant.
+variant safe-thread-raw-payload
+rule: raw pointers, unions and unaudited resources may not cross threads
+file: compiler/safe.w
+find:
+|	# Raw pointers, unions, containers and unaudited resources.
+|	return c"has no audited thread-transfer contract"
+replace:
+|	# Raw pointers, unions, containers and unaudited resources.
+|	return 0
+build: compiler
+timeout: 900000
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+setup: bin/wv2 tests/safe_lifetime_test.w -o bin/safe_lifetime_test
+setup: bin/wv2 tests/safe_optional_test.w -o bin/safe_optional_test
+setup: bin/wv2 tests/safe_foreign_boundary_test.w -o bin/safe_foreign_boundary_test
+setup: bin/wv2 tests/safe_control_flow_test.w -o bin/safe_control_flow_test
+setup: bin/wv2 tests/safe_scoped_defer_test.w -o bin/safe_scoped_defer_test
+check: bin/safe_mode_test
+check: bin/safe_transfer_test
+check: bin/safe_sync_test
+check: bin/safe_lifetime_test
+check: bin/safe_optional_test
+check: bin/safe_foreign_boundary_test
+check: bin/safe_control_flow_test
+check: bin/safe_scoped_defer_test
+
+# safe_place refuses a place whose root is not a tracked local. Globals
+# are refused earlier ("global storage is not supported", killed by
+# safe-global-storage in variants.txt), and no other untracked root was
+# found.
+variant safe-untracked-storage
+rule: checked code may not reach global or untracked storage
+file: compiler/safe.w
+find:
+|if (index < 0): safe_error(id, c"safe: access to global or untracked storage", -1)
+replace:
+|if (0): safe_error(id, c"safe: access to global or untracked storage", -1)
+build: compiler
+timeout: 900000
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+setup: bin/wv2 tests/safe_lifetime_test.w -o bin/safe_lifetime_test
+setup: bin/wv2 tests/safe_optional_test.w -o bin/safe_optional_test
+setup: bin/wv2 tests/safe_foreign_boundary_test.w -o bin/safe_foreign_boundary_test
+setup: bin/wv2 tests/safe_control_flow_test.w -o bin/safe_control_flow_test
+setup: bin/wv2 tests/safe_scoped_defer_test.w -o bin/safe_scoped_defer_test
+check: bin/safe_mode_test
+check: bin/safe_transfer_test
+check: bin/safe_sync_test
+check: bin/safe_lifetime_test
+check: bin/safe_optional_test
+check: bin/safe_foreign_boundary_test
+check: bin/safe_control_flow_test
+check: bin/safe_scoped_defer_test
+
+# A function that returns an owner must return one on every path. The
+# type checker already refuses a body that "can reach the end of its
+# body without returning a value" before the safe checker's flow graph
+# is consulted, so this report never fires.
+variant safe-owner-returned-on-every-path
+rule: a function returning an owner returns one on every path
+file: compiler/safe.w
+find:
+|if (safe_graph[end].reached && (safe_kind(safe_return_type) == 1)): safe_error(
+replace:
+|if (0): safe_error(
+build: compiler
+timeout: 900000
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+setup: bin/wv2 tests/safe_lifetime_test.w -o bin/safe_lifetime_test
+setup: bin/wv2 tests/safe_optional_test.w -o bin/safe_optional_test
+setup: bin/wv2 tests/safe_foreign_boundary_test.w -o bin/safe_foreign_boundary_test
+setup: bin/wv2 tests/safe_control_flow_test.w -o bin/safe_control_flow_test
+setup: bin/wv2 tests/safe_scoped_defer_test.w -o bin/safe_scoped_defer_test
+check: bin/safe_mode_test
+check: bin/safe_transfer_test
+check: bin/safe_sync_test
+check: bin/safe_lifetime_test
+check: bin/safe_optional_test
+check: bin/safe_foreign_boundary_test
+check: bin/safe_control_flow_test
+check: bin/safe_scoped_defer_test

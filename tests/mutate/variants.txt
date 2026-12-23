@@ -1,0 +1,484 @@
+# Curated must-break edits (bin/wmutate, docs/projects/mutation_testing.md).
+#
+# Each variant removes one rule from the code and names the check that
+# has to notice. './wbuild mutate_test' runs them all; a variant that is
+# not KILLED fails it:
+#
+#   SURVIVED  the rule is untested: write the test, then point the
+#             variant's check at it
+#   ERROR     the 'find:' text no longer occurs exactly once (the code
+#             moved: update the edit), or a check fails with no edit
+#
+# The keys are documented in tools/wmutate_lib.w (wm_parse_variants).
+# A 'check:' is a step of the real suite (a test binary with --filter,
+# a fixture through bin/wfixture), not a whole build target, so the list
+# stays quick. Edits that survive today and wait for a decision are in
+# tests/mutate/open.txt.
+
+# ---- compiler/safe.w: one variant per checker rule ----
+#
+# 'build: compiler' rebuilds bin/wv2 from the edited tree; the test
+# binaries under tests/ then drive that compiler.
+
+variant safe-use-after-move
+rule: reading a moved or uninitialized value is rejected
+file: compiler/safe.w
+find: if ((index >= 0) && safe_validate && ((state[index] & 7) != 2)):
+replace: if ((index >= 0) && safe_validate && 0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_moves_and_borrows
+
+variant safe-move-marks-source
+rule: a moved owner is recorded as moved, so it cannot be moved or used twice
+file: compiler/safe.w
+find: state[index] = 4 | (state[index] & 48)
+replace: state[index] = state[index]
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_moves_and_borrows
+
+variant safe-move-out-of-borrow
+rule: an owner comes from new storage or another owner, never out of a borrow
+file: compiler/safe.w
+find: if ((op != 'N') && (kind != 1) && (constructed == 0)): safe_error(
+replace: if (0): safe_error(
+build: compiler
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+check: bin/safe_transfer_test --filter test_transfer_6
+
+variant safe-access-while-borrowed
+rule: no write, and no access to exclusively borrowed storage, while a borrow is live
+file: compiler/safe.w
+find: if ((write && safe_set_overlap(origins, writable)) || exclusive):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_moves_and_borrows
+
+variant safe-refmut-from-ref
+rule: no mutable borrow through a shared reference
+file: compiler/safe.w
+find: if ((shared >= 0) && (kind == 3)):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_moves_and_borrows
+
+variant safe-write-through-shared
+rule: no write through a shared reference
+file: compiler/safe.w
+find: if ((shared >= 0) && write):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_arrays_slices_and_boundaries
+
+variant safe-return-local-reference
+rule: a returned reference borrows from a borrowed parameter, never from a local
+file: compiler/safe.w
+find: if (safe_set_has(components.roots[group], i) && (safe_return_path_allowed(safe_return_components.roots[group], i) == 0)):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_returned_references
+
+variant safe-return-reference-contract
+rule: a function that returns a reference has a borrowed parameter to return from
+file: compiler/safe.w
+find:
+|		if (safe_optional(binding.return_type)): return -1
+|		safe_error(id, c"safe: returning references requires exactly one borrowed parameter", -1)
+replace:
+|		if (safe_optional(binding.return_type)): return -1
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_calls
+
+variant safe-raw-pointer
+rule: no read or index through a raw pointer outside an unsafe block
+file: compiler/safe.w
+find: if ((n.op == 'd') || (retained_types[base.semantic_type].pointer_level > 0)):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_raw_pointer_access
+
+variant safe-pointer-initialized
+rule: an owner is initialized where it is declared
+file: compiler/safe.w
+find: if ((f.expression < 0) && safe_kind(type)): safe_error(
+replace: if (0): safe_error(
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_declarations_need_initializers
+
+variant safe-reference-reassign
+rule: a reference is bound once
+file: compiler/safe.w
+find:
+|			if (named >= 0): related = safe_birth[named]
+|			safe_error(id, c"safe: references cannot be reassigned", related)
+replace:
+|			if (named >= 0): related = safe_birth[named]
+build: compiler
+setup: bin/wv2 tests/safe_slice_iteration_test.w -o bin/safe_slice_iteration_test
+check: bin/safe_slice_iteration_test --filter test_slice_iteration_12
+
+variant safe-optional-presence
+rule: an optional reference is used only after a presence check
+file: compiler/safe.w
+find: if (safe_validate && (safe_presence(id, state) != 32)):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_optional_test.w -o bin/safe_optional_test
+check: bin/safe_optional_test --filter test_optional_presence
+
+variant safe-call-argument-conflict
+rule: two arguments of one call may not conflict
+file: compiler/safe.w
+find: if ((safe_set_overlap(safe_call_roots[i], root) && (safe_call_kinds[i] != 2)) || ((kind != 2) && safe_set_overlap(safe_call_roots[i], writable))):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+check: bin/safe_transfer_test --filter test_transfer_19
+
+variant safe-global-storage
+rule: checked code has no global storage
+file: compiler/safe.w
+find:
+|			if ((n.kind == retained_declaration) && (n.binding >= 0) && (retained_bindings[n.binding].return_type < 0)):
+|				safe_error(id, c"safe: global storage is not supported", -1)
+replace:
+|			if (0):
+|				safe_error(id, c"safe: global storage is not supported", -1)
+build: compiler
+setup: bin/wv2 tests/safe_foreign_boundary_test.w -o bin/safe_foreign_boundary_test
+check: bin/safe_foreign_boundary_test --filter test_foreign_boundary_12
+
+variant safe-unsafe-checked-pointer
+rule: an unsafe block may not declare or hold a checked pointer
+file: compiler/safe.w
+find:
+|	if (safe_contains_checked(n.semantic_type)): safe_error(id, c"safe: unsafe blocks cannot manipulate checked pointers", -1)
+|	if (n.kind == retained_expression_group):
+replace:
+|	if (n.kind == retained_expression_group):
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_unsafe_boundary
+
+variant safe-unsafe-checked-call
+rule: a call with a checked contract stays outside unsafe blocks
+file: compiler/safe.w
+find: if (safe_contains_checked(callee.parameters[j])): safe_error(
+replace: if (0): safe_error(
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_unsafe_boundary
+
+variant safe-unsafe-control-flow
+rule: an unsafe block may not return, break, continue or defer
+file: compiler/safe.w
+find:
+|			safe_error(id, c"safe: unsafe blocks cannot transfer control or defer work", -1)
+|
+replace:
+|			id = id
+|
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_return_contract_boundaries
+
+variant safe-guard-drop-order
+rule: a lock guard is dropped before the mutex it borrows
+file: compiler/safe.w
+find: if (safe_set_has(safe_origin[borrower], root) && (safe_birth[borrower] < safe_birth[root])):
+replace: if (0):
+build: compiler
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+check: bin/safe_sync_test --filter test_sync_50
+
+variant safe-thread-payload-borrow
+rule: a detached thread's payload may not borrow storage the thread could outlive
+file: compiler/safe.w
+find: if (detached): return c"borrows storage that the thread could outlive"
+replace: if (0): return c"borrows storage that the thread could outlive"
+build: compiler
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+check: bin/safe_transfer_test --filter test_transfer_4
+
+variant safe-thread-affine
+rule: a WThreadAffine value never leaves its thread
+file: compiler/safe.w
+find: if (safe_thread_record(type, c"WThreadAffine")): return c"is explicitly thread-affine"
+replace: if (0): return c"is explicitly thread-affine"
+build: compiler
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+check: bin/safe_transfer_test --filter test_transfer_7
+
+variant safe-thread-unshared
+rule: a WThreadUnshared value may move to a thread but not be shared between two
+file: compiler/safe.w
+find: if (sharing): return c"is explicitly unshareable across threads"
+replace: if (0): return c"is explicitly unshareable across threads"
+build: compiler
+setup: bin/wv2 tests/safe_transfer_test.w -o bin/safe_transfer_test
+check: bin/safe_transfer_test --filter test_transfer_21
+
+variant safe-guard-stays-on-thread
+rule: a lock guard stays on the thread that locked it
+file: compiler/safe.w
+find: if (safe_sync_record(type) == 2): return c"is a lock guard bound to its locking thread"
+replace: if (0): return c"is a lock guard bound to its locking thread"
+build: compiler
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+check: bin/safe_sync_test --filter test_sync_20
+
+variant safe-atomic-load-order
+rule: an atomic load may not use a release ordering
+file: compiler/safe.w
+find: if ((atomic == 1) && ((order == 2) || (order == 3))): safe_error(
+replace: if (0): safe_error(
+build: compiler
+setup: bin/wv2 tests/safe_sync_test.w -o bin/safe_sync_test
+check: bin/safe_sync_test --filter test_sync_30
+
+variant safe-runtime-digest
+rule: the injected runtime matches its audited sha256 pin
+file: compiler/safe.w
+find: if (safe_digest_matches(source, expected) == 0): safe_error(source.root,
+replace: if (0): safe_error(source.root,
+build: compiler
+setup: bin/wv2 tests/safe_mode_test.w -o bin/safe_mode_test
+check: bin/safe_mode_test --filter test_safe_runtime_pins
+
+variant safe-attested-module-digest
+rule: an audited module matches its attestation
+file: compiler/safe.w
+find: if (safe_digest_matches(retained_sources[found], import_attested_digests[k]) == 0): safe_error(at,
+replace: if (0): safe_error(at,
+build: compiler
+setup: bin/wv2 tests/safe_foreign_boundary_test.w -o bin/safe_foreign_boundary_test
+check: bin/safe_foreign_boundary_test --filter test_foreign_boundary_3
+
+# ---- run-time checks the compiler emits ----
+
+variant bounds-check-emitted
+rule: --bounds=on emits the index check before an array or slice element
+file: grammar/postfix_expr.w
+find:
+|void buffer_bounds_check():
+|	if (bounds_mode == 0): return;
+replace:
+|void buffer_bounds_check():
+|	if (bounds_mode < 2): return;
+build: compiler
+setup: bin/wv2 x86 tests/bounds_trap_test.w -o bin/bounds_trap_test
+check: bin/bounds_trap_test
+expect_fail
+expect_stderr: index out of range: index 2, length 2
+
+variant bounds-range-check-emitted
+rule: --bounds=on checks both ends of a slice range
+file: grammar/postfix_expr.w
+find:
+|void buffer_range_bounds_check():
+|	if (bounds_mode == 0): return;
+replace:
+|void buffer_range_bounds_check():
+|	if (bounds_mode < 2): return;
+build: compiler
+setup: bin/wv2 x86 tests/range_bounds_trap_test.w -o bin/range_bounds_trap_test
+check: bin/range_bounds_trap_test
+expect_fail
+expect_stderr: index out of range
+
+variant div-zero-trap
+rule: a zero divisor reaches __w_div_trap instead of the hardware fault (--div-check=on)
+file: code_generator/x86.w
+find:
+|	be_br_nonzero(h_nonzero)
+|	div_trap_call()
+replace:
+|	be_br_nonzero(h_nonzero)
+build: compiler
+setup: bin/wv2 x86 tests/div_trap_fixture.w -o bin/div_trap_fixture
+check: bin/div_trap_fixture div
+expect_status: 1
+expect_stderr: division by zero
+expect_stderr: at case_div (
+
+variant div-int-min-by-minus-one
+rule: a signed division guards the divisor -1, so INT_MIN / -1 wraps instead of faulting
+file: code_generator/x86.w
+find: if (is_signed && (target_isa != 1)): guard = 3
+replace: if (is_signed && (target_isa != 1)): guard = 1
+build: compiler
+setup: bin/wv2 tests/div_check_test.w -o bin/div_check_test
+check: bin/div_check_test --filter test_int_min_by_minus_one_wraps
+
+# ---- compile-time gates ----
+
+variant test-gate-warning
+rule: W0460, a test_* function registered from a file that is neither a _test.w nor a fixture
+file: compiler/test_registry.w
+find:
+|	if (allowed == 0):
+|		diag_set_help(
+replace:
+|	if (0):
+|		diag_set_help(
+build: compiler
+check: bin/wfixture bin/wv2 tests/test_gate_warning_fixture.w
+
+variant script-profile-pointer-cast
+rule: --profile=script rejects a cast to a pointer type
+file: compiler/script_profile.w
+find:
+|	if ((type_get_pointer_level(real) == 0) && (real != 4)): return
+|	script_profile_reject(
+replace:
+|	if (1): return
+|	script_profile_reject(
+build: compiler
+check: bin/wfixture bin/wv2 tests/script_profile_cast_pointer_error_fixture.w
+
+variant script-profile-runtime-name
+rule: --profile=script hides the runtime's system layer from addon code
+file: compiler/script_profile.w
+find: if (script_profile_system_symbol(path, name)): return 2
+replace: if (0): return 2
+build: compiler
+check: bin/wfixture bin/wv2 tests/script_profile_runtime_error_fixture.w
+
+variant call-argument-count
+rule: a call with the wrong number of arguments is an error
+file: grammar/ast_expression.w
+find:
+|	if ((arity >= 0) && (count != arity)):
+|		int event = expression_ast_add(tree, ast_warning, arity, count)
+replace:
+|	if (0):
+|		int event = expression_ast_add(tree, ast_warning, arity, count)
+build: compiler
+check: bin/wv2 tests/default_args_missing_warning_fixture.w -o bin/default_args_missing_warning_fixture
+expect_fail
+expect_stderr: error: function 'da_no_defaults' expects 2 arguments, got 1
+
+# ---- libraries: compile the test against the edited library ----
+
+variant lock-level-order
+rule: taking a mutex whose level is not below every level already held traps
+file: lib/lock_level.w
+find: if (entry[1] <= level): lock_level_order_trap(entry, level)
+replace: if (0): lock_level_order_trap(entry, level)
+setup: bin/wv2 x86 tests/lock_level_fixture.w -o bin/lock_level_fixture
+check: bin/lock_level_fixture order
+expect_status: 1
+expect_stderr: lock order violation: taking level 2 while holding level 1
+
+variant lock-level-same-level
+rule: two mutexes of the same level may not be held together
+file: lib/lock_level.w
+find: if (entry[1] <= level): lock_level_order_trap(entry, level)
+replace: if (entry[1] < level): lock_level_order_trap(entry, level)
+setup: bin/wv2 x86 tests/lock_level_fixture.w -o bin/lock_level_fixture
+check: bin/lock_level_fixture same
+expect_status: 1
+expect_stderr: lock order violation: taking level 1 while holding level 1
+
+variant sha256-second-padding-block
+rule: a message whose last block has no room for the length gets a second padding block
+file: lib/sha256.w
+find: if (rem >= 56): blocks = 2
+replace: if (rem > 56): blocks = 2
+setup: bin/wv2 tests/sha256_test.w -o bin/sha256_test
+check: bin/sha256_test
+
+variant sha256-message-schedule
+rule: the message schedule's sigma0 shift
+file: lib/sha256.w
+find: uint32 s0 = rotr(x, 7) ^ rotr(x, 18) ^ shr(x, 3)
+replace: uint32 s0 = rotr(x, 7) ^ rotr(x, 18) ^ shr(x, 4)
+setup: bin/wv2 tests/sha256_test.w -o bin/sha256_test
+check: bin/sha256_test
+
+variant json-lone-low-surrogate
+rule: a lone low surrogate escape decodes to U+FFFD
+file: structures/json.w
+find: if (unit >= 0xdc00): return 0xfffd
+replace: if (0): return 0xfffd
+setup: bin/wv2 structures/json_test.w -o bin/json_test
+check: bin/json_test --filter test_unicode_escape_lone_surrogates
+
+variant json-nesting-limit
+rule: an object nested deeper than the limit is refused
+file: structures/json.w
+find:
+|		if (depth >= p.max_depth):
+|			json_fail(p)
+|			return 0
+|		return json_parse_object(p, depth + 1)
+replace:
+|		return json_parse_object(p, depth + 1)
+setup: bin/wv2 structures/json_test.w -o bin/json_test
+check: bin/json_test --filter test_nesting_depth
+
+variant json-small-exponent-boundary
+rule: 1e-4 is the last magnitude a float is spelled plain
+file: structures/json.w
+find: if ((e < -4) || (e > sci_above)):
+replace: if ((e <= -4) || (e > sci_above)):
+setup: bin/wv2 structures/json_test.w -o bin/json_test
+check: bin/json_test --filter test_float_small_exponent_boundary
+
+variant str-replace-counts-first-match
+rule: replace sizes its result for a match at offset 0 too
+file: lib/str.w
+find:
+|	int matches = 0
+|	int i = 0
+replace:
+|	int matches = 0
+|	int i = 1
+setup: bin/wv2 lib/str_test.w -o bin/str_test
+check: bin/str_test --filter test_replace_match_at_start_grows
+
+# ---- the test runner: a failure must be reported ----
+
+variant testing-assertion-reported
+rule: a failed assertion prints the summary and names the failing test
+file: lib/testing.w
+find:
+|	assert_failure_hook = testing_assertion_failed
+|	execute_tests()
+replace:
+|	execute_tests()
+setup: bin/wv2 tests/testing_assertion_fixture.w -o bin/testing_assertion_fixture
+env: W_ASSERT_KIND=equal
+check: bin/testing_assertion_fixture --isolate=off
+expect_fail
+expect_stdout: Summary: 1 passed, 1 failed, 0 skipped
+expect_stdout: Tests FAILED: assertion in 'test_failure()'.
+
+variant testing-isolated-failure-counted
+rule: under --isolate a child that exits nonzero is a failed test
+file: lib/testing.w
+find: if (forked_child_exit_code(status) != 0):
+replace: if (0):
+setup: bin/wv2 x86 tests/testing_isolate_fixture.w -o bin/testing_isolate_fixture
+check: bin/testing_isolate_fixture --isolate
+expect_fail
+expect_stdout: Test 'test_fails_an_assertion()' FAILED: exit status 1.
+expect_stdout: Summary: 1 passed, 2 failed, 0 skipped [isolated]
+
+variant testing-isolated-failure-fails-run
+rule: a run with a failed isolated test exits nonzero
+file: lib/testing.w
+find: if (testing_leaked + testing_isolate_failed > 0): return 1
+replace: if (testing_leaked > 0): return 1
+setup: bin/wv2 x86 tests/testing_isolate_fixture.w -o bin/testing_isolate_fixture
+check: bin/testing_isolate_fixture --isolate
+expect_fail
+reject_stdout: All tests passed!

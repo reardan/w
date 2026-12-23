@@ -34,6 +34,19 @@ char* json_nested_array_text(int depth):
 	return json_test_take_string_data(s)
 
 
+char* json_nested_object_text(int depth):
+	string_builder* s = string_new()
+	int i = 0
+	while (i < depth):
+		string_append(s, c"{\x22a\x22:")
+		i = i + 1
+	string_append_char(s, '0')
+	while (i > 0):
+		string_append_char(s, '}')
+		i = i - 1
+	return json_test_take_string_data(s)
+
+
 void assert_json_parse_fails(char* text):
 	json_value* value = json_parse(text)
 	if (value != 0): json_free(value)
@@ -162,6 +175,10 @@ void test_unicode_escape_lone_surrogates():
 	assert_json_parses_string(c"\x22\x5cud800\x5cu0041\x22", c"\xef\xbf\xbdA")
 	assert_json_parses_string(c"\x22\x5cud800\x5cud801\x22", c"\xef\xbf\xbd\xef\xbf\xbd")
 	assert_json_parses_string(c"\x22\x5cud83dx\x22", c"\xef\xbf\xbdx")
+	# Two low halves are two lone halves, never a pair (a pair computed
+	# from them would be past U+10FFFF)
+	assert_json_parses_string(c"\x22\x5cudc00\x5cudc00\x22", c"\xef\xbf\xbd\xef\xbf\xbd")
+	assert_json_parses_string(c"\x22\x5cudfff\x5cude00\x22", c"\xef\xbf\xbd\xef\xbf\xbd")
 
 
 void test_unicode_escape_round_trip():
@@ -194,6 +211,24 @@ void test_nesting_depth_limit():
 	char* over = json_nested_array_text(json_max_depth + 1)
 	assert_json_parse_fails(over)
 	free(over)
+
+
+void test_nesting_depth_limit_objects():
+	# Objects count against the same limit as arrays, and so does a mix
+	char* under = json_nested_object_text(json_max_depth)
+	json_value* root = json_parse(under)
+	assert1(root != 0)
+	json_free(root)
+	free(under)
+
+	char* over = json_nested_object_text(json_max_depth + 1)
+	assert_json_parse_fails(over)
+	free(over)
+	assert1(json_parse_with_limit(c"[{\x22a\x22:0}]", 1) == 0)
+	assert1(json_parse_with_limit(c"{\x22a\x22:[0]}", 1) == 0)
+	root = json_parse_with_limit(c"[{\x22a\x22:0}]", 2)
+	assert1(root != 0)
+	json_free(root)
 
 
 void test_nesting_depth_custom_limit():
@@ -313,6 +348,21 @@ void test_float_shortest_stringify():
 	free(text)
 	json_free(value)
 	assert_json_parses_float(c"3.4028235e38", 3.40282346e38)
+
+
+# 10^-4 is the last exponent spelled plain; one decade below switches to
+# the scientific form
+void test_float_small_exponent_boundary():
+	json_value* value = json_float(0.0001)
+	char* text = json_stringify(value)
+	assert_strings_equal(c"0.0001", text)
+	free(text)
+	json_free(value)
+	value = json_float(0.00001)
+	text = json_stringify(value)
+	assert_strings_equal(c"1e-5", text)
+	free(text)
+	json_free(value)
 
 
 void test_float_nonfinite_stringify():

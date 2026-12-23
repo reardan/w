@@ -1,0 +1,20 @@
+# Slices of the nightly sampled-mutation run (bin/wmutate nightly,
+# docs/projects/mutation_testing.md). One line per slice:
+#
+#   name: <options of 'bin/wmutate auto'>
+#
+# A scheduled run takes the line whose number is the day number modulo
+# the count and uses the number of completed rounds as the seed, so each
+# visit to a slice samples other lines. 'bin/wmutate nightly --list'
+# numbers them. A slice's checks must pass on the unedited tree and
+# should be the file's own tests, not a whole build target: every mutant
+# pays for them once, in the order written, until one fails, so put the
+# quick ones first. Add a line when a file gets tests worth measuring.
+safe: --build compiler --files compiler/safe.w --sample 40 --test tests/safe_foreign_boundary_test.w --test tests/safe_control_flow_test.w --test tests/safe_scoped_defer_test.w --test tests/safe_transfer_test.w --test tests/safe_optional_test.w --test tests/safe_sync_test.w --test tests/safe_mode_test.w --test tests/safe_lifetime_test.w
+json: --files structures/json.w --sample 80 --test structures/json_test.w
+str: --files lib/str.w --sample 80 --test lib/str_test.w
+sha256: --files lib/sha256.w --sample 40 --test tests/sha256_test.w
+path: --files lib/path.w --sample 80 --test lib/path_test.w
+hash_table: --files structures/hash_table.w --sample 80 --test structures/hash_table_test.w
+format: --files lib/format.w --sample 80 --test lib/format_test.w
+bitset: --files structures/bitset.w --sample 40 --test structures/bitset_test.w

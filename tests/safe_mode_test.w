@@ -272,3 +272,31 @@ void test_safe_buffer_metadata_lifetimes():
 	safe_case(c"int main():\n\town int* p = new int\n\tint[1] a\n\tref int* size = &a.length\n\treturn *size\n", c"buffer metadata cannot be borrowed")
 	safe_case(c"struct Size:\n\tint length\nref int* field(ref Size* p):\n\treturn &p.length\nint main():\n\town Size* p = new Size\n\tp.length = 6\n\tref int* r = field(p)\n\treturn *r - 6\n", 0)
 	safe_case(c"ref int* element(int[] s):\n\tint[] t = s[0:1]\n\treturn &t[0]\nint main():\n\tint[1] a\n\ta[0] = 7\n\tref int* r = element(a[0:1])\n\treturn *r - 7\n", 0)
+
+
+# Reading or indexing through a raw pointer needs an unsafe block. The
+# curated variants (tests/mutate/variants.txt, safe-raw-pointer) found
+# that only the diagnostics entry's example reached this rule.
+void test_safe_raw_pointer_access():
+	safe_case(c"import lib.lib\nint main():\n\town int* p = new int\n\t*p = 3\n\treturn *cast(int*, malloc(8))\n", c"raw pointer access requires an unsafe interface")
+	safe_case(c"import lib.lib\nint main():\n\town int* p = new int\n\t*p = 3\n\treturn cast(int*, malloc(8))[0]\n", c"raw pointer access requires an unsafe interface")
+	safe_case(c"import lib.lib\nint main():\n\town int* p = new int\n\t*p = 3\n\tint value = 0\n\tunsafe:\n\t\tint* raw = cast(int*, malloc(8))\n\t\t*raw = 3\n\t\tvalue = *raw\n\t\tfree(raw)\n\treturn value - *p\n", 0)
+
+
+# The unsafe boundary keeps checked pointers and checked calls out of
+# the block. The curated variants (safe-unsafe-checked-pointer and
+# safe-unsafe-checked-call) found that no case declared a checked
+# pointer, or called a function with a checked contract, inside one.
+void test_safe_unsafe_boundary():
+	safe_case(c"int main():\n\town int* p = new int\n\tunsafe:\n\t\town int* q = new int\n\treturn 0\n", c"unsafe blocks cannot manipulate checked pointers")
+	safe_case(c"int main():\n\town int* p = new int\n\tint n = 0\n\tunsafe:\n\t\tref int* r = &n\n\treturn 0\n", c"unsafe blocks cannot manipulate checked pointers")
+	safe_case(c"int take(ref int* p):\n\treturn *p\nint main():\n\town int* p = new int\n\tint n = 0\n\tint m = 4\n\tunsafe:\n\t\tn = take(&m)\n\treturn n - 4\n", c"checked calls must remain outside unsafe blocks")
+	safe_case(c"int take(ref int* p):\n\treturn *p\nint main():\n\town int* p = new int\n\tint n = 0\n\tint m = 4\n\tunsafe:\n\t\tm = 5\n\tn = take(&m)\n\treturn n - 5\n", 0)
+
+
+# A checked pointer has no "not yet assigned" state: an owner declared
+# without a value would be dropped as garbage. The curated variants
+# (safe-pointer-initialized) found no case for the owner form.
+void test_safe_declarations_need_initializers():
+	safe_case(c"int main():\n\town int* p\n\treturn 0\n", c"checked pointers require initialization")
+	safe_case(c"int main():\n\tint n = 0\n\tref int* r\n\treturn n\n", c"references require initialization")

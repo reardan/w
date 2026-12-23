@@ -89,6 +89,25 @@ void test_replace_multi_char():
 	str_test_expect(c"copy", replace(c"copy", c"", c"zz"))
 
 
+# A match at offset 0 counts toward the result's size like any other.
+# The grown result is large on purpose: a buffer sized without that
+# match is overrun by a megabyte, which the allocator reports on free
+# (an overrun of a byte or two can hide in a block's padding).
+void test_replace_match_at_start_grows():
+	str_test_expect(c"XXbc", replace(c"abc", c"a", c"XX"))
+	int big = 1 << 20
+	char* wide = cast(char*, malloc(big + 1))
+	for i in range(big): wide[i] = 'w'
+	wide[big] = 0
+	char* got = replace(c"a.", c"a", wide)
+	assert_equal(big + 1, strlen(got))
+	assert_equal('w', got[0])
+	assert_equal('w', got[big - 1])
+	assert_equal('.', got[big])
+	free(got)
+	free(wide)
+
+
 void test_join():
 	list[char*] pieces = list[char*]{c"a", c"b", c"c"}
 	str_test_expect(c"a, b, c", join(pieces, c", "))
