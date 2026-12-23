@@ -739,6 +739,14 @@ char* wexec_cache_key(char* name, json_value* target):
 	# made under it is never taken for a plain one, or the reverse.
 	char* env_flags = env_get(c"W_FLAGS")
 	if ((env_flags != 0) && (env_flags[0] != 0)): deps_hash_cstr(&h, env_flags)
+	# $W_TEST_ISOLATE picks the test runner's mode in every step that runs
+	# a test binary (lib/testing.w), so a result recorded under one
+	# setting must not answer for another. An unset variable adds nothing:
+	# plain keys stay what they were.
+	char* env_isolate = env_get(c"W_TEST_ISOLATE")
+	if ((env_isolate != 0) && (env_isolate[0] != 0)):
+		deps_hash_cstr(&h, c"W_TEST_ISOLATE")
+		deps_hash_cstr(&h, env_isolate)
 
 	json_value* deps = jfield_array(target, c"deps")
 	if (deps != 0):

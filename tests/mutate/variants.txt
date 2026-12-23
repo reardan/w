@@ -332,6 +332,16 @@ replace:
 build: compiler
 check: bin/wfixture bin/wv2 tests/test_gate_warning_fixture.w
 
+variant test-registry-file-teardown
+rule: a program's testing_file_teardown is handed to the runner after the last test
+file: compiler/test_registry.w
+find: test_registry_emit_hook(c"__w_test_file_teardown", c"testing_file_teardown")
+replace: test_registry_emit_hook(c"__w_test_file_teardown", c"testing_file_teardown_")
+build: compiler
+setup: bin/wv2 x86 tests/testing_hooks_fixture.w -o bin/testing_hooks_fixture
+check: bin/testing_hooks_fixture --isolate=on
+expect_stdout: teardown: value 41, setup runs 1
+
 variant script-profile-pointer-cast
 rule: --profile=script rejects a cast to a pointer type
 file: compiler/script_profile.w
@@ -471,6 +481,25 @@ setup: bin/wv2 x86 tests/testing_isolate_fixture.w -o bin/testing_isolate_fixtur
 check: bin/testing_isolate_fixture --isolate
 expect_fail
 expect_stdout: Test 'test_fails_an_assertion()' FAILED: exit status 1.
+expect_stdout: Summary: 1 passed, 2 failed, 0 skipped [isolated]
+
+variant testing-file-setup-runs
+rule: testing_file_setup runs once, in the runner, before the first test
+file: lib/testing.w
+find: testing_run_hook(c"File setup", testing_setup_name, setup)
+replace: testing_setup_name = 0
+setup: bin/wv2 x86 tests/testing_hooks_fixture.w -o bin/testing_hooks_fixture
+check: bin/testing_hooks_fixture --isolate=on
+
+variant testing-default-is-isolation
+rule: with neither --isolate nor W_TEST_ISOLATE, an untraced Linux run forks per test
+file: lib/testing.w
+find: return tracer == 0
+replace: return 0
+setup: bin/wv2 x86 tests/testing_isolate_fixture.w -o bin/testing_isolate_fixture
+env: W_TEST_ISOLATE=
+check: bin/testing_isolate_fixture
+expect_fail
 expect_stdout: Summary: 1 passed, 2 failed, 0 skipped [isolated]
 
 variant testing-isolated-failure-fails-run

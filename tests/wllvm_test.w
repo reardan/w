@@ -341,7 +341,7 @@ void test_wllvm_native_differential():
 	wllvm_test_differential(clang, c"tests/wllvm_extern_fixture.w", 54)
 	wllvm_test_differential(clang, c"tests/wllvm_container_fixture.w", 14)
 	wllvm_test_differential(clang, c"tests/wllvm_float_fixture.w", 34)
-	wllvm_test_differential(clang, c"tests/wllvm_registry_fixture.w", 12)
+	wllvm_test_differential(clang, c"tests/wllvm_registry_fixture.w", 117)
 	wllvm_test_differential(clang, c"tests/wllvm_runtime_fixture.w", 21)
 	wllvm_test_differential(clang, c"tests/wllvm_math_fixture.w", 0)
 	wllvm_test_differential(clang, c"tests/wllvm_half_fixture.w", 50)

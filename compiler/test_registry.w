@@ -15,6 +15,12 @@ in a library module is silently run as a test by every program that
 imports the module and lib.testing. The words 'test-gate: allow' in a
 comment on the function's definition line accept it where it stands.
 
+Per-file hooks (Rattle-gap plan unit T1): a program's zero-argument
+testing_file_setup and testing_file_teardown functions are handed to the
+runner's __w_test_file_setup(name, fn) before the first test's call and
+to __w_test_file_teardown(name, fn) after the last one's. They are not
+tests: the names do not start with test_.
+
 This file is compiled by the committed seed: only seed-understood
 syntax here.
 */
@@ -28,11 +34,11 @@ int test_registry_is_test(int symbol):
 	return sym_num_args(symbol) == 0
 
 
-# Emit __w_run_tests(name, fn) with both operands materialized inline:
+# Emit runner(name, fn) with both operands materialized inline:
 # callee first, then the arguments (the first at the highest stack
 # offset), the same layout for_iter_call and the postfix call path use.
-void test_registry_emit_call(char* name):
-	sym_get_value(c"__w_run_tests")
+void test_registry_emit_runner_call(char* runner, char* name):
+	sym_get_value(runner)
 	push_eax()
 	be_emit_inline_cstr(strlen(name), name)
 	push_eax()
@@ -41,6 +47,23 @@ void test_registry_emit_call(char* name):
 	mov_eax_esp_plus(2 << word_size_log2)
 	call_eax()
 	be_pop(3)
+
+
+void test_registry_emit_call(char* name):
+	test_registry_emit_runner_call(c"__w_run_tests", name)
+
+
+# Per-file hooks (docs/testing.md, "Setup and teardown for a whole
+# file"): when the program defines the zero-argument function hook and
+# the runner defines the function that takes it, hand it over. A runner
+# without that function (an older lib/testing.w, a program with its own
+# __w_run_tests) gets the calls it always got.
+void test_registry_emit_hook(char* runner, char* hook):
+	int t = sym_lookup(hook)
+	if (t < 0): return;
+	if (test_registry_is_test(t) == 0): return;
+	if (sym_lookup(runner) < 0): return;
+	test_registry_emit_runner_call(runner, hook)
 
 
 int test_registry_contains(char* text, int length, char* word):
@@ -121,6 +144,7 @@ void w_test_registry_finish():
 	be_function_prologue()
 	int frame_words = be_frame_words()
 	stack_pos = stack_pos + frame_words
+	test_registry_emit_hook(c"__w_test_file_setup", c"testing_file_setup")
 	int t = 0
 	while (t <= table_pos - 1):
 		char* name = table + t
@@ -128,6 +152,7 @@ void w_test_registry_finish():
 		if (starts_with(name, c"test_")):
 			if (test_registry_is_test(t)): test_registry_emit_call(name)
 		t = next_token(t)
+	test_registry_emit_hook(c"__w_test_file_teardown", c"testing_file_teardown")
 	be_return_bare()
 	be_function_epilogue()
 	stack_pos = stack_pos - frame_words

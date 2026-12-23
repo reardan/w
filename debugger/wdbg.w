@@ -1290,6 +1290,23 @@ void wdbg_attach_compile(char* target):
 	link_impl(n, argv, 1, 0)
 
 
+# The debuggee has its own copy of lib/lib.w, whose _main never ran, so
+# its environment pointer is still 0 and its env_get finds nothing. Hand
+# it this process's environment. W_TEST_ISOLATE=0 is added unless the
+# user set the variable to something: a test file's runner (lib/testing.w) would
+# otherwise fork a process per test, and a breakpoint in a test would
+# stop in a child that the runner kills at its per-test deadline.
+void wdbg_give_environment():
+	int slot = sym_address(c"environ_ptr")
+	if (slot == 0): return;
+	char** environment = env_current()
+	char* chosen = env_get(c"W_TEST_ISOLATE")
+	int unset = chosen == 0
+	if (unset == 0): unset = chosen[0] == 0
+	if (unset): environment = env_copy_with(environment, c"W_TEST_ISOLATE", c"0")
+	save_word(cast(char*, slot), cast(int, environment))
+
+
 int wdbg_main(int argc, int argv):
 	# A no-op when the compiler driver ('w --debug') already allocated
 	malloc_host_freelist_mode()
@@ -1357,6 +1374,10 @@ int wdbg_main(int argc, int argv):
 	reg_args_disabled = 1
 	int first_node = retained_node_count()
 	compile_input_file(target)
+	# A debuggee that imports lib.testing calls __w_test_main, which a
+	# batch compile synthesizes at its end (compiler/test_registry.w):
+	# do the same here, or the runner calls a function with no body.
+	w_test_registry_finish()
 	# On-demand runtimes for to_json/from_json and f"..." template
 	# strings used by the debuggee, plus its queued generic
 	# instantiations; then the checker, before the debuggee runs (#713)
@@ -1364,6 +1385,7 @@ int wdbg_main(int argc, int argv):
 
 	int* target_main = cast(int*, sym_address(c"main"))
 	asserts(c"debuggee has no main()", target_main != 0)
+	wdbg_give_environment()
 
 	bp_init()
 	dbg_memory_init()

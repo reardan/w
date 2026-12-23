@@ -1,10 +1,14 @@
 # wbuild: x64
-# lib/testing.w's process-per-test mode (--isolate / W_TEST_ISOLATE) and
-# the child supervision under it (lib/forked_child.w): unit tests below,
-# plus the end-to-end verdicts on two fixture programs, x86 and x64.
+# lib/testing.w's process-per-test mode (the default on Linux, chosen
+# with --isolate / W_TEST_ISOLATE) and the child supervision under it
+# (lib/forked_child.w): unit tests below, plus the end-to-end verdicts
+# on two fixture programs, x86 and x64. A step that must see the
+# default sets W_TEST_ISOLATE to the empty string, so the mode the whole
+# suite was started with does not reach it.
 # wbuild: step="bin/wv2 x86 tests/testing_isolate_fixture.w -o bin/testing_isolate_fixture"
 # wbuild: step="bin/testing_isolate_fixture --isolate" expect_fail expect_stdout="Test 'test_passes()' passed!" expect_stdout="Test 'test_fails_an_assertion()' FAILED: exit status 1." expect_stdout="Test 'test_dereferences_null()' FAILED: killed by signal 11 (SIGSEGV)." expect_stdout="Summary: 1 passed, 2 failed, 0 skipped [isolated]" expect_stdout="  test_fails_an_assertion: exit status 1" expect_stdout="  test_dereferences_null: killed by signal 11 (SIGSEGV)" expect_stdout="Tests FAILED: 2 test(s) failed under isolation." expect_stderr="Assertion failed.  wanted int(1) got int(2)" expect_stderr="fatal signal: SIGSEGV" reject_stdout="All tests passed!"
 # wbuild: step="bin/testing_isolate_fixture" env="W_TEST_ISOLATE=1" expect_fail expect_stdout="Summary: 1 passed, 2 failed, 0 skipped [isolated]"
+# wbuild: step="bin/testing_isolate_fixture" env="W_TEST_ISOLATE=" expect_fail expect_stdout="Test 'test_dereferences_null()' FAILED: killed by signal 11 (SIGSEGV)." expect_stdout="Summary: 1 passed, 2 failed, 0 skipped [isolated]" reject_stderr="test isolation is"
 # wbuild: step="bin/testing_isolate_fixture --isolate=on --filter=passes" expect_stdout="Summary: 1 passed, 0 failed, 2 skipped (filter 'passes') [isolated]" expect_stdout="All tests passed!"
 # wbuild: step="bin/testing_isolate_fixture --isolate --shard=1/3" expect_fail expect_stdout="Summary: 0 passed, 1 failed, 2 skipped [shard 1/3] [isolated]" expect_stdout="Tests FAILED: 1 test(s) failed under isolation." reject_stdout="the shard selected no test"
 # wbuild: step="bin/testing_isolate_fixture --isolate --filter=null" expect_fail expect_stdout="Summary: 0 passed, 1 failed, 2 skipped (filter 'null') [isolated]" reject_stdout="the filter matched no test"
@@ -37,6 +41,7 @@
 # wbuild: step="bin/wrun arm64 bin/testing_isolate_more_fixture_arm64 --isolate --test-timeout=3000 --filter=state,exit,hangs,last" expect_fail expect_stdout="Test 'test_state_is_fresh()' passed!" expect_stdout="Test 'test_calls_exit_three()' FAILED: exit status 3." expect_stdout="Test 'test_hangs()' FAILED: timed out after 3000 ms." expect_stdout="Summary: 4 passed, 2 failed, 1 skipped (filter 'state,exit,hangs,last') [isolated]"
 # wbuild: target=testing_isolate_wasm_test tag=tests_wasm dep=wv2 dep=wrun input=tests/testing_runner_fixture.w input=lib/testing.w input=lib/forked_child.w
 # wbuild: step="bin/wv2 wasm tests/testing_runner_fixture.w -o bin/testing_isolate_fallback.wasm"
+# wbuild: step="bin/wrun wasm bin/testing_isolate_fallback.wasm" env="W_TEST_ISOLATE=" expect_stdout="Summary: 3 passed, 0 failed, 0 skipped" expect_stdout="All tests passed!" reject_stdout="[isolated]" reject_stderr="test isolation is"
 # wbuild: step="bin/wrun wasm bin/testing_isolate_fallback.wasm --isolate" expect_stderr="test isolation is not supported on this target (no fork): running the tests in one process" expect_stdout="Summary: 3 passed, 0 failed, 0 skipped" expect_stdout="All tests passed!" reject_stdout="[isolated]"
 import lib.testing
 import lib.forked_child
@@ -55,6 +60,47 @@ void test_parse_ms_rejects_everything_else():
 	assert_equal(-1, testing_parse_ms(c"1.5"))
 	assert_equal(-1, testing_parse_ms(c"2147483648"))
 	assert_equal(-1, testing_parse_ms(c"99999999999"))
+
+
+void test_tracer_pid_field():
+	assert_equal(0, testing_tracer_pid(c"Name:\ttest\nUmask:\t0022\nTracerPid:\t0\nUid:\t1000\n"))
+	assert_equal(4711, testing_tracer_pid(c"Name:\ttest\nTracerPid:\t4711\n"))
+	assert_equal(12, testing_tracer_pid(c"TracerPid: 12"))
+	# only at the start of a line, and only with a number
+	assert_equal(-1, testing_tracer_pid(c"Name:\tTracerPid:\t5\n"))
+	assert_equal(-1, testing_tracer_pid(c"TracerPid:\tnone\n"))
+	assert_equal(-1, testing_tracer_pid(c"Name:\ttest\n"))
+	assert_equal(-1, testing_tracer_pid(c""))
+
+
+# Untraced, on a host with /proc and fork: process per test is the
+# default. A process that a tracer holds keeps the single-process mode
+# and says so; PTRACE_TRACEME (request 0) makes this test's own process
+# the tracer of a forked child, which is enough for the kernel to name
+# it in the child's TracerPid.
+void test_default_is_isolation_unless_traced():
+	if (forked_child_can_fork() == 0): return
+	assert_equal(1, testing_default_isolate())
+	char* ends = cast(char*, malloc(8))
+	assert_equal(0, pipe2(cast(int*, ends), o_cloexec))
+	int reader = load_int32(ends)
+	int writer = load_int32(ends + 4)
+	free(ends)
+	int pid = fork()
+	asserts(c"fork failed", pid >= 0)
+	if (pid == 0):
+		close(reader)
+		dup2(writer, 2)
+		if (sys_ptrace(0, 0, 0, 0) != 0): exit(50)
+		exit(40 + testing_default_isolate())
+	close(writer)
+	char* buffer = cast(char*, malloc(257))
+	forked_child_supervise(pid, reader, 10000, buffer, 256)
+	close(reader)
+	assert_equal(0, forked_child_signaled(forked_child_status))
+	assert_equal(40, forked_child_exit_code(forked_child_status))
+	assert_strings_equal(c"test isolation is off: this process is being traced (--isolate turns it on)\n", buffer)
+	free(buffer)
 
 
 void test_wait_status_decoding():
