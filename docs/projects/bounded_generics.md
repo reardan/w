@@ -1,12 +1,15 @@
 # Bounded generics by structural matching
 
-Status: design only (December 2026, issue #936, unit B3 of
-[rust_gap_plan.md](rust_gap_plan.md)). No compiler code exists for
-anything in this document. Every statement about what the compiler does
-today was checked against the tree at the commit that adds this file
-(after operator comparisons, unit B5, and module privacy, unit B2) with
-the probe programs listed under [Probes](#probes); the claims cite them
-as P1, P2, ...
+Status: being implemented (December 2026, issue #936, unit B3 of
+[rust_gap_plan.md](rust_gap_plan.md)).
+[Implementation status](#implementation-status) says which units of the
+[plan](#implementation-plan) exist, with their tests and diagnostic
+codes, and where the code differs from the design below. The design
+text itself is kept as written. Every statement in it about what the
+compiler did before this work was checked against the tree at the
+commit that added this file (after operator comparisons, unit B5, and
+module privacy, unit B2) with the probe programs listed under
+[Probes](#probes); the claims cite them as P1, P2, ...
 
 Decided before this design:
 
@@ -628,6 +631,75 @@ change with its own tests and leaves the tree working.
 Units 1 to 3 are the minimum that is useful on its own. Unit 5 is the
 largest and the only one that needs new compiler infrastructure (the
 checkpoint outside the REPL).
+
+## Implementation status
+
+| Unit | State |
+|---|---|
+| 1. Interface declarations | Implemented (`grammar/interface.w`) |
+| 2. Bounds in headers | Not implemented |
+| 3. The instantiation check | Not implemented |
+| 4. Methods on built-in receivers | Not implemented |
+| 5. The definition check | Not implemented |
+| 6. Adoption | Not implemented |
+| 7 to 9 | Not implemented |
+
+### Unit 1: interface declarations
+
+`interface NAME[T]:` is parsed by `interface_declaration()`
+(`grammar/interface.w`), called from `program_declaration` and from the
+REPL's declaration dispatch. An interface is a record of the generics
+registry of kind 2 (so the registry's re-parse machinery and the REPL's
+rollback cover it) plus one `interface_requirement` per body line: kind,
+name or operator, source span and the prototype's text. Nothing is
+compiled and no symbol or type is declared. The body is parsed once,
+with the parameter bound to a placeholder type, to report what is wrong
+with it where it is written.
+
+- The word is contextual by the rule `namespace` uses: `interface`
+  followed by a space at the start of a declaration, when no type or
+  symbol has that name. Fields, parameters, locals and functions named
+  `interface` are unaffected (`lib/dbus.w`, `tests/interface_test.w`).
+- A body may be empty, may hold `pass`, and a prototype may end in `;`.
+- `w symbols --json` reports kind `interface`, type `NAME[T]`, a
+  `requirements` array with the prototypes as written, and `private_to`
+  for a private or unexported one. The human form adds one
+  `requirement NAME.method: prototype` line each.
+- `w defhash` records kind `interface`.
+- `tests/parser_generator/w.pg` has `interface_decl`; `wfmt` formats
+  prototypes like any other and leaves a body line that is no prototype
+  as written.
+
+Decided differently from the design, or left open by it:
+
+- **An operator requirement takes two parameters of type `T`.** The
+  design shows only that shape; `T operator*(T a, int k)` is rejected
+  (W0456) rather than left undefined, because the built-in table below
+  is specified for two values of one type.
+- **The requirement's text is the source line with whitespace runs
+  collapsed**, not a rendering of the parsed types, so a diagnostic
+  quotes what was written.
+- **`interface NAME:` with no parameter and `interface NAME[A, B]:`**
+  share one message (W0455).
+
+| Diagnostic | Code | Fixture |
+|---|---|---|
+| `an interface body holds function prototypes (found 'int x')` | W0450 | `interface_body_error_fixture.w` and the other `interface_body_*` fixtures |
+| `an interface body starts on a new, indented line` | W0450 | `interface_body_same_line_error_fixture.w` |
+| `requirement 'int count()' does not mention 'T'` | W0451 | `interface_mention_error_fixture.w` |
+| `a method requirement takes 'T*' first: 'int area(T self)' (method calls pass the receiver's address)` | W0452 | `interface_receiver_error_fixture.w`, `interface_receiver_second_error_fixture.w` |
+| `operator '>' is derived from operator '<'; require 'bool operator<' instead` | W0453 | `interface_derived_error_fixture.w`, `interface_derived_equality_error_fixture.w` |
+| `interface 'shape' already requires 'area'` | W0454 | `interface_duplicate_error_fixture.w`, `interface_duplicate_operator_error_fixture.w` |
+| `interface 'shape' redefined` (note: the first declaration) | W0455 | `interface_redefined_error_fixture.w` |
+| `interface name expected after 'interface'` | W0455 | `interface_name_error_fixture.w` |
+| `interface 'converts' takes exactly one type parameter: 'interface NAME[T]:'` | W0455 | `interface_parameters_error_fixture.w`, `interface_no_parameter_error_fixture.w` |
+| `an operator requirement takes two parameters of type 'T': 'T operator*(T a, int k)'` | W0456 | `interface_operator_operands_error_fixture.w`, `interface_operator_arity_error_fixture.w` |
+| `operator '&' cannot be overloaded`, `operator '<' must return bool` (the operator definition's own messages) | W0123, W0442 | `interface_operator_token_error_fixture.w`, `interface_operator_result_error_fixture.w` |
+
+Tests: `interface_test` (x86, x64, `--streaming`, `--ast-required`,
+`symbols`, `check`), `interface_error_test` (the fixtures),
+`interface_codes_test` (the codes, both front ends),
+`repl_interface_test`.
 
 ## Dynamic dispatch (unit 8)
 

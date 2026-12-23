@@ -96,7 +96,7 @@ struct generic_field_ast:
 # count reads through a helper that tolerates the null list.
 struct generic_def_record:
 	char* name
-	int kind          # 0 function, 1 struct
+	int kind          # 0 function, 1 struct, 2 interface (grammar/interface.w)
 	char* file        # path to reopen for the re-parse
 	int offset        # byte offset of the span start
 	int line          # 0-based, for diagnostics during the re-parse
@@ -164,8 +164,8 @@ char* generic_def_param_name(int def, int i):
 	return cast(char*, load_ptr(names + i * __word_size__))
 
 
-# Registered generic of the given kind (0 function, 1 struct) with this
-# name, or -1. Functions and structs live in separate namespaces, like
+# Registered generic of the given kind (0 function, 1 struct, 2
+# interface) with this name, or -1. Functions and structs live in separate namespaces, like
 # the symbol table and the type table do.
 int generic_def_lookup(char* name, int kind):
 	int i = 0
@@ -1274,6 +1274,9 @@ int generic_infer_placeholder(int i):
 			save_ptr(generic_infer_placeholders + j * __word_size__, -1)
 			j = j + 1
 	int t = load_ptr(generic_infer_placeholders + i * __word_size__)
+	# A rollback (repl/core.w) truncates the type table: a placeholder
+	# first made by the entry it discarded is gone, or its index reused.
+	if ((t >= type_count()) || ((t >= 0) && (type_get_name(t)[0] != '@'))): t = -1
 	if (t < 0):
 		char* index_name = itoa(i)
 		t = type_push_size(strjoin(c"@", index_name), word_size)
@@ -1953,6 +1956,9 @@ void import_scope_hide(char* definition_file);
 void import_scope_restore();
 
 
+void interface_registry_truncate(int defs);   /* grammar/interface.w */
+
+
 # Drain cursors: global so repeated drains (the REPL drains once per
 # entry; link_impl drains again after the runtime imports) resume where
 # the previous drain stopped instead of re-resolving patched records.
@@ -1988,6 +1994,7 @@ void generic_finish_instantiations():
 # type records were rolled back with it, so a record kept here would hand a
 # later call a released body or signature type, or patch a released chain.
 void generic_registry_truncate(int defs, int insts, int forwards):
+	interface_registry_truncate(defs)
 	while (generic_def_count() > defs): generic_defs.pop()
 	while (generic_inst_count() > insts):
 		int last = generic_insts.length - 1
@@ -2094,7 +2101,8 @@ void generic_check_instantiate_all():
 		# A generic of the auto-imported runtime (structures/w_list.w's
 		# __w_list_after) is in every program: probing it would charge
 		# each check for a body the checked file's author cannot change.
-		if ((generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0) && (import_in_auto_closure(generic_def_file(d)) == 0)):
+		# An interface (kind 2) has no body to probe.
+		if ((generic_def_kind(d) != 2) && (generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0) && (import_in_auto_closure(generic_def_file(d)) == 0)):
 			int n = generic_def_param_count(d)
 			int args = cast(int, malloc(generic_max_params * __word_size__))
 			for i in range(n): save_ptr(args + i * __word_size__, int_type)

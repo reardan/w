@@ -117,6 +117,11 @@ literal KW_STATIC "static"
 # they are also listed in name_token.
 literal KW_NAMESPACE "namespace"
 literal KW_USING "using"
+# 'interface' is contextual in the compiler as well
+# (grammar/interface.w; docs/projects/bounded_generics.md): a field or
+# parameter named 'interface' stays a name, so it is also listed in
+# name_token.
+literal KW_INTERFACE "interface"
 
 literal ELLIPSIS "..."
 literal SHL_ASSIGN "<<="
@@ -186,7 +191,7 @@ rule program = separator* top_item* EOF
 rule separator = NEWLINE
 rule top_item = declaration separator* | statement separator*
 
-rule declaration = attribute_decl | import_decl | namespace_decl | using_decl | c_lib_decl | extern_decl | inline_asm_decl | asm_decl | struct_decl | union_decl | enum_decl | type_alias_decl | generator_decl | kernel_decl | export_decl | static_decl | thread_local_decl | message_decl | operator_def | function_decl | global_decl
+rule declaration = attribute_decl | import_decl | namespace_decl | using_decl | interface_decl | c_lib_decl | extern_decl | inline_asm_decl | asm_decl | struct_decl | union_decl | enum_decl | type_alias_decl | generator_decl | kernel_decl | export_decl | static_decl | thread_local_decl | message_decl | operator_def | function_decl | global_decl
 rule attribute_decl = AT name_token attribute_args
 rule attribute_args = LPAREN attribute_arg RPAREN |
 rule attribute_arg = STRING | expression
@@ -196,7 +201,7 @@ rule import_alias_opt = KW_AS name_token |
 rule import_attestation_opt = KW_UNSAFE STRING |
 rule dotted_name = name_token dotted_tail*
 rule dotted_tail = DOT name_token
-rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING
+rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING | KW_INTERFACE
 # 'namespace geo:' then indented declarations; 'using geo.inner'
 # (grammar/namespace_declaration.w). PG blocks are line-based and blind
 # to indentation, so a definition's body cannot tell where the next
@@ -209,6 +214,18 @@ rule namespace_line = NEWLINE tab_prefix namespace_tokens | NEWLINE
 rule namespace_tokens = namespace_token namespace_tokens |
 rule namespace_token = asm_token | AT | CARET | COLON_ASSIGN | KW_ASM_NATIVE | KW_SIZEOF | MINUS_MINUS | PLUS_PLUS | QUESTION | TILDE
 rule using_decl = KW_USING dotted_name
+# 'interface ordered[T]:' then one requirement prototype per indented
+# line (grammar/interface.w). Like a block, the body ends at the first
+# line that does not start with a tab. The last two alternatives are
+# parse-only: 'pass' is a statement, and a line of any tokens keeps the
+# rejected body lines of the interface_*_error_fixture.w files parsing
+# under the repo-wide sweep (wfmt leaves such a line as written).
+rule interface_decl = KW_INTERFACE name_token generic_opt COLON interface_body
+rule interface_body = interface_line interface_body |
+rule interface_line = NEWLINE tab_prefix interface_item | NEWLINE tab_prefix | NEWLINE
+rule interface_item = type_ref KW_OPERATOR operator_token LPAREN param_list RPAREN interface_item_end | type_ref name_token LPAREN param_list RPAREN interface_item_end | statement | interface_tokens
+rule interface_item_end = SEMI |
+rule interface_tokens = namespace_token interface_tokens | namespace_token
 rule c_lib_decl = KW_C_LIB STRING
 rule extern_decl = KW_EXTERN type_ref IDENT LPAREN extern_param_list RPAREN extern_alias | KW_EXTERN type_ref IDENT
 rule extern_alias = ASSIGN STRING |
@@ -258,7 +275,7 @@ rule message_number = ASSIGN NUMBER |
 # global_decl (type 'module', name 'private'), and 'private' before a
 # namespace member is inside a namespace body, which is free-form.
 rule export_decl = KW_EXPORT export_target
-rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | global_decl
+rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | interface_decl | global_decl
 # file-local functions and globals: 'static' before the definition
 rule static_decl = KW_STATIC static_target
 rule static_target = function_decl | global_decl

@@ -677,6 +677,7 @@ current state:
 		dynamic typing / var (docs/projects/dynamic_var.md)
 		generics/templates with explicit instantiation (docs/projects/generics.md)
 		generic type-argument inference at call sites (docs/projects/generics.md)
+		interface declarations: 'interface ordered[T]:' with operator and method requirement prototypes (docs/projects/bounded_generics.md, unit 1)
 		asm function bodies: `asm x86:`/`x64:`/`arm64:` string-line blocks with a portable W body (docs/projects/asm_functions.md)
 
 	future language features:

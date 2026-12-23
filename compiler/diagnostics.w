@@ -1207,3 +1207,12 @@ void diag_code_table():
 	diag_code_row(c"W0447", c"'@' is not supported on '@'")
 	diag_code_row(c"W0448", c"'module private' is @")
 	diag_code_row(c"W0449", c"a 'module private' file cannot @")
+	# interface declarations (grammar/interface.w; rust_gap_plan B3,
+	# docs/projects/bounded_generics.md)
+	diag_code_row(c"W0450", c"an interface body @")
+	diag_code_row(c"W0451", c"requirement '@' does not mention '@'")
+	diag_code_row(c"W0452", c"a method requirement takes '@*' first: '@' (method calls pass the receiver's address)")
+	diag_code_row(c"W0453", c"operator '@' is derived from operator '@'; require 'bool operator@' instead")
+	diag_code_row(c"W0454", c"interface '@' already requires '@'")
+	diag_code_row(c"W0455", c"interface @")
+	diag_code_row(c"W0456", c"an operator requirement takes two parameters of type '@': '@'")

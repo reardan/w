@@ -3420,6 +3420,63 @@ void symbols_emit(int json, char* name, char* kind, char* type_name, int file_in
 	else: symbols_emit_human(name, kind, type_name, file_index, line, column)
 
 
+# Interfaces (grammar/interface.w): kind "interface", type 'NAME[T]', and
+# the requirement prototypes as written.
+void symbols_dump_interfaces(int json):
+	for i in range(interface_count()):
+		interface_record* rec = interface_records[i]
+		char* lead = strjoin(rec.name, c"[")
+		char* open_name = strjoin(lead, interface_param_name(i))
+		char* type_name = strjoin(open_name, c"]")
+		free(lead)
+		free(open_name)
+		if (json):
+			diag_write_cstr(c"{")
+			diag_write_json_field(c"name", rec.name)
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"kind", c"interface")
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"type", type_name)
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"file", debug_file_name(rec.file_index))
+			diag_write_cstr(c", ")
+			diag_write_json_int_field(c"line", rec.line)
+			diag_write_cstr(c", ")
+			diag_write_json_int_field(c"column", rec.column)
+			diag_write_cstr(c", ")
+			diag_write_json_field(c"arch", symbols_arch_name())
+			char* private_to = ns_private_owner(rec.name)
+			if (private_to != 0):
+				diag_write_cstr(c", ")
+				diag_write_json_field(c"private_to", private_to)
+				free(private_to)
+			diag_write_cstr(c", ")
+			diag_write_json_string(c"requirements")
+			diag_write_cstr(c": [")
+			interface_requirement* requirement = rec.first
+			while (requirement != 0):
+				if (requirement != rec.first): diag_write_cstr(c", ")
+				diag_write_json_string(requirement.text)
+				requirement = requirement.next
+			diag_write_cstr(c"]}\x0a")
+			diag_flush()
+		else:
+			symbols_emit_human(rec.name, c"interface", type_name, rec.file_index, rec.line, rec.column)
+			interface_requirement* line = rec.first
+			while (line != 0):
+				char* dotted = strjoin(rec.name, c".")
+				char* member = dotted
+				if (line.kind == 0):
+					member = strjoin(dotted, c"operator")
+					free(dotted)
+				char* full = strjoin(member, line.name)
+				free(member)
+				symbols_emit_human(full, c"requirement", line.text, rec.file_index, line.line + 1, line.column + 1)
+				free(full)
+				line = line.next
+		free(type_name)
+
+
 void symbols_dump(int json):
 	int t = 0
 	while (t <= table_pos - 1):
@@ -3438,6 +3495,7 @@ void symbols_dump(int json):
 		if (type_decl_file_index(i) >= 0):
 			symbols_emit(json, type_get_name(i), symbols_type_kind_name(i), type_get_name(i), type_decl_file_index(i), type_decl_line(i), type_decl_column(i), i)
 		i = i + 1
+	symbols_dump_interfaces(json)
 
 
 # 1 when the type record belongs in the --layout view: a base (non-pointer)

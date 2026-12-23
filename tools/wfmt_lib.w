@@ -166,6 +166,8 @@ void wfmt_assign_roles(pg_ast_node* node, pg_ast_node* parent, int verbatim):
 	# A namespace body parses as lines of any tokens (tests/parser_generator/w.pg,
 	# docs/projects/namespaces.md), so its tokens carry no roles to format by
 	if (node.kind == wlang_ast_namespace_body): verbatim = 1
+	# An interface body line that is no prototype (tests/parser_generator/w.pg)
+	if (node.kind == wlang_ast_interface_tokens): verbatim = 1
 	int n = pg_ast_child_count(node)
 	for i in range(n): wfmt_assign_roles(pg_ast_child(node, i), node, verbatim)
 	# A slice ':' is tight between simple bounds ('a[1:n]', 'a[-3:f(x)]')

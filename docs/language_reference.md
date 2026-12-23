@@ -166,6 +166,7 @@ inside a function body is computed at runtime and is not checked.
 | Asm function body | `int f(int a):` then `asm x86:` / `asm x64:` / `asm arm64:` blocks of string lines, then the W body | The block for the compile target replaces the W body, which every other target and `--no-asm` compile ([asm_functions.md](projects/asm_functions.md)). |
 | Default arguments, variadics | `int f(int a, int b = 2)`, `int sum(int... v)` | [default_args_variadics.md](projects/default_args_variadics.md) |
 | Generic function / struct | `T max[T](T a, T b):`, `struct pair[T]:` | Monomorphized. Instantiation is explicit (`max[int]`) or inferred for calls after the definition ([generics.md](projects/generics.md)). |
+| Interface | `interface ordered[T]:` then one requirement prototype per indented line: `bool operator<(T a, T b)`, `int area(T* self)` | A named set of functions a type parameter must provide. One type parameter. A requirement is an operator requirement (two parameters of type `T`, one of the definable operators) or a method requirement (first parameter `T*`). The declaration emits no code and declares no type. May be a namespace member, `private`, or `export`ed from a `module private` file ([bounded_generics.md](projects/bounded_generics.md)). |
 | Generator | `generator int count(int n):` with `yield v` | Needs `import lib.generator` ([iteration.md](projects/iteration.md)). |
 | Struct | `struct point:` then one field per indented line | Packed layout. Methods are free functions named `point_move(point* p, ...)`, called as `p.move(...)` ([struct_methods.md](projects/struct_methods.md)). |
 | Union | `union num:` | Untagged; every field is at offset 0. |
@@ -383,7 +384,7 @@ and a use in an expression.
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
 | Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` `private` `module` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` `private` `module` `interface` | Usable as ordinary names. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container
