@@ -37,8 +37,7 @@ int simd_test_state
 
 
 # 31-bit linear congruential generator; the seed is fixed per test.
-int simd_test_rand():
-	# overflow: wrap (pseudo-random step)
+int simd_test_rand(): # overflow: wrap (pseudo-random step)
 	int mask = 0x7fffffff
 	simd_test_state = (simd_test_state * 1103515245 + 12345) & mask
 	return (simd_test_state >> 8) & 0xffff

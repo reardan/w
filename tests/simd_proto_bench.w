@@ -482,8 +482,7 @@ int bench_now_ns():
 int bench_state
 
 
-int bench_rand():
-	# overflow: wrap (pseudo-random step)
+int bench_rand(): # overflow: wrap (pseudo-random step)
 	int mask = 0x7fffffff
 	bench_state = (bench_state * 1103515245 + 12345) & mask
 	return (bench_state >> 8) & 0xffff
