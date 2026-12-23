@@ -201,7 +201,7 @@ void bitset_or_of_two_sizes():
 
 
 void bitset_new_negative():
-	bitset_new(bitset_bad_index)
+	_ := bitset_new(bitset_bad_index)
 
 
 void test_bitset_preconditions_are_contracts():
