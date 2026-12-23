@@ -47,16 +47,24 @@ definition order. Each test prints `Run: 'test_x()'` and then
 `All tests passed!`:
 
 ```
-Summary: 12 passed, 0 failed, 0 skipped
+Summary: 12 passed, 0 failed, 0 skipped [isolated]
 All tests passed!
 ```
 
-A failing assertion (`lib/assert.w`, or `assert_near`) prints its
-message and a stack trace, then the runner prints a summary and the
-failing test's name before exiting 1. The summary includes earlier
-passing tests, leak failures, and this assertion failure. Later tests
-remain unrun; they are not counted as filtered/skipped. Assertions
-remain fail-fast, while leak-check failures let the remaining tests run.
+On Linux each test runs in a forked process of its own
+(["Process per test"](#process-per-test) below; the summary says
+`[isolated]`): a failing assertion (`lib/assert.w`, or `assert_near`)
+prints its message and a stack trace and fails that test, the remaining
+tests still run, and the summary names every test that failed before
+the run exits 1.
+
+In the single-process mode (`--isolate=off`, and the default where
+there is no `fork`) a failing assertion prints its message and a stack
+trace, then the runner prints a summary and the failing test's name
+before exiting 1. The summary includes earlier passing tests, leak
+failures, and this assertion failure. Later tests remain unrun; they
+are not counted as filtered/skipped. Assertions are fail-fast in that
+mode, while leak-check failures let the remaining tests run.
 Programs importing only `lib.assert` retain their existing diagnostics
 and exit behavior without a runner summary.
 
@@ -96,16 +104,18 @@ scratch files use process IDs, so those runners can safely overlap.
 
 ### Process per test
 
-By default a test file runs all its `test_*` functions in one process,
-which exits at the first failed assertion. With `--isolate` (or
-`W_TEST_ISOLATE=1` in the environment) the runner forks before each
-test, runs that one test in the child and waits for it:
+On Linux the runner forks before each test, runs that one test in the
+child and waits for it. This is the default; `--isolate=off` (or
+`W_TEST_ISOLATE=0` in the environment) selects the single-process mode,
+in which a test file runs all its `test_*` functions in one process
+that exits at the first failed assertion:
 
 ```sh
-bin/foo_test --isolate                      # one forked process per test
-W_TEST_ISOLATE=1 bin/foo_test               # same, from the environment
-bin/foo_test --isolate --test-timeout=5000  # kill a test after 5 s
+bin/foo_test                                # Linux: one forked process per test
 bin/foo_test --isolate=off                  # one process, whatever the environment says
+W_TEST_ISOLATE=0 bin/foo_test               # same, from the environment
+bin/foo_test --isolate                      # process per test, also where it is not the default
+bin/foo_test --test-timeout=5000            # kill a test after 5 s
 ```
 
 A test passes when its child exits 0. A failed assertion (exit status
@@ -125,8 +135,42 @@ Tests FAILED: 2 test(s) failed under isolation.
 
 The child shares the runner's stdout and stderr, so an assertion message
 or a crash report (`lib/crash.w`) appears between the test's `Run:` line
-and its verdict, as it does in one process.
+and its verdict, as it does in one process. The summary line ends in
+` [isolated]` when the tests ran this way; that marker and the verdict
+of a failing test are the only differences in what a run prints.
 
+- **When it is the default.** With neither `--isolate[=on|off]` nor
+  `W_TEST_ISOLATE` set (an empty value counts as unset), the runner
+  isolates where `fork` exists and `/proc/self/status` reports no
+  tracer. In practice that is Linux (x86, x64, arm64, also under
+  `qemu-user`) outside a debugger. Elsewhere the default stays one
+  process, silently:
+  - macOS has `fork` but no `/proc`, and the suite has not been run
+    under isolation there. `--isolate` works; it is not the default yet.
+  - Windows and wasm have no `fork` (see below).
+  - A process that a tracer holds (`gdb`, `strace`, `bin/wdbg --attach`)
+    prints `test isolation is off: this process is being traced (--isolate turns it on)`
+    to stderr and runs in one process: a debugger follows the runner,
+    not its children, and a breakpoint planted in a test would kill the
+    child with SIGTRAP.
+  - If `fork` itself fails while isolation is only the default (a
+    sandbox that refuses it, a process limit), the runner prints
+    `test isolation is off from 'NAME()' on: could not fork, error N`
+    and runs that test and the rest in its own process. With
+    `--isolate` given, the same failure fails the test.
+- **Stepping through a test.** Use `--isolate=off` (or
+  `W_TEST_ISOLATE=0`) whenever the test must run in the process you are
+  looking at.
+  - `bin/wdbg tests/foo_test.w` does this itself: it hands the debuggee
+    its environment with `W_TEST_ISOLATE=0` added, so `b test_name`,
+    `c`, `s`, `p value` work on a test as on any function
+    (`testing_wdbg_test`). Set `W_TEST_ISOLATE=1` yourself to debug the
+    runner's forking mode; a breakpoint in a test then stops in the
+    forked child, which the runner kills when the per-test deadline
+    passes.
+  - Under `gdb`, `strace` and `bin/wdbg --attach` the runner sees the
+    tracer and turns isolation off on its own, as described above.
+  - A `W_TRACE_THREADS` trace of a hung test (below) wants it off too.
 - **Timeout.** Each test has a deadline, 300000 ms unless
   `--test-timeout MS` (also `--test-timeout=MS`) or `W_TEST_TIMEOUT_MS`
   says otherwise; `0` means no deadline. The default is a third of
@@ -143,12 +187,13 @@ and its verdict, as it does in one process.
   out of time, a traced program answers by writing its thread and task
   trace, and `bin/wtrace bin/hang.trace` prints who waits for which
   lock and any `deadlock:` cycle (docs/projects/threads.md, "Tracing").
-  Leave isolation off for that run: the runner's own per-test timeout
-  above kills with SIGKILL, which leaves no trace.
+  Turn isolation off for that run (`W_TEST_ISOLATE=0`): the runner's own
+  per-test timeout above kills with SIGKILL, which leaves no trace.
 - **State.** Every child starts from the runner's state, so a test no
   longer sees globals, heap blocks or open files that an earlier test
   left behind. A file whose tests pass only in definition order fails
-  under isolation; that is a bug in the file.
+  under isolation; that is a bug in the file. State that every test of
+  a file needs belongs in `testing_file_setup` (next section).
 - **`exit(0)` inside a test.** In one process this ends the whole run
   early and silently skips the tests after it. Under isolation it ends
   only that test, which is reported as
@@ -161,19 +206,78 @@ and its verdict, as it does in one process.
   own heap, so the child computes it, prints the `LEAK:` report and
   tells the runner over a pipe. The summary and `Leaked:` line are the
   same as in one process.
+- **Profile and coverage counters.** A program built with
+  `--profile-generate` or `--coverage` writes its counters when it
+  exits (`lib/profile.w`), and every isolated child exits on its own:
+  each appends its lines to `$W_PROFILE_OUT`, and `bin/wprof` and
+  `bin/wcoverage` add up the lines of one dump, so a line or function
+  that any test reached is covered exactly as in one process. The
+  counts differ in one way: a child also carries what the runner had
+  counted before the fork (start-up, the setup hook, the runner's own
+  loop), so those sites are counted once per test. A child that is
+  killed (a crash, the deadline) writes nothing, as a crashing process
+  never did. Use `--isolate=off` for a profile whose counts must be
+  those of a single process.
+- **Cost.** One `fork` and one `wait4` per test. Measured on the run
+  steps of 1343 x86 and x64 test targets (1348 steps, each run twice
+  back to back, once per mode, on a 4-core machine that other builds
+  were loading): 3788 s of wall time isolated against 3741 s in one
+  process (+1.3%), and +0.4% CPU time. What costs more is work a file
+  used to do once and now does in every child, such as building a
+  helper binary or starting an engine on first use: do that in
+  `testing_file_setup` (next section).
 - **Argv wins.** `--isolate` and `--isolate=off` override
-  `W_TEST_ISOLATE`. `W_TEST_ISOLATE=0` and an empty value mean off.
+  `W_TEST_ISOLATE`. `W_TEST_ISOLATE=0` means off, any other non-empty
+  value on, and an empty value leaves the default in charge.
 
 With isolation off, the output is byte for byte what it was before the
-flag existed. Isolation is not the default.
+flag existed, and a test function is entered at the stack depth it had
+then (main, `execute_tests`, `__w_test_main`, `__w_run_tests`, the
+test). An isolated test runs two frames deeper, below
+`testing_run_isolated` and `testing_isolated_child`.
 
-Isolation needs `fork`, which Linux (x86, x64, arm64) and macOS have.
-On Windows and wasm the runner prints
+**Opting a file out.** A file whose tests have to share one process
+says so where it is run, with the reason in a comment next to it:
+
+```w
+# One process: the last test frees what the first one left alive.
+# wbuild: argv="--isolate=off"
+```
+
+`argv=` appends the argument to the run step of every twin of a
+conventional test file; a `step=` line carries `--isolate=off` on its
+own command line. This is for a file whose subject is the shared
+process. A file that merely passes only in definition order is fixed
+instead (see "State" above and the next section). Today the steps that
+say it are:
+
+- both runs of `tests/resource_leak_fixture.w` (declared in
+  `tests/resource_leak_test.w`): its last test frees the event loop an
+  earlier test left alive, to show that a run goes on after a leak
+  verdict;
+- the runner's own fixtures in `tests/testing_runner_test.w`,
+  `tests/testing_hooks_test.w`, `tests/testing_isolate_test.w` and
+  `tests/expect_trap_test.w`, where fail-fast, the
+  `Tests FAILED: assertion in ...` line or state carried from one test
+  to the next is what the step asserts.
+
+A step that must see the default whatever the suite was started with
+sets `W_TEST_ISOLATE=` to the empty string
+(`tests/testing_isolate_test.w`).
+
+`bin/wexec` adds a set `W_TEST_ISOLATE` to every cache key, so
+`W_TEST_ISOLATE=0 ./wbuild tests` reruns the suite in one process
+instead of answering from results recorded under the default.
+
+Isolation needs `fork`. On Windows and wasm a run that asks for it
+prints
 `test isolation is not supported on this target (no fork): running the tests in one process`
-to stderr and runs the tests as usual. Re-executing the test binary
-with `--filter` on Windows is not done: the filter is a substring
-match, so it would need an exact-name form first, and `lib/process.w`
-would join every test's import closure.
+to stderr and runs the tests as usual; without the flag they run in one
+process and say nothing. Re-executing the test binary with `--filter`
+on Windows is not done: the filter is a substring match, so it would
+need an exact-name form first, `lib/process.w` would join every test's
+import closure, and there is no `wine` on the development machines to
+test it with.
 
 `lib/forked_child.w` holds the supervision both this mode and
 `expect_trap` use: wait for a forked child with a deadline, collect
@@ -181,6 +285,81 @@ what it writes to a pipe, and decode how it ended.
 `tests/testing_isolate_test.w` drives two fixtures through the mode on
 x86 and x64; `testing_isolate_arm64_test` and
 `testing_isolate_wasm_test` cover arm64 and the wasm fallback.
+
+### Setup and teardown for a whole file
+
+A test file may define two zero-argument functions that are not tests:
+
+```w
+import lib.testing
+
+
+char* scratch_dir
+
+
+void testing_file_setup():
+	scratch_dir = tool_scratch(c"my_test_")
+	assert_equal(0, mkdir(scratch_dir, 493))
+
+
+void test_writes_a_file():
+	...
+
+
+void testing_file_teardown():
+	dir_remove_all(scratch_dir)
+```
+
+- `testing_file_setup()` runs once, in the runner's own process, just
+  before the first test that is really run. Under isolation that is
+  before the first fork, so every test's child inherits what it set up:
+  globals, heap blocks, directories and files on disk, a server it
+  started. In one process the state is simply there.
+- `testing_file_teardown()` runs once, in the runner's process, after
+  the last test. An isolated child never runs it.
+- Neither is a test: they are not counted, not filtered, not sharded
+  and not listed, and a leak check does not charge their allocations to
+  any test. The runner prints `File setup: 'testing_file_setup()'` and
+  `File teardown: 'testing_file_teardown()'` where they run. A file
+  that defines neither prints exactly what it printed before.
+- `--list` runs neither. A run whose filter or shard selects no test
+  runs neither. With `--filter`, the setup still runs before the first
+  selected test, which is what makes one test of such a file runnable
+  on its own.
+- A failed assertion in a hook is reported like a test's
+  (`Tests FAILED: assertion in 'testing_file_setup()'.`) and ends the
+  run with status 1, in either mode.
+- In the single-process mode a failed assertion in a test ends the
+  process, so the teardown does not run and what the setup made is
+  left for inspection. Under isolation the runner carries on past a
+  failing test and the teardown runs; rerun with `--isolate=off` to
+  keep the scratch state of a failure.
+- What an isolated test changes in memory is gone when it returns, so
+  a setup hook is for what tests *read*. A test that needs what another
+  test wrote is one scenario split over two functions: merge them.
+  Threads the setup starts do not exist in the children (`fork` copies
+  only the calling thread); start those in the tests.
+- A child has its own process and thread id. A path the setup built
+  from `getpid()` stays the runner's, which is what a shared scratch
+  directory wants. State that must match the *running* thread does not
+  survive the fork: the embedding engine recovers a faulting addon call
+  only on the thread that called `engine_init`, so
+  `tests/addon_host_test.w` starts its engine in each test.
+- The names are fixed and take no argument. A function with either
+  name and a parameter is an ordinary function. Only one definition of
+  each can exist in a program, as with any function.
+
+The compiler finds the hooks the way it finds tests: the synthesized
+`__w_test_main` (`compiler/test_registry.w`) hands a defined hook to
+the runner's `__w_test_file_setup(name, fn)` before the first
+`__w_run_tests` call and `__w_test_file_teardown(name, fn)` after the
+last, on every target and in `bin/wllvm`. `tests/testing_hooks_test.w`
+drives `tests/testing_hooks_fixture.w` through both modes, selection
+and a failing hook.
+
+This replaces the older idiom of a first `test_*_setup` and a last
+`test_*_cleanup` function, which only worked in definition order and
+broke under `--filter`, `--shard` and isolation alike.
 
 ### Tests that expect a trap
 
@@ -223,7 +402,7 @@ void test_index_is_checked():
   visible afterwards. It gets `expect_trap_timeout_ms` to finish (10000
   when the global is 0), then it is killed and the check fails. The
   newest 65536 bytes of output are kept.
-- Both work with or without `--isolate`, and under `W_TEST_LEAKS=1`.
+- Both work in either runner mode, and under `W_TEST_LEAKS=1`.
 - A crash report needs the handler the runner installs
   (`lib/crash.w`: Linux x86 and x64, macOS). On arm64 Linux a null
   dereference dies of the signal with no W text, so match `c""` there.
@@ -453,7 +632,10 @@ automatic generator-loop cleanup on exhaustion, continue, break, return
 and error propagation; function-scoped defer cleanup; and timer teardown
 with a virtual clock. Its companion `resource_leak_fixture.w` deliberately
 reproduces the cases below and must produce leak verdicts and exit 1.
-The suite also checks that a cleanup test runs after the reported leaks.
+The suite also checks that a cleanup test runs after the reported leaks;
+that test frees what an earlier one allocated, so the fixture's two
+steps run with `--isolate=off` (the one file in the tree that opts out
+of [process per test](#process-per-test)).
 
 These cases preserve the documented ownership/defer semantics; the test
 infrastructure detects them, rather than changing when resources are freed.
@@ -794,4 +976,5 @@ targets for the complete stdin and expectation checks.
   stacks, thread stacks).
 - Mutation testing and automatic shrinking of failing property cases.
 - Process per test on Windows (re-executing the test binary with an
-  exact-name filter), and isolation as the default in `./wbuild tests`.
+  exact-name filter), and as the default on macOS (the suite has not
+  been run under isolation there).
