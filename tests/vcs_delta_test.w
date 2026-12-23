@@ -23,8 +23,9 @@ Covers, in two layers:
     hanging.
 
 The store root is pid-scoped under bin/ so the 32- and 64-bit twins can
-run in parallel; the final test removes everything it created and
-asserts the store directories rmdir cleanly (cas_cas_test's convention).
+run in parallel; every test that opens the store ends by removing what
+it stored and asserting that the store directories rmdir cleanly
+(vcs_cas_test's convention).
 */
 import lib.testing
 import libs.extras.vcs.cas
@@ -380,6 +381,41 @@ char* vcdt_fake_id(int ch):
 	return id
 
 
+# The end of every test that opened the store: removes exactly the
+# objects the test stored, then asserts that the store directories rmdir
+# cleanly -- which also proves that no temp file leaked from the put
+# paths. Each test leaves nothing behind, so each one runs on its own
+# (the runner forks a process per test, and the store root is
+# pid-scoped).
+void vcdt_cleanup_store():
+	if (vcdt_ids != 0):
+		for char* id in vcdt_ids:
+			string_builder* p = string_new()
+			string_append(p, vcdt_root())
+			string_append(p, c"/objects/")
+			string_append_char(p, id[0])
+			string_append_char(p, id[1])
+			string_append_char(p, '/')
+			string_append(p, id + 2)
+			vcs_unlink(p.data)   # duplicates return -2; ignored
+			string_free(p)
+		for char* fan_id in vcdt_ids:
+			string_builder* d = string_new()
+			string_append(d, vcdt_root())
+			string_append(d, c"/objects/")
+			string_append_char(d, fan_id[0])
+			string_append_char(d, fan_id[1])
+			rmdir(d.data)    # duplicates return -2; ignored
+			string_free(d)
+			free(fan_id)
+		vcdt_ids.free()
+		vcdt_ids = 0
+	char* objects = path_join(vcdt_root(), c"objects")
+	assert_equal(0, rmdir(objects))
+	free(objects)
+	assert_equal(0, rmdir(vcdt_root()))
+
+
 void test_delta_cas_put_get_resolved_basic():
 	wcas* s = vcdt_open()
 	char* base_content = vcdt_repeat('A', 200)
@@ -416,6 +452,7 @@ void test_delta_cas_put_get_resolved_basic():
 	free(base_content)
 	free(target)
 	cas_close(s)
+	vcdt_cleanup_store()
 
 
 # The identity invariant: an object's id never depends on whether it
@@ -464,6 +501,7 @@ void test_delta_storage_vs_id_invariance():
 	free(base_content)
 	free(v2)
 	cas_close(s)
+	vcdt_cleanup_store()
 
 
 # DELTA_MAX_CHAIN_DEPTH() is enforced at write time: a chain of
@@ -513,6 +551,7 @@ void test_delta_chain_depth_bound():
 	free(prev_id)
 	free(prev_data)
 	cas_close(s)
+	vcdt_cleanup_store()
 
 
 void test_delta_reserved_type_and_invalid_args():
@@ -555,6 +594,7 @@ void test_delta_reserved_type_and_invalid_args():
 
 	free(base_content)
 	cas_close(s)
+	vcdt_cleanup_store()
 
 
 # Hand-fabricated malformed/cyclic "delta"-typed objects (built directly
@@ -646,6 +686,7 @@ void test_delta_corrupted_chain_clean_errors():
 
 	free(base_content)
 	cas_close(s)
+	vcdt_cleanup_store()
 
 
 # "<root>/objects/<2 hex>/<62 hex>" for `id" -- the same layout formula
@@ -702,34 +743,4 @@ void test_delta_base_is_compressed_on_disk():
 	free(base_content)
 	free(target)
 	cas_close(s)
-
-
-# Runs last (tests execute in definition order): removes exactly the
-# objects the run created, then asserts the store directories rmdir
-# cleanly -- which also proves no temp files leaked from the put paths.
-void test_delta_cleanup_store():
-	wcas* s = vcdt_open()
-	assert1(vcdt_ids != 0)
-	for char* id in vcdt_ids:
-		string_builder* p = string_new()
-		string_append(p, vcdt_root())
-		string_append(p, c"/objects/")
-		string_append_char(p, id[0])
-		string_append_char(p, id[1])
-		string_append_char(p, '/')
-		string_append(p, id + 2)
-		vcs_unlink(p.data)   # duplicates return -2; ignored
-		string_free(p)
-	for char* fan_id in vcdt_ids:
-		string_builder* d = string_new()
-		string_append(d, vcdt_root())
-		string_append(d, c"/objects/")
-		string_append_char(d, fan_id[0])
-		string_append_char(d, fan_id[1])
-		rmdir(d.data)    # duplicates return -2; ignored
-		string_free(d)
-	char* objects = path_join(vcdt_root(), c"objects")
-	assert_equal(0, rmdir(objects))
-	free(objects)
-	assert_equal(0, rmdir(vcdt_root()))
-	cas_close(s)
+	vcdt_cleanup_store()

@@ -68,7 +68,7 @@ void segment_reject(char* target, char* source, char* diagnostic):
 	free(path)
 
 
-void test_segment_setup():
+void testing_file_setup():
 	segment_dir = tool_scratch(c"object_segment_")
 	assert_equal(0, mkdir(segment_dir, 493))
 
@@ -156,6 +156,6 @@ void test_segment_contextual():
 	free(source)
 
 
-void test_segment_cleanup():
+void testing_file_teardown():
 	dir_remove_all(segment_dir)
 	free(segment_dir)

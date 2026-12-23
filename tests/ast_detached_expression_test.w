@@ -13,6 +13,13 @@ void detached_init():
 	detached_initialized = 1
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): under isolation every test's process starts from this state
+# instead of building it again.
+void testing_file_setup():
+	detached_init()
+
+
 # The returned ID is the only surviving parse result. Poison the borrowed
 # arena before returning, then close the input: emission must use neither.
 int detached_parse(char* source, int walk = -1):

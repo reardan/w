@@ -78,7 +78,7 @@ char* object_read(char* path, int* size_out):
 	return bytes
 
 
-void test_object_setup():
+void testing_file_setup():
 	object_dir = tool_scratch(c"object_file_")
 	assert_equal(0, mkdir(object_dir, 493))
 
@@ -409,6 +409,6 @@ void test_brace_initializer_rejections():
 	free(out)
 
 
-void test_object_cleanup():
+void testing_file_teardown():
 	dir_remove_all(object_dir)
 	free(object_dir)

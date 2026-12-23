@@ -66,7 +66,7 @@ char* abi_shell(char* command):
 	return out
 
 
-void test_c_abi_setup():
+void testing_file_setup():
 	abi_dir = tool_scratch(c"object_c_abi_")
 	assert_equal(0, mkdir(abi_dir, 493))
 
@@ -279,6 +279,6 @@ void test_extern_records_executable():
 	free(exe)
 
 
-void test_c_abi_cleanup():
+void testing_file_teardown():
 	dir_remove_all(abi_dir)
 	free(abi_dir)

@@ -13,9 +13,9 @@ wexec-style input-hash key), and corrupted-object detection (framing
 errors from cas_get, digest mismatch from cas_verify).
 
 The store root is pid-scoped under bin/ so the 32- and 64-bit twins can
-run in parallel; the final test removes everything it created and
-asserts the directories rmdir cleanly, which doubles as a check that no
-temp files leaked.
+run in parallel; every test ends by removing what it stored and
+asserting that the directories rmdir cleanly, which doubles as a check
+that no temp files leaked.
 */
 import lib.testing
 import libs.extras.vcs.cas
@@ -53,8 +53,8 @@ wcas* vcst_open():
 	return s
 
 
-# Every id stored during the run, so the final test can remove exactly
-# what was created and prove the store directory ends up empty.
+# Every id stored by the running test, so its last step can remove
+# exactly what it created and prove the store directory ends up empty.
 list[char*] vcst_ids
 void vcst_track(char* id):
 	if (vcst_ids == 0): vcst_ids = new list[char*]
@@ -129,6 +129,40 @@ char* vcst_hex(char* digest, int len):
 	return out
 
 
+# The end of every test: removes exactly the objects the test stored,
+# then asserts that the store directories rmdir cleanly -- which also
+# proves that no temp file leaked from the put paths. Each test leaves
+# nothing behind, so each one runs on its own (the runner forks a
+# process per test, and the store root is pid-scoped).
+void vcst_cleanup_store():
+	if (vcst_ids != 0):
+		for char* id in vcst_ids:
+			string_builder* p = string_new()
+			string_append(p, vcst_root())
+			string_append(p, c"/objects/")
+			string_append_char(p, id[0])
+			string_append_char(p, id[1])
+			string_append_char(p, '/')
+			string_append(p, id + 2)
+			vcs_unlink(p.data)   # duplicates return -2; ignored
+			string_free(p)
+		for char* fan_id in vcst_ids:
+			string_builder* d = string_new()
+			string_append(d, vcst_root())
+			string_append(d, c"/objects/")
+			string_append_char(d, fan_id[0])
+			string_append_char(d, fan_id[1])
+			rmdir(d.data)    # duplicates return -2; ignored
+			string_free(d)
+			free(fan_id)
+		vcst_ids.free()
+		vcst_ids = 0
+	char* objects = path_join(vcst_root(), c"objects")
+	assert_equal(0, rmdir(objects))
+	free(objects)
+	assert_equal(0, rmdir(vcst_root()))
+
+
 void test_cas_open_creates_layout():
 	wcas* s = vcst_open()
 	char* objects = path_join(vcst_root(), c"objects")
@@ -145,6 +179,7 @@ void test_cas_open_creates_layout():
 	assert1(result_is_error[wcas*](bad))
 	assert_equal(-2, result_code[wcas*](bad))
 	result_free[wcas*](bad)
+	vcst_cleanup_store()
 
 
 void test_cas_put_get_has_roundtrip():
@@ -171,6 +206,7 @@ void test_cas_put_get_has_roundtrip():
 	string_free(p)
 	free(id)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 void test_cas_id_known_answers():
@@ -195,6 +231,7 @@ void test_cas_id_known_answers():
 	assert_equal(0, cast(int, cas_id_hex(c"bad tag", c"x", 1)))
 	assert_equal(0, cast(int, cas_id_hex(c"", c"x", 1)))
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 void test_cas_binary_payload_roundtrip():
@@ -219,6 +256,7 @@ void test_cas_binary_payload_roundtrip():
 	assert_equal(1, cas_verify(s, id))
 	free(id)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 void test_cas_dedup_and_double_put():
@@ -255,6 +293,7 @@ void test_cas_dedup_and_double_put():
 	free(raced_id)
 	free(first)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 void test_cas_missing_and_malformed_ids():
@@ -293,6 +332,7 @@ void test_cas_missing_and_malformed_ids():
 	assert_equal(-22, result_code[char*](neg))
 	result_free[char*](neg)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # The dual-use case (issue #251 direction 3): a build cache stores an
@@ -362,6 +402,7 @@ void test_cas_build_cache_client():
 	free(key)
 	free(tarball)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 void test_cas_corrupt_detection():
@@ -425,6 +466,7 @@ void test_cas_corrupt_detection():
 	string_free(p2)
 	string_free(p3)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # Truncating a CURRENT-encoding (zlib-compressed) object also reports
@@ -459,6 +501,7 @@ void test_cas_compressed_truncation_detection():
 	string_free(p)
 	free(id)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # Pins that cas_put's default on-disk encoding really is zlib-
@@ -509,6 +552,7 @@ void test_cas_write_new_is_compressed_on_disk():
 	free(id)
 	free(payload)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # The migration story, exercised directly: a store built entirely by
@@ -531,6 +575,7 @@ void test_cas_legacy_store_transparent_read():
 
 	free(id)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # One store, two on-disk encodings side by side: an object cas_put
@@ -563,6 +608,7 @@ void test_cas_mixed_format_store():
 	free(new_id)
 	free(old_id)
 	cas_close(s)
+	vcst_cleanup_store()
 
 
 # 'x' is reserved (CAS_ZLIB_MAGIC0's comment): it is the fixed first
@@ -591,34 +637,4 @@ void test_cas_tag_reserved_zlib_prefix():
 	assert_equal(-22, result_code[char*](bad_raw))
 	result_free[char*](bad_raw)
 	cas_close(s)
-
-
-# Runs last (tests execute in definition order): removes exactly the
-# objects the run created, then asserts the store directories rmdir
-# cleanly -- which also proves no temp files leaked from the put paths.
-void test_cas_cleanup_store():
-	wcas* s = vcst_open()
-	assert1(vcst_ids != 0)
-	for char* id in vcst_ids:
-		string_builder* p = string_new()
-		string_append(p, vcst_root())
-		string_append(p, c"/objects/")
-		string_append_char(p, id[0])
-		string_append_char(p, id[1])
-		string_append_char(p, '/')
-		string_append(p, id + 2)
-		vcs_unlink(p.data)   # duplicates return -2; ignored
-		string_free(p)
-	for char* fan_id in vcst_ids:
-		string_builder* d = string_new()
-		string_append(d, vcst_root())
-		string_append(d, c"/objects/")
-		string_append_char(d, fan_id[0])
-		string_append_char(d, fan_id[1])
-		rmdir(d.data)    # duplicates return -2; ignored
-		string_free(d)
-	char* objects = path_join(vcst_root(), c"objects")
-	assert_equal(0, rmdir(objects))
-	free(objects)
-	assert_equal(0, rmdir(vcst_root()))
-	cas_close(s)
+	vcst_cleanup_store()

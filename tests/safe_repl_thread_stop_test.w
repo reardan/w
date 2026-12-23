@@ -48,6 +48,13 @@ char* stop_repl_build():
 	return stop_repl_binary
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): every test drives this binary, and under isolation each would
+# build it again in its own process.
+void testing_file_setup():
+	stop_repl_build()
+
+
 process_result* stop_repl_run(char* input):
 	char** args = strv_new(4)
 	strv_set(args, 0, stop_repl_build())

@@ -23,6 +23,14 @@ void graph_test_end():
 	repl_staging_dir = 0
 
 
+# Once, in the runner (docs/testing.md, "Setup and teardown for a whole
+# file"): the one-time repl_init() of graph_test_begin happens here, so
+# under isolation no test's process repeats it.
+void testing_file_setup():
+	graph_test_begin()
+	graph_test_end()
+
+
 int graph_call(char* name, int n):
 	int address = incremental_graph_address(name)
 	assert1(address != 0)

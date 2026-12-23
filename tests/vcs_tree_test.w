@@ -621,10 +621,18 @@ void test_tree_diff_skips_equal_subtrees():
 	cas_close(s)
 
 
-# Runs last (tests execute in definition order): removes the snapshot
-# fixtures and the object store and asserts both roots rmdir cleanly,
-# so the run leaves nothing behind under bin/.
-void test_tree_cleanup():
+# Both roots are pid-scoped, so they are fixed here, in the runner's
+# process, before it forks a process per test: every test then works
+# under the same two directories, each in a subdirectory of its own.
+void testing_file_setup():
+	vtt_root()
+	vtt_work()
+
+
+# After the last test: removes the snapshot fixtures and the object
+# store and asserts both roots rmdir cleanly, so the run leaves nothing
+# behind under bin/.
+void testing_file_teardown():
 	assert_equal(0, dir_remove_all(vtt_work()))
 	assert_equal(0, path_exists(vtt_work()))
 	assert_equal(0, dir_remove_all(vtt_root()))

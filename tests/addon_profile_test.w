@@ -43,6 +43,14 @@ void profile_test_engine():
 	profile_test_ready = 1
 
 
+# One engine for the file, brought up before the first test: with a
+# process per test every child inherits it instead of starting its own
+# (the engine start is most of this file's time). Each test still calls
+# profile_test_engine, which is then a no-op.
+void testing_file_setup():
+	profile_test_engine()
+
+
 int profile_test_call(char* name, int arg):
 	int ok = 0
 	int address = engine_symbol(name)

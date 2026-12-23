@@ -91,7 +91,7 @@ char* sections_line(char* listing, char* name):
 	return c""
 
 
-void test_sections_setup():
+void testing_file_setup():
 	sections_dir = tool_scratch(c"object_sections_")
 	assert_equal(0, mkdir(sections_dir, 493))
 
@@ -253,6 +253,6 @@ void test_sections_diagnostics():
 	sections_reject(c"@section(\".mixed\")\nint g = 1\n\n\n@section(\".mixed\")\nint f():\n\treturn 1\n", c"section '.mixed' holds both functions and data")
 
 
-void test_sections_cleanup():
+void testing_file_teardown():
 	dir_remove_all(sections_dir)
 	free(sections_dir)

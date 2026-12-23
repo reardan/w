@@ -80,15 +80,15 @@ wrefs* vcst_open_reflist():
 	return rf
 
 
-# Every commit id put into vcst_cas_root() during the run, so the final
-# cleanup test can remove exactly what was created.
+# Every commit id the running test put into vcst_cas_root(), so its last
+# step can remove exactly what was created.
 list[char*] vcst_commit_ids
 void vcst_track_commit(char* id):
 	if (vcst_commit_ids == 0): vcst_commit_ids = new list[char*]
 	vcst_commit_ids.push(strclone(id))
 
 
-# Every ref name created under vcst_refs_root() during the run.
+# Every ref name the running test created under vcst_refs_root().
 list[char*] vcst_ref_names
 void vcst_track_ref(char* name):
 	if (vcst_ref_names == 0): vcst_ref_names = new list[char*]
@@ -100,6 +100,88 @@ void vcst_track_ref(char* name):
 # tests that only care about the id's *shape*, not its provenance.
 char* vcst_fake_id(char* seed):
 	return cas_id_hex(c"blob", seed, strlen(seed))
+
+
+/* Cleanup, as the last step of every test that opened a store: removes
+   exactly what the test created and asserts every directory rmdir's
+   cleanly, proving nothing (including ref_write_atomic's temp files)
+   leaked. Each test leaves nothing behind, so each one runs on its own
+   (the runner forks a process per test, and the roots are pid-scoped). */
+
+
+void vcst_cleanup_cas_store():
+	wcas* s = vcst_open_cas()
+	if (vcst_commit_ids != 0):
+		for char* id in vcst_commit_ids:
+			string_builder* p = string_new()
+			string_append(p, vcst_cas_root())
+			string_append(p, c"/objects/")
+			string_append_char(p, id[0])
+			string_append_char(p, id[1])
+			string_append_char(p, '/')
+			string_append(p, id + 2)
+			vcs_unlink(p.data)   # duplicates return -2; ignored
+			string_free(p)
+		for char* fan_id in vcst_commit_ids:
+			string_builder* d = string_new()
+			string_append(d, vcst_cas_root())
+			string_append(d, c"/objects/")
+			string_append_char(d, fan_id[0])
+			string_append_char(d, fan_id[1])
+			rmdir(d.data)   # duplicates return -2; ignored
+			string_free(d)
+			free(fan_id)
+		vcst_commit_ids.free()
+		vcst_commit_ids = 0
+	char* objects = path_join(vcst_cas_root(), c"objects")
+	assert_equal(0, rmdir(objects))
+	free(objects)
+	assert_equal(0, rmdir(vcst_cas_root()))
+	cas_close(s)
+
+
+void vcst_cleanup_refs_store():
+	wrefs* r = vcst_open_refs()
+	if (vcst_ref_names != 0):
+		for char* name in vcst_ref_names:
+			char* rp = ref_path(r, name)
+			vcs_unlink(rp)
+			free(rp)
+			char* lp = reflog_path(r, name)
+			vcs_unlink(lp)
+			free(lp)
+			free(name)
+		vcst_ref_names.free()
+		vcst_ref_names = 0
+	assert_equal(0, rmdir(r.heads_dir))
+	char* refs_dir = path_join(r.root, c"refs")
+	assert_equal(0, rmdir(refs_dir))
+	free(refs_dir)
+	assert_equal(0, rmdir(r.logs_dir))
+	assert_equal(0, rmdir(r.root))
+	refs_close(r)
+
+
+void vcst_cleanup_reflist_store():
+	wrefs* r = vcst_open_reflist()
+	list[char*] names = new list[char*]
+	names.push(c"main")
+	names.push(c"alpha")
+	names.push(c"release-1.0")
+	for char* name in names:
+		char* rp = ref_path(r, name)
+		vcs_unlink(rp)
+		free(rp)
+		char* lp = reflog_path(r, name)
+		vcs_unlink(lp)
+		free(lp)
+	assert_equal(0, rmdir(r.heads_dir))
+	char* refs_dir = path_join(r.root, c"refs")
+	assert_equal(0, rmdir(refs_dir))
+	free(refs_dir)
+	assert_equal(0, rmdir(r.logs_dir))
+	assert_equal(0, rmdir(r.root))
+	refs_close(r)
 
 
 /* Commit object: encode / parse round-trips */
@@ -291,6 +373,7 @@ void test_commit_store_load_via_cas():
 	free(tree_id)
 	free(id)
 	cas_close(store)
+	vcst_cleanup_cas_store()
 
 
 void test_commit_load_wrong_type():
@@ -305,6 +388,7 @@ void test_commit_load_wrong_type():
 	result_free[commit_object*](loaded)
 	free(id)
 	cas_close(store)
+	vcst_cleanup_cas_store()
 
 
 /* Malformed commit objects */
@@ -421,6 +505,7 @@ void test_refs_create_read_update():
 	free(id1)
 	free(id2)
 	refs_close(refs)
+	vcst_cleanup_refs_store()
 
 
 void test_refs_reject_bad_operations():
@@ -470,6 +555,7 @@ void test_refs_reject_bad_operations():
 
 	free(id1)
 	refs_close(refs)
+	vcst_cleanup_refs_store()
 
 
 void test_ref_corrupted_file_rejected():
@@ -495,6 +581,7 @@ void test_ref_corrupted_file_rejected():
 
 	free(id1)
 	refs_close(refs)
+	vcst_cleanup_refs_store()
 
 
 /* Reflog */
@@ -586,6 +673,8 @@ void test_reflog_append_ordering():
 	free(tree3)
 	refs_close(refs)
 	cas_close(store)
+	vcst_cleanup_cas_store()
+	vcst_cleanup_refs_store()
 
 
 void test_reflog_malformed_line_rejected():
@@ -610,6 +699,7 @@ void test_reflog_malformed_line_rejected():
 
 	free(id1)
 	refs_close(refs)
+	vcst_cleanup_refs_store()
 
 
 /* ref_list, in its own root so the result can be asserted exactly */
@@ -647,78 +737,4 @@ void test_ref_list_returns_sorted_names():
 	free(id2)
 	free(id3)
 	refs_close(refs)
-
-
-/* Cleanup: runs last (tests execute in definition order). Removes
-   exactly what each test created and asserts every directory rmdir's
-   cleanly, proving nothing (including ref_write_atomic's temp files)
-   leaked. */
-
-
-void test_commit_cleanup_cas_store():
-	wcas* s = vcst_open_cas()
-	assert1(vcst_commit_ids != 0)
-	for char* id in vcst_commit_ids:
-		string_builder* p = string_new()
-		string_append(p, vcst_cas_root())
-		string_append(p, c"/objects/")
-		string_append_char(p, id[0])
-		string_append_char(p, id[1])
-		string_append_char(p, '/')
-		string_append(p, id + 2)
-		vcs_unlink(p.data)   # duplicates return -2; ignored
-		string_free(p)
-	for char* fan_id in vcst_commit_ids:
-		string_builder* d = string_new()
-		string_append(d, vcst_cas_root())
-		string_append(d, c"/objects/")
-		string_append_char(d, fan_id[0])
-		string_append_char(d, fan_id[1])
-		rmdir(d.data)   # duplicates return -2; ignored
-		string_free(d)
-	char* objects = path_join(vcst_cas_root(), c"objects")
-	assert_equal(0, rmdir(objects))
-	free(objects)
-	assert_equal(0, rmdir(vcst_cas_root()))
-	cas_close(s)
-
-
-void test_commit_cleanup_refs_store():
-	wrefs* r = vcst_open_refs()
-	assert1(vcst_ref_names != 0)
-	for char* name in vcst_ref_names:
-		char* rp = ref_path(r, name)
-		vcs_unlink(rp)
-		free(rp)
-		char* lp = reflog_path(r, name)
-		vcs_unlink(lp)
-		free(lp)
-	assert_equal(0, rmdir(r.heads_dir))
-	char* refs_dir = path_join(r.root, c"refs")
-	assert_equal(0, rmdir(refs_dir))
-	free(refs_dir)
-	assert_equal(0, rmdir(r.logs_dir))
-	assert_equal(0, rmdir(r.root))
-	refs_close(r)
-
-
-void test_commit_cleanup_reflist_store():
-	wrefs* r = vcst_open_reflist()
-	list[char*] names = new list[char*]
-	names.push(c"main")
-	names.push(c"alpha")
-	names.push(c"release-1.0")
-	for char* name in names:
-		char* rp = ref_path(r, name)
-		vcs_unlink(rp)
-		free(rp)
-		char* lp = reflog_path(r, name)
-		vcs_unlink(lp)
-		free(lp)
-	assert_equal(0, rmdir(r.heads_dir))
-	char* refs_dir = path_join(r.root, c"refs")
-	assert_equal(0, rmdir(refs_dir))
-	free(refs_dir)
-	assert_equal(0, rmdir(r.logs_dir))
-	assert_equal(0, rmdir(r.root))
-	refs_close(r)
+	vcst_cleanup_reflist_store()

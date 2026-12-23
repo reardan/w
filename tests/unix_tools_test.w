@@ -46,6 +46,16 @@ char* utt_dir():
 	return utt_dir_cache
 
 
+# The runner makes the scratch directory once, so every test (each its
+# own process under isolation) shares it, and removes it at the end.
+void testing_file_setup():
+	utt_dir()
+
+
+void testing_file_teardown():
+	assert_equal(0, dir_remove_all(utt_dir()))
+
+
 char* utt_join(char* name):
 	return path_join(utt_dir(), name)
 

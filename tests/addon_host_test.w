@@ -53,6 +53,12 @@ void addon_test_engine():
 	addon_test_ready = 1
 
 
+# No testing_file_setup() here: the engine remembers the thread that
+# initialized it (engine_tid) and recovers a faulting addon call only on
+# that thread, so an engine set up in the runner cannot recover a fault
+# in a test's forked process. Every test starts its own engine.
+
+
 # Call a session function that must not fault.
 int addon_test_call(char* name, int arg):
 	int ok = 0

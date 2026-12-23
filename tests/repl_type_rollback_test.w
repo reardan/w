@@ -19,6 +19,14 @@ void rollback_session():
 	rollback_ready = 1
 
 
+# One REPL engine for the file, brought up before the first test: with a
+# process per test every child inherits it instead of running repl_init
+# again (the engine start is most of this file's time). Each test still
+# calls rollback_session, which is then a no-op.
+void testing_file_setup():
+	rollback_session()
+
+
 int rollback_eval(char* text):
 	repl_result r = repl_eval(text)
 	assert_equal(1, r.status)

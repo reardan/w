@@ -4,10 +4,14 @@
 # wbuild: step="bin/resource_leak_test" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_stdout="0 failed, 0 skipped [leak check]"
 # wbuild: step="bin/wv2 x64 tests/resource_leak_test.w -o bin/resource_leak_check64"
 # wbuild: step="bin/resource_leak_check64" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_stdout="0 failed, 0 skipped [leak check]"
+# The fixture carries state from one test to the next on purpose: its
+# last test frees the event loop that test_cancelled_timer_retention left
+# alive, to show that the run goes on after a leak verdict. That is the
+# single-process mode, so both fixture steps say --isolate=off.
 # wbuild: step="bin/wv2 tests/resource_leak_fixture.w -o bin/resource_leak_fixture"
-# wbuild: step="bin/resource_leak_fixture" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_fail expect_stdout="LEAK: 'test_abandoned_generator()' returned with 1 heap block(s)" expect_stdout="LEAK: 'test_drained_generator_without_free()' returned with 1 heap block(s)" expect_stdout="LEAK: 'test_defer_inside_loop()' returned with 3 heap block(s), 48 byte(s)" expect_stdout="LEAK: 'test_return_before_defer()' returned with 1 heap block(s), 16 byte(s)" expect_stdout="LEAK: 'test_cancelled_timer_retention()'" expect_stdout="Summary: 1 passed, 5 failed, 0 skipped [leak check]" reject_stdout="All tests passed!"
+# wbuild: step="bin/resource_leak_fixture --isolate=off" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_fail expect_stdout="LEAK: 'test_abandoned_generator()' returned with 1 heap block(s)" expect_stdout="LEAK: 'test_drained_generator_without_free()' returned with 1 heap block(s)" expect_stdout="LEAK: 'test_defer_inside_loop()' returned with 3 heap block(s), 48 byte(s)" expect_stdout="LEAK: 'test_return_before_defer()' returned with 1 heap block(s), 16 byte(s)" expect_stdout="LEAK: 'test_cancelled_timer_retention()'" expect_stdout="Summary: 1 passed, 5 failed, 0 skipped [leak check]" reject_stdout="All tests passed!"
 # wbuild: step="bin/wv2 x64 tests/resource_leak_fixture.w -o bin/resource_leak_fixture64"
-# wbuild: step="bin/resource_leak_fixture64" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_fail expect_stdout="Summary: 1 passed, 5 failed, 0 skipped [leak check]" reject_stdout="All tests passed!"
+# wbuild: step="bin/resource_leak_fixture64 --isolate=off" env="W_DEBUG_ALLOC=1" env="W_TEST_LEAKS=1" expect_fail expect_stdout="Summary: 1 passed, 5 failed, 0 skipped [leak check]" reject_stdout="All tests passed!"
 import lib.testing
 import lib.generator
 import lib.result
