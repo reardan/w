@@ -1920,6 +1920,7 @@ names. Its first run after a build also took more than ten minutes on a
 loaded machine while it filled `bin/.wtest_deps_cache`. Direction: let
 files under `compiler/` select the targets whose roots import them
 directly (`type_table_test`, `symbols_test`, `ivopt_test`).
+
 ## One slow step discards most of a `./wbuild tests` run (2026-12-22)
 
 `./wbuild tests` stops at the first failed target, and on a busy machine
@@ -1945,6 +1946,7 @@ file was checked as part of the implicit closure, so the answer is
 right, but the message reads as if nothing was checked. Direction: for a
 root that the auto-import closure already compiled, say "checked as part
 of the auto-imported runtime" instead.
+
 ## Safe-mode adoption friction (2026-12-22, #933)
 
 Met while porting `lib/framing.w` and `structures/json.w`
