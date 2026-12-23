@@ -32,11 +32,14 @@ call only reads the table. libs/extras/compress/crc32c.w (Castagnoli,
 a different polynomial and different values) follows the same rule with
 an explicit crc32c_init_tables().
 
-Every right shift goes through the shr() intrinsic (grammar/bit_builtin.w)
-rather than W's native (arithmetic) >>, so no host sign bit smears into
-the result on the 32-bit target.
+The table fill and the checksum loop themselves live in crc32_scan.w,
+written once for this file's `char*` callers and for checked ones
+(docs/projects/safe_mode_adoption.md). Every right shift there is W's
+native (arithmetic) >> followed by a mask that drops the smeared sign
+bits, because the shr() intrinsic is not available to checked code.
 */
 import lib.memory
+import libs.extras.compress.crc32_scan
 
 
 # 0xFFFFFFFF, built without a literal token that has bit 31 set: identity
@@ -62,14 +65,7 @@ int* crc32_table_cache
 
 int* crc32_build_table():
 	int* table = cast(int*, malloc(256 * __word_size__))
-	int poly = crc32_poly()
-	int mask = crc32_mask32()
-	for n in range(256):
-		int word = n
-		for k in range(8):
-			if ((word & 1) != 0): word = shr(word, 1) ^ poly
-			else: word = shr(word, 1)
-		table[n] = word & mask
+	crc32_fill(table)
 	return table
 
 
@@ -85,13 +81,7 @@ int* crc32_table():
 # libs/standard/crypto/base64.w's base64_encode convention.
 int crc32_update(int crc, char* data, int length):
 	if (length < 0): length = 0
-	int* table = crc32_table()
-	int mask = crc32_mask32()
-	int c = crc ^ mask
-	for i in range(length):
-		int idx = (c ^ (data[i] & 255)) & 255
-		c = shr(c, 8) ^ table[idx]
-	return c ^ mask
+	return crc32_run(crc32_table(), crc, data, 0, length)
 
 
 int crc32_of(char* data, int length):

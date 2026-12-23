@@ -15,10 +15,13 @@ subset got in the way. The language rules themselves are in
 | JSON | `structures/json_scan.w`, `structures/json_checked.w` | 229 + 205 | 0 | `structures/json.w` (716 lines): the value tree, the tree parser and the serializer |
 | Process arguments | `tests/safe_args_tool.w` (a checked command-line tool) over the audited `lib/safe_args.w` | 138 | 0 | nothing: `lib/safe_args.w` (36 lines) is audited runtime, pinned in `compiler/safe_runtime.w` |
 | DEFLATE decoding | `libs/extras/compress/inflate_scan.w`, `libs/extras/compress/inflate_checked.w` | 557 + 148 | 0 | `libs/extras/compress/inflate.w` (247 lines): the raw-pointer API and the output buffer it grows. The decoder itself is all in the checked source |
+| zlib container, CRC-32, Adler-32 | `libs/extras/compress/zlib_scan.w`, `zlib_checked.w`, `crc32_scan.w`, `adler32_scan.w` | 39 + 40 + 46 + 20 | 0 | `zlib.w` (141 lines): the raw-pointer API and the compressor. `crc32.w` (88) and `adler32.w` (37): the raw-pointer API and the cached CRC table |
+| PNG decoding | `graphics/image/png_scan.w`, `graphics/image/png_checked.w`, `graphics/image/image_codes.w` | 463 + 164 + 29 | 0 | `graphics/image/png.w` (150 lines): the raw-pointer API, its storage, and the PNG writer. The decoder itself is all in the checked source |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
-had 262 lines, `structures/json.w` 791 and
-`libs/extras/compress/inflate.w` 691.
+had 262 lines, `structures/json.w` 791,
+`libs/extras/compress/inflate.w` 691, `graphics/image/png.w` 372,
+`zlib.w` 142, `crc32.w` 98 and `adler32.w` 38.
 
 The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
@@ -223,6 +226,125 @@ fixed codes. Stored blocks are the exception: about 1 instruction a
 byte more on x64 and 2 on x86, 6.9 M against 5.8 M and 8.1 M against
 6.0 M for the megabyte.
 
+### PNG
+
+- `graphics/image/png_scan.w` holds the PNG decoder: the signature and
+  the caller's limits, the chunk walk with each chunk's length, type
+  and CRC checks, `IHDR`, `PLTE` and `tRNS`, the size arithmetic with
+  its overflow checks, the five scanline filters, Adam7 pass geometry,
+  and the conversion of a scanline of any color type and bit depth to
+  RGBA. What the walk learns goes into `png_info`, a pointer-free
+  record passed as a type parameter, with the palette and alpha table
+  as fixed arrays. Storage stays with the caller: `png_next_chunk`
+  stops at each `IDAT` chunk and says where its bytes are.
+- Under it, `libs/extras/compress/crc32_scan.w` (table fill and the
+  checksum loop), `adler32_scan.w` (the loop) and `zlib_scan.w` (the
+  RFC 1950 header checks) are the shared halves of `crc32.w`,
+  `adler32.w` and `zlib.w`, and `zlib_checked.w` is
+  `zlib_inflate_bytes`, the checked `zlib_decompress_ex`, over
+  `inflate_checked.w`.
+- `graphics/image/png.w` keeps `png_decode_n`, its `rgba_image` result
+  and `png_encode_rgba`. `png_decode_impl` is now the storage around
+  the shared decoder: it collects the `IDAT` bytes, calls
+  `zlib_decompress_ex`, and reconstructs the scanlines in place.
+- `graphics/image/png_checked.w` is the checked counterpart:
+  `png_decode_bytes(ref byte[] data, int max_input_bytes, int
+  max_width, int max_height, int max_rgba_bytes)` and
+  `png_decode_default` return an owned `png_decoded` with the error
+  code, the size, and the pixels as an owned `WByteString`.
+  `graphics/image/image_codes.w` gives the six error codes of
+  `graphics/image/image.w` as functions, because `image.w` has raw
+  pointers in its API and constants checked code cannot use (entries 1
+  and 5); the differential test asserts the two sets are equal.
+  Nothing of the decoder was left out of the checked subset.
+
+In the checked build every read of the file (chunk headers, chunk
+bytes under the CRC, palette and transparency), every read of the
+inflated scanlines, every filter's look back at the previous scanline
+and the previous pixel, every palette lookup and every pixel write is
+bounds checked, on top of everything the DEFLATE reader checks.
+
+**Error contract.** A malformed, truncated, oversized or unsupported
+file is reported as one of `image_bad_format_error()` 701,
+`image_truncated_error()` 702, `image_limit_error()` 703,
+`image_unsupported_error()` 704, `image_checksum_error()` 705 or
+`image_compressed_data_error()` 706, the same code `png.w` reports for
+the same bytes, with width 0, height 0 and no pixels. No input makes
+the checked decoder trap. The four limits fail a file before anything
+of that size is allocated.
+
+Tests under `--safe`: `safe_png_runtime_test` checks, compiles and runs
+`tests/safe_png_runtime_fixture.w` (316 lines) the same way as the
+framing fixture, and `safe_opt_diff_test` includes it. The fixture
+decodes a 126-file corpus (`tests/safe_png_corpus.w`) and compares
+error, size and every pixel with the corpus entry: the seven seed
+images of `tools/fuzz/seeds/png/`, 56 generated images covering each
+of the 15 color type and bit depth pairs plain and interlaced, the
+transparency chunks, Adam7 sizes that leave passes empty, split
+`IDAT` chunks and each DEFLATE block kind, and 63 files broken in one
+named way each. Expected pixels come from the samples each image was
+generated from and were compared with Pillow's decode for the
+eight-bit files. The fixture also decodes every prefix of the valid
+files (every seventh for those over 200 bytes) and every single-bit
+flip of the short ones (each must be a clean error), images it builds
+itself up to 300 by 200 pixels, whose scanlines inflate to several of
+the DEFLATE reader's windows, files with an invalid filter type under
+valid checksums, and each limit at and just below an image's size.
+`tests/safe_png_tool.w` (46 lines, no `unsafe:` block) is a checked
+decoder from standard input to standard output.
+
+`tests/safe_png_diff_test.w` runs in default mode, for x86 and x64,
+and holds both decoders: for each file it requires the same error
+code, the same width and height and the same pixel bytes. It covers
+the corpus, also under limits at and just below each image's size;
+every prefix of every corpus file; every single-bit flip of the files
+up to 140 bytes; every chunk length of every valid file replaced by
+nine nearby and extreme values; every scanline's filter byte of every
+valid file replaced by each filter type and by two invalid ones, with
+the image data recompressed and the checksums made right; 600
+generated files of every color type, bit depth and interlace method
+with random scanline bytes, filter types, palettes and transparency,
+each also with six random corruptions of its compressed data under
+valid checksums and with one scanline byte too few and too many; and
+five PNG files from this repository up to 720 by 1600 pixels: 106,601
+comparisons, all equal. It also compiles the checked tool under
+`--safe` and pipes a file through it.
+
+The fixture has two `unsafe:` blocks (the debug allocator's live
+count, entry 11) and the corpus four (its string literals, entry 6).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `png.w`, one decode each, identical output:
+
+| File | Pixels | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `docs/images/android_demo_dark.png` | 720 x 1600 RGBA | 392 M | 1,110 M | 2.83 | 455 M | 1,135 M | 2.50 |
+| `docs/images/ui_demo_shell_menu.png` | 900 x 600 RGB | 151 M | 486 M | 3.22 | 173 M | 494 M | 2.86 |
+| `docs/images/ui_demo_dark.png` | 320 x 680 RGB | 48 M | 169 M | 3.48 | 54 M | 171 M | 3.19 |
+| `tests/data/color_glyphs/bitmap.png` | 400 x 130 RGBA | 21 M | 50 M | 2.33 | 24 M | 51 M | 2.12 |
+
+That is a larger ratio than DEFLATE's, for two reasons. The work per
+byte is all indexing: the two largest compress about 60 to 1, so
+inflating them is match copying, and after it come the Adler-32 loop, the filter and
+the conversion, each a pass over every byte at entry 27's cost. And
+the checked reader copies where the unchecked one works in place: it
+reconstructs each scanline into one of two scanline buffers, because
+the inflated bytes are an owned byte string with no mutable view, and
+appends each finished row to the result (entry 24). An eight-bit RGBA
+row is appended as reconstructed, without the conversion pass; that
+took the first row from 1,289 M to 1,110 M.
+
+The ratio is also against a faster baseline than this work started
+from. Splitting the filter loop by filter type and giving eight-bit
+RGB and RGBA rows their own conversion loops, done in the shared
+source, made the unchecked decoder 2.6 times faster: three decodes of
+the first file went from 3,259 M to 1,224 M instructions on x64 and
+from 3,907 M to 1,424 M on x86, with identical pixels. The checked
+build of today costs what the unchecked build cost before. `crc32.w`
+and `adler32.w` moved to the shared loops without loss: 8 MiB through
+both went from 329 M to 313 M instructions on x64 and from 430 M to
+397 M on x86.
+
 ## How checked and unchecked code mix
 
 These are the rules as the compiler enforces them today, each confirmed
@@ -360,11 +482,11 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 7 | 900 | 0 | 0.0 |
-| Tests and fixtures | 28 | 2368 | 55 | 23.2 |
-| All | 35 | 3268 | 55 | 16.8 |
+| Libraries and tools | 14 | 1437 | 0 | 0.0 |
+| Tests and fixtures | 31 | 3235 | 61 | 18.9 |
+| All | 45 | 4672 | 61 | 13.1 |
 
-30 build targets compile or check 62 roots under `--safe`. Not counted,
+31 build targets compile or check 70 roots under `--safe`. Not counted,
 because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
@@ -394,10 +516,12 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds seven files: the
-framing, JSON and DEFLATE sources and their checked readers described
-above, and `lib/safe.w`. With framing and JSON alone it was 5 files and
-483 code lines. On the tree before this work the same report gave
+The row to move is "Libraries and tools". It holds fourteen files: the
+framing, JSON, DEFLATE, zlib and PNG sources and their checked readers
+described above, the shared CRC-32 and Adler-32 loops,
+`graphics/image/image_codes.w` and `lib/safe.w`. With framing and JSON
+alone it was 5 files and 483 code lines, and with DEFLATE 7 files and
+900. On the tree before this work the same report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
 files, 1512 code lines and 39 `unsafe:` blocks (25.8 per thousand)
 overall.
@@ -583,14 +707,21 @@ covers it.
     holds 32,768 bytes of history and new bytes after them, appends
     the new bytes each time it fills and slides the history down. The
     array is 65,536 bytes for inputs up to 4,096 bytes and 262,144
-    above, because W zeroes a stack array on entry. Owner: #697.
+    above, because W zeroes a stack array on entry. The PNG reader
+    meets the same wall twice: the filters need the previous
+    scanline, so it reconstructs into two `WBuffer` scanlines that
+    swap roles instead of in place, and an interlaced image, whose
+    passes scatter their pixels, is built whole in a `WBuffer` filled
+    one push per byte and then appended to the result. Owner: #697.
 25. **Constant tables.** Extends entry 5. Wanted: the 29-entry and
     30-entry tables of RFC 1951 and the fixed Huffman code as data.
     Checked code has no globals, constants or literals to hold them.
     Workaround: arithmetic (`inflate_length_base` and its siblings,
     `inflate_fixed_literal`), which also turned out faster than the
-    cached tables. A table that is not a formula, such as CRC-32's,
-    has to be rebuilt by each caller. Owner: new.
+    cached tables. A table that is not a formula has to be rebuilt by
+    each caller: the PNG reader fills CRC-32's 256 entries on its
+    stack for every decode, about 35,000 instructions, where `crc32.w`
+    builds them once per process. Owner: new.
 26. **`new` zeroes, and nothing else may allocate a record with
     arrays.** Wanted: allocate the 304-word table record without
     clearing it, since every decode fills what it reads.
@@ -607,6 +738,19 @@ covers it.
     above). Workaround: fewer indexes (one input read per byte, not per
     bit) and bulk appends. Owner: new (code generation for checked
     indexing; hoisting a range check out of a counted loop).
+
+28. **A checked call takes at most ten arguments.** Wanted: an
+    eleventh parameter on `png_line`, which already carries the file,
+    two scanlines and the output with their offsets. `safe:
+    unsupported type or reference-bearing aggregate`, reported at the
+    call; a function of eleven `int` parameters gets the same message,
+    so it is the count and not a type. Workaround: an `out_step` of 0
+    means "do not convert". Owner: new (the limit, and a diagnostic
+    that names it).
+29. **`shr` is not available.** Wanted: the logical right shift
+    `crc32.w` used, `shr(c, 8)`. `safe: unsupported expression
+    operation`. Workaround: `(c >> 8) & 0xffffff`, an arithmetic shift
+    and a mask, in the shared loop both builds run. Owner: new.
 
 ## Findings outside the checker
 
@@ -626,6 +770,18 @@ covers it.
   inflate_corpus.c`) is a port of the decoder as it was before this
   work. It still decodes the same way (canonical codes, a bit at a
   time), but it is no longer a line-for-line twin.
+- **`crc32_update` with a seed wider than 32 bits.** On x64 the old
+  loop shifted the whole 64-bit word with `shr`, so a `crc` argument
+  with bits above bit 31 set (not something `crc32_update` or
+  `crc32_of` returns) leaked them into the result. The shared loop
+  masks after each shift and drops them on the first byte. Results for
+  seeds in range are unchanged (`compress_crc32_test`, and every PNG,
+  gzip and zip test).
+- **`png.w`'s helper functions changed shape.** `png_unfilter`,
+  `png_sample` and `png_chunk_is` now take the sequence and an offset
+  (they are `png_scan.w`'s generics); `png_paeth`, `png_adam7_start`,
+  `png_adam7_step`, `png_pass_size` and `png_sample_to_8` keep their
+  signatures. Nothing outside `png.w` called the three that changed.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
