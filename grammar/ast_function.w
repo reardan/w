@@ -52,6 +52,7 @@ void ast_script_main():
 	node.binding = binding
 	node.source_file = file
 	node.start_offset = token_start_offset
+	if (reloc_mode): reloc_function_start()
 	node.code_start = codepos
 	node.argument_words = 0
 	node.name = c"main"

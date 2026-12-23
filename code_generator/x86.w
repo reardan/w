@@ -2931,6 +2931,8 @@ void call_relative32(int v):
 	# --emit=obj splits code across sections: every call cell is a
 	# candidate relocation (elf_object.w)
 	if (elf_object): object_note_rel32(codepos - 4)
+	# ... and so it is when functions are laid out again (reloc.w)
+	if (reloc_mode): reloc_note_call(codepos - 4)
 
 
 # Direct calls (docs/projects/codegen_gap_plan.md §2.4, unit A4): one
@@ -3389,6 +3391,8 @@ int be_blob_begin():
 	if ((target_isa == 2) || elf_pie):
 		be_notes_reset()
 		wasm_blob_begin()
+		# The cursor is in the data buffer: nothing here is a code site
+		reloc_suspended = 1
 		return 0
 	jmp_int32(1337030)
 	return codepos
@@ -3397,13 +3401,17 @@ int be_blob_begin():
 # A pointer word inside a descriptor blob. PIE blobs live in data;
 # ordinary integers (lengths, kinds, offsets) must never be rebased.
 void be_blob_pointer(int v):
-	if (elf_pie && (v != 0)): rebase_note(code_offset + codepos)
+	if (v != 0):
+		if (elf_pie): rebase_note(code_offset + codepos)
+		# A blob in the text holds the pointer as an absolute word (reloc.w)
+		else if (reloc_mode): reloc_note_abs(codepos)
 	emit_target_word(v)
 
 
 void be_blob_end(int p):
 	if ((target_isa == 2) || elf_pie):
 		wasm_blob_end()
+		reloc_suspended = 0
 		be_notes_reset()
 	else:
 		# The blob holds unaligned bytes; realign so the jump lands on an
@@ -3595,6 +3603,7 @@ void be_cmp_note_reset():
 void peep_rollback(int pos):
 	codepos = pos
 	if (elf_object): object_rel32_rollback(pos)
+	if (reloc_mode): reloc_rollback(pos)
 	# A park whose bytes are discarded is gone (A3): the accumulator holds
 	# its value again, exactly as after rolling back a real push
 	while ((ers_count != 0) && (ers_start[ers_count - 1] >= pos)): ers_pop_top()
@@ -3604,7 +3613,9 @@ void peep_rollback(int pos):
 		# the bytes being discarded): its parks are back in their
 		# registers, which nothing has written since
 		if ((pos > ers_spill_start) && (pos < ers_spill_end)): ers_internal(c"fold rolled back into a spill")
-		if (pos > ers_spill_start): codepos = ers_spill_start
+		if (pos > ers_spill_start):
+			codepos = ers_spill_start
+			if (reloc_mode): reloc_rollback(codepos)
 		if (ers_count != 0): ers_internal(c"fold rolled back over a spill with parks above it")
 		int i = 0
 		while (i < ers_spill_count):

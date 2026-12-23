@@ -595,6 +595,8 @@ void profile_use_loop_align():
 		emit(1, c"\x90")
 		i = i + 1
 	profile_use_aligned_note(codepos, pad)
+	# the function may only move by multiples of 16 (code_generator/reloc.w)
+	if (reloc_mode): reloc_keep_alignment()
 
 
 # --stats: the summary line and one line per aligned loop head.

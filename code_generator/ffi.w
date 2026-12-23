@@ -191,6 +191,7 @@ void emit_x64_call_import_slot(int got_vaddr):
 	else:
 		emit(2, c"\xff\x15")   /* call qword ptr [rip+disp32] */
 	static_note_address(codepos)
+	if (reloc_mode): reloc_note_slot(codepos)
 	emit_int32(got_vaddr - code_offset - codepos - 4)
 
 
@@ -343,6 +344,7 @@ void emit_c_abi_call_win64(int n, char* classes, int ret_class, int got_vaddr, i
 
 	emit(2, c"\xff\x15")       /* call qword ptr [rip+disp32] */
 	static_note_address(codepos)
+	if (reloc_mode): reloc_note_slot(codepos)
 	emit_int32(got_vaddr - code_offset - codepos - 4)
 
 	emit_x64_c_frame_end(ret_class)

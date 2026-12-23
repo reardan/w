@@ -290,12 +290,17 @@ void emit_utf8_string_descriptor(int i):
 		save_i(data + desc - data_offset, data_address, word_size)
 		save_i(data + desc - data_offset + word_size, i, word_size)
 		rebase_note(desc)
+		# Only the slot below reaches this descriptor, so its pointer
+		# into the function's own text does not keep the function
+		if (reloc_mode): reloc_note_private_cell(desc)
 		be_addr_slot_emit()
 		be_addr_slot_write(codepos - 4, desc)
 		return
 	int descriptor_size = 2 * word_size
 	call_relative32(descriptor_size + i + 1)
 	int data_address = code_offset + codepos + descriptor_size
+	# The descriptor's data pointer is an absolute address in the text
+	if (reloc_mode): reloc_note_abs(codepos)
 	if (word_size == 8):
 		emit_int64(data_address)
 		emit_int64(i)

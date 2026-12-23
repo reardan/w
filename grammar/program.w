@@ -453,6 +453,7 @@ void function_definition(int current_symbol):
 	int param_count = 0
 	int saw_default = 0
 	int is_w_variadic = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos /* keep track of start for length comp */
 	dwarf_params_begin(current_symbol) /* DWARF: parameters precede the prologue */
 	# Inlining (unit A5, compiler/inline_table.w): a record of this
@@ -565,7 +566,10 @@ void function_definition(int current_symbol):
 			rg_asm_body = asm_body != 0
 			regalloc_function_scan(current_symbol, is_w_variadic)
 			rg_asm_body = 0
-		if (asm_body == 1): save_int(table + current_symbol + 14, codepos - function_start)
+		if (asm_body == 1):
+			save_int(table + current_symbol + 14, codepos - function_start)
+			# an asm block that is the whole function has no epilogue
+			if (reloc_mode): reloc_function_end()
 		else if (ast_expressions_mode >= 2): ast_function_body(current_symbol, function_start, ast_function_native, written_return_type, retained_line, retained_column, lifetime_order)
 		else:
 			be_function_define(current_symbol, last_global_declaration)
@@ -1209,6 +1213,7 @@ void script_main():
 	int current_symbol = sym_declare_global(c"main", int_type, 2)
 	int n = table_pos
 	number_of_args = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos
 	save_int(table + current_symbol + 22, 0) /* param_count */
 	sym_set_w_variadic(current_symbol, -1)

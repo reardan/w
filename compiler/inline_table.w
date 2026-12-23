@@ -192,6 +192,9 @@ int inline_capture_loops
 int inline_capture_hazards
 int inline_capture_warnings
 int inline_capture_codepos
+# --reloc-selfcheck padding emitted before the capture began
+# (code_generator/reloc.w): not the body's bytes
+int inline_capture_pad
 # The capture's caps (inline_capture_max_bytes/_tokens at its start)
 int inline_capture_bytes_cap
 int inline_capture_tokens_cap
@@ -487,6 +490,7 @@ void inline_body_begin(int variadic, int generic, int asm_body, int generator):
 	inline_capture_hazards = inline_hazard_count
 	inline_capture_warnings = warning_count
 	inline_capture_codepos = codepos
+	inline_capture_pad = reloc_pad_bytes
 	if (rec.ok): inline_capture_active = 1
 
 
@@ -721,7 +725,7 @@ void inline_body_end():
 	rec.tokens = token_serial - inline_capture_tokens
 	rec.has_calls = (inline_real_calls - inline_capture_calls) > (inline_noreturn_calls - inline_capture_noreturn)
 	rec.has_clobber = inline_clobber_count != inline_capture_clobbers
-	rec.code_bytes = codepos - inline_capture_codepos
+	rec.code_bytes = codepos - inline_capture_codepos - (reloc_pad_bytes - inline_capture_pad)
 	if (inline_loop_count != inline_capture_loops): rec.ok = 0
 	if (inline_hazard_count != inline_capture_hazards): rec.ok = 0
 	if (warning_count != inline_capture_warnings): rec.ok = 0
@@ -786,7 +790,7 @@ void inline_note_lookup(char* s, int found):
 	# (inline_body_end repeats these checks, and applies the token cap)
 	# (bytes, not token_serial: the serial is not front-end neutral, see
 	# inline_text_tokens; codepos only grows while the body compiles)
-	if ((codepos - inline_capture_codepos > inline_capture_bytes_cap) || (inline_loop_count != inline_capture_loops) || (inline_hazard_count != inline_capture_hazards)):
+	if ((codepos - inline_capture_codepos - (reloc_pad_bytes - inline_capture_pad) > inline_capture_bytes_cap) || (inline_loop_count != inline_capture_loops) || (inline_hazard_count != inline_capture_hazards)):
 		inline_capture_active = 0
 		rec.ok = 0
 		return;

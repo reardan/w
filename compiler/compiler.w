@@ -25,6 +25,7 @@ import grammar
 # C3.1: check --all-errors state capture, after the grammar it reads
 import compiler.analysis_state
 import compiler.test_registry
+import compiler.relocate
 import compiler.safe
 import lib.sha256
 
@@ -1053,6 +1054,20 @@ int crash_handler_target():
 	return 1
 
 
+# 1 when this compile's functions can be laid out again after they are
+# emitted (compiler/relocate.w): an x86/x64 Linux executable that is
+# really written. Not a library or an object (their own writers place
+# the code), not a KVM cell or a --wgrind build (untested there), and
+# not an instrumented build, whose counter sites and map describe every
+# function that was compiled.
+int reloc_target(int check_mode):
+	if (check_mode || deps_mode): return 0
+	if ((target_isa != 0) || (target_os != 0)): return 0
+	if (elf_shared || elf_static || x64_syscall_abi || wgrind_generate_mode): return 0
+	if (profile_generate_mode): return 0
+	return 1
+
+
 int link_option(char* arg, int apply):
 	# Whole-program: the validation pre-scan enables safety before imports.
 	if (strcmp(arg, c"--safe") == 0): return 1
@@ -1188,6 +1203,13 @@ int link_option(char* arg, int apply):
 		return 1
 	if (strcmp(arg, c"--stats-selfcheck") == 0):
 		if (apply): sym_index_selfcheck = 1
+		return 1
+	# Whole-program (link_impl's flag pre-scan applies it): pad around
+	# every function while emitting and take the padding out again
+	# through the relocation records (code_generator/reloc.w). The image
+	# must equal one compiled without it, byte for byte.
+	if (strcmp(arg, c"--reloc-selfcheck") == 0):
+		if (apply): reloc_selfcheck = 1
 		return 1
 	# Register promotion of hot locals (docs/projects/register_allocation_pgo.md
 	# §2.2) is on by default on x86/x64/arm64 Linux; --no-regs (alias -O0) keeps
@@ -1376,6 +1398,8 @@ void help_shared_options():
 	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
 	println(c"  --keep-trees     keep every function's syntax tree until the compile ends (default: released once lowered)")
 	println(c"  --stats-selfcheck     cross-check every symbol lookup against a linear scan")
+	println(c"  --reloc-selfcheck     x86/x64 Linux: pad every function, then move it back through the relocation")
+	println(c"                        records; the image must equal a plain compile's")
 	println(c"  --no-regs, -O0        keep every local on the stack (no register promotion)")
 	println(c"  --no-cond-branch      materialize &&/||/! in conditions (no branch-on-flags chains); -O0 too")
 	println(c"  --no-loop-rotate      keep while/for loops top-tested (no bottom-tested rotation); -O0 too")
@@ -1706,6 +1730,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	x64_hypercall_count = 0
 	wgrind_generate_mode = 0
 	wgrind_allocator_kind = 0
+	reloc_reset()
 	arm64_pac = 1
 	bounds_mode = 1
 	strict_mode = 0
@@ -1952,6 +1977,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			# P1: counters cover the runtime closure too (profile_counters.w).
 			if ((strcmp(*flag_arg, c"--profile-generate") == 0) || (strcmp(*flag_arg, c"--coverage") == 0)): link_option(*flag_arg, 1)
 			if (strcmp(*flag_arg, c"--wgrind") == 0): link_option(*flag_arg, 1)
+			# The relocation records cover the runtime closure too.
+			if (strcmp(*flag_arg, c"--reloc-selfcheck") == 0): link_option(*flag_arg, 1)
 			# P2: so does the profile the optimizer reads (profile_use.w).
 			if (starts_with(*flag_arg, c"--profile-use=")): link_option(*flag_arg, 1)
 		flag_scan = flag_scan + 1
@@ -2049,6 +2076,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	current_function_symbol = -1
 	last_identifier = cast(char*, malloc(8000))
 	last_global_declaration = cast(char*, malloc(8000))
+	# Relocation records (code_generator/reloc.w), for the images whose
+	# functions are laid out again before they are written.
+	reloc_mode = reloc_target(check_mode) && reloc_selfcheck
+	if (reloc_selfcheck && (reloc_mode == 0)): target_option_error(c"--reloc-selfcheck requires an x86 or x64 Linux executable without profiling instrumentation")
 	be_start(word_size)
 	static_link_init()
 	# Link arguments are registered before extern declarations, irrespective of order.
@@ -2311,6 +2342,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			elf_soname = output_path
 			for p in range(strlen(output_path)):
 				if ((output_path[p] == '/') || (output_path[p] == '\\')): elf_soname = output_path + p + 1
+	# Every function is compiled: lay them out again (compiler/relocate.w)
+	# before anything that describes the image is written.
+	reloc_apply()
 	profile_finish(output_path, check_mode)
 	if (c_abi_mode): c_abi_emit_adapters()
 	if (elf_shared || elf_static): elf_emit_export_wrappers()
@@ -2340,6 +2374,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use
+	if (stats_mode && (reloc_functions_kept != 0)): reloc_stats_dump()
 	if (stats_mode && ast_retain_mode):
 		print_int0(c"Retained AST nodes: ", retained_node_count())
 		print_error(c"\n")

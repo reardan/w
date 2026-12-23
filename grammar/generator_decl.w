@@ -85,6 +85,7 @@ void generator_function_definition(int current_symbol):
 	number_of_args = 0
 	int param_count = 0
 	int saw_default = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos
 	while (accept(c")") == 0):
 		param_count = param_count + 1
