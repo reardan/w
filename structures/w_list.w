@@ -86,6 +86,18 @@ void __w_div_trap():
 	exit(1)
 
 
+# Compiler-emitted contract checks (--contracts=on, the default;
+# docs/projects/contracts.md): a 'requires' or 'ensures' clause whose
+# expression is false calls this with its report, built at compile
+# time: the clause's kind and source text, then the function, the file
+# and the clause's line. Never returns.
+void __w_contract_trap(char* message):
+	__w_trap_cstr(message)
+	__w_trap_cstr(c"\n")
+	print_stack_trace()
+	exit(1)
+
+
 # new type[count] with a negative or implausibly large element count
 # (grammar/unary_expression.w). Never returns.
 void __w_alloc_trap(int length, int limit):

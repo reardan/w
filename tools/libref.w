@@ -6,6 +6,7 @@
 # wbuild: step="grep -F -q '## structures/heap.w' bin/library_reference_test.md"
 # wbuild: step="grep -F -q 'heap_push[T](' bin/library_reference_test.md"
 # wbuild: step="grep -F -q 'char* path_join(char* ' bin/library_reference_test.md"
+# wbuild: step="grep -F -q 'Requires: `k >= 1`. Ensures: `(xs.length < k) || (result.length == xs.length - k + 1)`.' bin/library_reference_test.md"
 /*
 libref: generate the reference for the standard library (lib/) and the
 container runtimes (structures/).
@@ -22,7 +23,10 @@ modules. It keeps the records declared in the module's own file and
 renders, in source order:
 
   - functions, using the declaration line exactly as written in the
-    source, so parameter names and defaults show;
+    source, so parameter names and defaults show, and under it the
+    function's contract clauses ('Requires: `n >= 0`. Ensures: ...',
+    docs/projects/contracts.md), from the record's "requires" and
+    "ensures" arrays;
   - types (struct, union, enum, type alias), with struct fields taken
     from the symbols record;
   - constants and globals;
@@ -59,6 +63,7 @@ struct libref_decl:
 	char* text       # the declaration as written
 	char* doc        # first paragraph of its comment, or 0
 	char* extra      # struct/union field list, or 0
+	char* contract   # a function's 'requires'/'ensures' clauses, or 0
 
 
 int libref_is_space(int c):
@@ -261,6 +266,100 @@ char* libref_fields(json_value* record):
 	return text
 
 
+# Append "Requires: `a`, `b`." (or "Ensures: ...") for the clause texts.
+void libref_contract_part(string_builder* out, char* title, list[char*] clauses):
+	if (clauses.length == 0): return
+	if (out.length > 0): string_append_char(out, ' ')
+	string_append(out, title)
+	for i in range(clauses.length):
+		if (i > 0): string_append_char(out, ',')
+		string_append(out, c" `")
+		string_append(out, clauses[i])
+		string_append_char(out, '`')
+	string_append_char(out, '.')
+
+
+# The rendered contract, or 0 when both lists are empty. Takes the lists.
+char* libref_contract_text(list[char*] requires_clauses, list[char*] ensures_clauses):
+	string_builder* out = string_new()
+	libref_contract_part(out, c"Requires:", requires_clauses)
+	libref_contract_part(out, c"Ensures:", ensures_clauses)
+	char* text = 0
+	if (out.length > 0): text = strclone(out.data)
+	string_free(out)
+	for char* clause in requires_clauses: free(clause)
+	for char* clause in ensures_clauses: free(clause)
+	requires_clauses.free()
+	ensures_clauses.free()
+	return text
+
+
+list[char*] libref_clause_array(json_value* record, char* key):
+	list[char*] clauses = new list[char*]
+	if (json_object_has(record, key) == 0): return clauses
+	json_value* array = json_object_get(record, key)
+	if (array.type != json_type_array()): return clauses
+	for i in range(json_array_length(array)):
+		json_value* clause = json_array_get(array, i)
+		if (clause.type == json_type_string()): clauses.push(strclone(clause.string_value))
+	return clauses
+
+
+# A function's contract clauses (docs/projects/contracts.md) from its
+# symbols record, which lists each clause's text as written.
+char* libref_contract(json_value* record):
+	return libref_contract_text(libref_clause_array(record, c"requires"), libref_clause_array(record, c"ensures"))
+
+
+# The same for a generic template that 'symbols' does not report: the
+# clause lines at the head of the body that follows the declaration at
+# 1-based 'line'. A clause line starts with the word and a blank; lines
+# indented deeper continue it.
+char* libref_contract_scan(list[char*] lines, int line):
+	list[char*] requires_clauses = new list[char*]
+	list[char*] ensures_clauses = new list[char*]
+	int depth = 0
+	int i = line - 1
+	while (i < lines.length):
+		char* l = lines[i]
+		int k = 0
+		while (l[k]):
+			if (l[k] == '('): depth = depth + 1
+			if (l[k] == ')'): depth = depth - 1
+			k = k + 1
+		i = i + 1
+		if (depth <= 0): break
+	while (i < lines.length):
+		char* l = lines[i]
+		int tabs = 0
+		while (l[tabs] == 9): tabs = tabs + 1
+		int ensures = libref_starts(l + tabs, c"ensures ")
+		if ((tabs == 0) || ((ensures == 0) && (libref_starts(l + tabs, c"requires ") == 0))): break
+		string_builder* text = string_new()
+		int start = tabs + 9
+		if (ensures): start = tabs + 8
+		libref_append_words(text, l + start)
+		i = i + 1
+		while (i < lines.length):
+			char* more = lines[i]
+			int deeper = 0
+			while (more[deeper] == 9): deeper = deeper + 1
+			if ((deeper <= tabs) || (more[deeper] == 0)): break
+			libref_append_words(text, more)
+			i = i + 1
+		char* clause = libref_trim(text.data)
+		string_free(text)
+		# A trailing comment is not part of the clause
+		int hash = index_of(clause, c"  #")
+		if (hash > 0):
+			char* cut = libref_trim_range(clause, 0, hash)
+			free(clause)
+			clause = cut
+		if (ensures): ensures_clauses.push(clause)
+		else: requires_clauses.push(clause)
+	return libref_contract_text(requires_clauses, ensures_clauses)
+
+
 # Runs 'bin/wv2 [arch] symbols --json path'; the result, or 0 when the
 # spawn failed.
 process_result* libref_symbols(char* arch, char* path):
@@ -349,6 +448,8 @@ void libref_add_generic_templates(list[libref_decl*] decls, list[char*] lines):
 				d.text = libref_declaration(lines, i + 1)
 				d.doc = libref_doc_above(lines, i + 1)
 				d.extra = 0
+				d.contract = 0
+				if (is_fn): d.contract = libref_contract_scan(lines, i + 1)
 				libref_insert(decls, d)
 			free(name)
 		i = i + 1
@@ -404,6 +505,8 @@ list[libref_decl*] libref_collect(char* path, char* text, list[char*] lines):
 					d.text = libref_declaration(lines, line)
 					d.doc = libref_doc_above(lines, line)
 					d.extra = 0
+					d.contract = 0
+					if (group == 0): d.contract = libref_contract(record)
 					# A generic instantiation's fields are the
 					# instantiated types; the template line says more.
 					if ((group == 1) && (index_of(name, c"$") < 0)): d.extra = libref_fields(record)
@@ -430,6 +533,9 @@ void libref_emit_group(string_builder* out, list[libref_decl*] decls, int group,
 			string_append(out, c". Fields: ")
 			string_append(out, d.extra)
 			string_append_char(out, '.')
+		if (d.contract != 0):
+			string_append(out, c"\n  ")
+			string_append(out, d.contract)
 		if (d.doc != 0):
 			string_append(out, c"\n  ")
 			string_append(out, d.doc)

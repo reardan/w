@@ -47,6 +47,14 @@ int stack_pos
 int sym_lookup_calls
 int sym_lookup_steps
 
+# While an 'ensures' clause is compiled at a function exit
+# (grammar/contract.w, K1), the records at offsets sym_hide_from up to
+# sym_hide_to -- the locals the body declared -- do not resolve, so the
+# clause binds its names as it would at the head of the body.
+# sym_hide_to is 0 everywhere else.
+int sym_hide_from
+int sym_hide_to
+
 # --- symbol lookup index -------------------------------------------------
 # sym_index_offsets[i] is the table offset of the NUL of the i-th live
 # record -- exactly the value sym_lookup returns for it. The array exists
@@ -307,7 +315,7 @@ int sym_probe_exact(char* name):
 	int p = sym_name_index[name]
 	while (p >= 0):
 		int off = sym_index_offset(p)
-		if (off < table_pos): return off
+		if ((off < table_pos) && ((off >= sym_hide_to) || (off < sym_hide_from))): return off
 		p = load_int(sym_index_prev + p * 4)
 	return -1
 
@@ -361,11 +369,13 @@ int sym_lookup_quiet(char* s):
 	if (sym_name_index != 0):
 		if (s in sym_name_index):
 			int p = sym_name_index[s]
+			if (sym_hide_to != 0):
+				while ((p >= 0) && (sym_index_offset(p) < sym_hide_to) && (sym_index_offset(p) >= sym_hide_from)): p = load_int(sym_index_prev + p * 4)
 			if (p >= 0):
 				sym_lookup_steps = sym_lookup_steps + 1
 				found = sym_index_offset(p)
 				if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
-	if (sym_index_selfcheck):
+	if (sym_index_selfcheck && (sym_hide_to == 0)):
 		if (found != sym_index_scan(s)): error(c"symbol index: name index and scan disagree")
 	return found
 

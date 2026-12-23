@@ -81,6 +81,12 @@ struct analysis_state:
 	int target_isa
 	int bounds_mode
 	int div_check_mode
+	int contract_clauses
+	int contract_frames
+	int contract_base
+	int contract_scope
+	char* contract_function
+	int contract_body_pending
 	int in_generator_body
 	int in_gpu_for_body
 	int device_symbol_base

@@ -51,6 +51,13 @@ void emit_generator_finish_call(); /* defined in generator_decl */
 int launch_statement(); /* defined in kernel_decl */
 int gpu_for_statement(); /* defined in gpu_for */
 void inline_return(); /* grammar/inline_call.w (unit A5) */
+# Contract clauses (grammar/contract.w, K1): 1 when the next block a
+# statement() opens is a function's body, whose head may hold clauses
+int contract_body_pending
+int contract_body_begin(int body_tab);
+void contract_body_end();
+void contract_ensures_emit();
+int contract_clause_misplaced();
 
 
 void copy_struct_return_value(int declared_type):
@@ -111,6 +118,7 @@ int result_propagate_suffix(int type):
 	for_cleanup_emit_all()
 	mov_eax_esp_plus(0)
 	defer_emit_returning()
+	contract_ensures_emit()
 	be_return(stack_pos)
 	be_ctrl_end(h_ok)
 	# Ok path: eax = address of the payload field
@@ -200,7 +208,9 @@ void return_statement_tail(int return_line_number, int return_diag_line, int ret
 	# A body emitted in place of a call (unit A5, grammar/inline_call.w)
 	# leaves the value in eax and jumps to its end: the caller's
 	# deferred statements and generator cleanups are not its to run
-	if (inline_depth > 0): inline_return()
+	if (inline_depth > 0):
+		contract_ensures_emit()
+		inline_return()
 	elif (in_generator_body):
 		# Free the suspended generators of enclosing for-in loops
 		# (eax is dead: generators return bare), then finish:
@@ -216,6 +226,7 @@ void return_statement_tail(int return_line_number, int return_diag_line, int ret
 		# saved around them
 		for_cleanup_emit_returning()
 		defer_emit_returning()
+		contract_ensures_emit()
 		be_return(stack_pos)
 
 
@@ -310,6 +321,10 @@ void statement_impl():
 		dwarf_block_begin()
 		int is_function_body = defer_function_body_pending
 		defer_function_body_pending = 0
+		# K1: the clause lines at the head of a function's body
+		int contract_body = contract_body_pending
+		contract_body_pending = 0
+		if (contract_body): contract_body = contract_body_begin(-1)
 		int brace_after_jump = 0
 		while (accept(c"}") == 0):
 			lint_unreachable_check(brace_after_jump)
@@ -321,6 +336,9 @@ void statement_impl():
 		# the deferred statements (LIFO) while the body's locals are
 		# still in scope
 		if (is_function_body): defer_emit_all()
+		if (contract_body):
+			if (terminates == 0): contract_ensures_emit()
+			contract_body_end()
 		lint_scope_exit(n)
 		dwarf_block_end()
 		table_pos = n
@@ -338,13 +356,20 @@ void statement_impl():
 		print_int_v1(c"starting stack_pos: ", stack_pos)
 		int is_function_body = defer_function_body_pending
 		defer_function_body_pending = 0
+		int contract_body = contract_body_pending
+		contract_body_pending = 0
 		int same_line = 0
 		if (token_newline == 0):
 			# Same-line body: exactly one statement, e.g. "if (x): return"
 			same_line = 1
+			if (contract_body): contract_body = contract_body_begin(-2)
 			if (token[0] != 0):
 				statement()
 				terminates = flow_terminates
+		# K1: the clause lines at the head of a function's body
+		else if (contract_body):
+			if (start_tab_level > block_tab_level): contract_body = contract_body_begin(start_tab_level)
+			else: contract_body = 0
 		if (same_line == 0):
 			# An un-indented next line means the block is empty (like 'pass')
 			if (start_tab_level > block_tab_level):
@@ -360,6 +385,9 @@ void statement_impl():
 		# the deferred statements (LIFO) while the body's locals are
 		# still in scope
 		if (is_function_body): defer_emit_all()
+		if (contract_body):
+			if (terminates == 0): contract_ensures_emit()
+			contract_body_end()
 		lint_scope_exit(n)
 		dwarf_block_end()
 		table_pos = n
@@ -381,6 +409,10 @@ void statement_impl():
 	# identifier and before labeled_statement treats it as a goto label
 	# (grammar/inline_asm_stmt.w).
 	else if (inline_asm_statement()): inline_hazard_count = inline_hazard_count + 1
+
+	# A free 'requires' or 'ensures' past the head of the function body
+	# (grammar/contract.w): an error, never an expression statement
+	else if (((token[0] == 'r') || (token[0] == 'e')) && contract_clause_misplaced()) { }
 
 	# type-name identifier
 	else if (variable_declaration() >= 0): expect_or_newline(c";")

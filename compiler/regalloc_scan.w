@@ -1376,8 +1376,76 @@ int rs_intrinsic_name(char* name):
 	return sym_probe(name) < 0
 
 
+# K1 (grammar/contract.w): a clause line at the head of the body. With
+# the checks compiled in, the keyword is a keyword and the expression
+# after it is scanned like any other (an 'ensures' is compiled at the
+# exits, where the same names are read). Under --contracts=off the
+# whole clause is skipped, as the parser skips it: to the end of the
+# line, and over the lines indented deeper than it. Returns 1 when the
+# identifier just taken was a clause keyword.
+int rs_head
+int contract_scan_clause(char* name, int next);
+
+int rs_clause():
+	rs_skip_blanks()
+	if (contract_scan_clause(rs_ident, rs_c) == 0): return 0
+	if (contracts_mode):
+		rs_prev_kind = 1
+		rs_prev_keyword = 1
+		rs_type_pos = 1
+		return 1
+	int tabs = rs_tabs
+	int depth = 0
+	while (rs_c != -1):
+		if (rs_c == 10):
+			rs_newline()
+			# the next line's first token, past blank and comment lines
+			int scanning = 1
+			while (scanning):
+				scanning = 0
+				if (rs_class[rs_c] & rs_cl_blank):
+					rs_skip_blanks()
+					scanning = 1
+				else if (rs_c == '#'):
+					rs_skip_line_comment()
+					scanning = 1
+				else if (rs_c == 10):
+					rs_newline()
+					scanning = 1
+			if (rs_tabs <= tabs):
+				# rs_scan_body takes the line from its first token
+				rs_prev_kind = 0
+				rs_line_reset()
+				return 1
+			continue
+		if (rs_c == '#'): rs_skip_line_comment()
+		else if ((rs_c == '"') || (rs_c == 39)): rs_skip_quoted(rs_c)
+		else if (rs_c == '/'):
+			rs_next()
+			if (rs_c == '*'): rs_skip_block_comment()
+		else:
+			if ((rs_c == '(') || (rs_c == '[') || (rs_c == '{')): depth = depth + 1
+			if ((rs_c == ')') || (rs_c == ']')): depth = depth - 1
+			if ((rs_c == ';') && (depth == 0)):
+				rs_next()
+				rs_prev_kind = 0
+				return 1
+			if (rs_c == '}'):
+				if (depth == 0):
+					rs_prev_kind = 0
+					return 1
+				depth = depth - 1
+			rs_next()
+	return 1
+
+
 void rs_identifier():
 	char* name = rs_ident
+	if (rs_head):
+		if (rs_at_start && ((name[0] == 'r') || (name[0] == 'e'))):
+			if (rs_clause()): return;
+		# a deeper line continues the clause above it
+		if (rs_at_start && (rs_tabs <= rs_start_tabs)): rs_head = 0
 	int type_context = (rs_prev_kind == 3) || (rs_prev_kind == 4) || ((rs_prev_kind == 1) && (rs_prev_keyword == 0))
 	int address_taken = rs_prev_kind == 5
 	int written = rs_incdec   # '++name' / '--name'
@@ -1656,6 +1724,7 @@ void rs_scan_body(int brace_body):
 	rs_fn_has_call = 0
 	rs_fn_real_call = 0
 	rs_field_owner = -1
+	rs_head = 1
 	int first = 1
 	while ((rs_done == 0) && (rs_abort == 0) && (rs_c != -1)):
 		if ((rs_mode == 0) && rs_has_loop): return;
@@ -1734,6 +1803,7 @@ void rs_scan_body(int brace_body):
 				elif (owner >= 0): rs_field_use(owner)
 			else: rs_identifier()
 			continue
+		if (rs_at_start && (rs_tabs <= rs_start_tabs)): rs_head = 0
 		rs_type_pos = 0
 		rs_incdec = 0
 		rs_deref_pending = 0

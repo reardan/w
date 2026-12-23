@@ -239,3 +239,32 @@ void test_window_sum_matches_float_on_int_values():
 		list_free[float](got)
 		k = k + 1
 	list_free[float](fs)
+
+
+# The window functions state their precondition as a contract clause
+# (docs/projects/contracts.md): a window narrower than one element stops
+# the program in the callee, naming the clause.
+int window_bad_k
+
+
+void window_sum_bad_k():
+	list[int] xs = list[int]{1, 2, 3}
+	window_sum(xs, window_bad_k)
+
+
+void window_max_bad_k():
+	list[int] xs = list[int]{1, 2, 3}
+	window_max(xs, window_bad_k)
+
+
+void window_sum_float_bad_k():
+	list[float] xs = list[float]{1.0, 2.0}
+	window_sum_float(xs, window_bad_k)
+
+
+void test_window_narrower_than_one_fails_its_contract():
+	window_bad_k = 0
+	expect_trap(window_sum_bad_k, c"requires failed: k >= 1\n  in window_sum (")
+	expect_trap(window_max_bad_k, c"requires failed: k >= 1\n  in window_extreme (")
+	window_bad_k = 0 - 3
+	expect_trap(window_sum_float_bad_k, c"requires failed: k >= 1\n  in window_sum_float (")

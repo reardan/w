@@ -588,6 +588,7 @@ void function_definition(int current_symbol):
 			# consumes when it opens the body block.
 			defer_reset()
 			defer_function_body_pending = 1
+			contract_body_pending = 1
 			int outer_label_base = goto_label_base
 			int outer_pending_base = goto_pending_base
 			goto_scope_begin()
@@ -1339,6 +1340,7 @@ void program_declaration():
 
 	# Imports/structs may have consumed the rest of the file
 	if (token[0] == 0): return;
+	if ((token[0] == 'r') || (token[0] == 'e')): contract_clause_stray()
 
 	# 'export' marks the next function definition as a host-callable
 	# module export with its real typed signature on the wasm target

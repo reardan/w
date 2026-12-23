@@ -3,10 +3,11 @@ lib.window: sliding-window aggregates over list[int] and list[float].
 
 Every function slides a fixed-size window of k elements across the
 input and returns one aggregate per window position, so the result has
-xs.length - k + 1 elements. k < 1 is a fatal assert (a nonsensical
-window is a caller bug, matching the lib/stats.w domain-error
-precedent); an input shorter than k returns the empty list, because
-"zero windows" is a real answer, not an error. Results are fresh lists
+xs.length - k + 1 elements. k < 1 fails the functions' 'requires k >= 1'
+clause (docs/projects/contracts.md: a nonsensical window is a caller
+bug, matching the lib/stats.w domain-error precedent); an input shorter
+than k returns the empty list, because "zero windows" is a real answer,
+not an error; the 'ensures' clauses state both lengths. Results are fresh lists
 owned by the caller (free with list_free[int] / list_free[float] from
 lib.container). Inputs are never modified.
 
@@ -34,7 +35,8 @@ import lib.fmath
 # The deque lives in a plain index array — each of the n elements is
 # pushed at most once, so head/tail never wrap.
 list[int] window_extreme(list[int] xs, int k, int want_max):
-	asserts(c"window: k must be >= 1", k >= 1)
+	requires k >= 1
+	ensures (xs.length < k) || (result.length == xs.length - k + 1)
 	list[int] out = new list[int]
 	if (xs.length < k):
 		return out
@@ -73,7 +75,8 @@ list[int] window_min(list[int] xs, int k):
 # Sum of each k-wide window via a running add/subtract; int arithmetic
 # is exact until the platform word wraps.
 list[int] window_sum(list[int] xs, int k):
-	asserts(c"window: k must be >= 1", k >= 1)
+	requires k >= 1
+	ensures (xs.length < k) || (result.length == xs.length - k + 1)
 	list[int] out = new list[int]
 	if (xs.length < k):
 		return out
@@ -114,7 +117,8 @@ float window_neumaier_step(float total, float x, float* comp):
 # windows avoid the naive running-subtract's unbounded drift; tiny
 # residual error can still accumulate over very long slides.
 list[float] window_sum_float(list[float] xs, int k):
-	asserts(c"window: k must be >= 1", k >= 1)
+	requires k >= 1
+	ensures (xs.length < k) || (result.length == xs.length - k + 1)
 	list[float] out = new list[float]
 	if (xs.length < k):
 		return out

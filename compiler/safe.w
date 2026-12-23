@@ -1353,6 +1353,47 @@ int safe_switch(int id, int next, int continue_to):
 	return safe_add(selector, safe_expr_root(selector), -1, 0, clauses, -1)
 
 
+# Contract clauses (K1, docs/projects/contracts.md). A 'requires' or
+# 'ensures' statement is one event that evaluates the clause's
+# expression where its check runs: at the head of the body, or at an
+# exit after the deferred statements. So a clause that reads a parameter
+# the body moved away is a use of a moved value like any other. A
+# clause only reads: safe_clause is nonzero while one is evaluated, and
+# the sites that move, write or borrow mutably refuse.
+int safe_clause
+
+
+void safe_clause_readonly(int id):
+	if (safe_clause): safe_error(id, c"safe: a contract clause is read-only: it cannot move, write or mutably borrow", -1)
+
+
+int safe_clause_statement(retained_record* n):
+	if (n.kind != retained_statement): return 0
+	return (strcmp(n.name, c"requires") == 0) || (strcmp(n.name, c"ensures") == 0)
+
+
+int safe_contract_clause(int id, int next, int returning):
+	int group = safe_first[id]
+	if ((group < 0) || (retained_record_at(group).kind != retained_expression_group) || (safe_next[group] >= 0)):
+		safe_error(id, c"safe: unsupported statement child", -1)
+	if (retained_record_at(id).expression_fallback): safe_error(id, c"safe: unsupported expression fallback", -1)
+	int event = safe_add(id, safe_expr_root(group), -1, 11, next, -1)
+	safe_graph[event].returning = returning
+	return event
+
+
+# 'result' in an 'ensures' clause is the value the 'return' captured. It
+# is no local of the body, so nothing tracks it: only a plain value (no
+# owner, no reference, no record that holds one) may be read back.
+int safe_clause_result(int id, int binding):
+	if ((safe_clause == 0) || (binding < 0)): return 0
+	retained_binding* record = retained_bindings[binding]
+	if ((record.scope != 'L') || (strcmp(record.name, c"result") != 0)): return 0
+	if (safe_plain(record.type, 0) == 0):
+		safe_error(id, c"safe: 'result' in an 'ensures' clause must be a plain value, not an owner or a reference", -1)
+	return 1
+
+
 int safe_deferred(int id, int next, int returning):
 	int group = safe_first[id]
 	if ((group < 0) || (retained_record_at(group).kind != retained_expression_group) || (safe_next[group] >= 0)):
@@ -1388,6 +1429,7 @@ int safe_deferred_jump(int id, int target, int continuing):
 int safe_return(int id):
 	int expression = -1
 	list[int] deferred = new list[int]
+	list[int] clauses = new list[int]
 	int child = safe_first[id]
 	while (child >= 0):
 		retained_record* n = retained_record_at(child)
@@ -1395,11 +1437,18 @@ int safe_return(int id):
 			if (expression >= 0): safe_error(id, c"safe: unsupported multiple-expression statement", -1)
 			expression = safe_expr_root(child)
 		else if ((n.kind == retained_statement) && (strcmp(n.name, c"deferred exit") == 0)): deferred.push(child)
+		else if (safe_clause_statement(n)): clauses.push(child)
 		else: safe_error(child, c"safe: unsupported return representation", -1)
 		child = safe_next[child]
 	int capture = safe_add(id, expression, -1, 2, -1, -1)
 	int next = -1
-	int i = deferred.length
+	# The 'ensures' clauses run after the last deferred statement
+	int i = clauses.length
+	while (i > 0):
+		i = i - 1
+		next = safe_contract_clause(clauses[i], next, capture)
+	clauses.free()
+	i = deferred.length
 	while (i > 0):
 		i = i - 1
 		next = safe_deferred(deferred[i], next, capture)
@@ -1422,6 +1471,7 @@ int safe_build(int id, int next, int break_to, int continue_to):
 		safe_error(id, c"safe: unsupported control flow or deferred operation", -1)
 	if ((strcmp(name, c"defer") == 0) || (strcmp(name, c"scoped defer") == 0)): return next
 	if (strcmp(name, c"deferred exit") == 0): return safe_deferred(id, next, -1)
+	if (safe_clause_statement(n)): return safe_contract_clause(id, next, -1)
 	if (strcmp(name, c"return") == 0): return safe_return(id)
 	if (strcmp(name, c"for range") == 0): return safe_range(id, next)
 	if (strcmp(name, c"for") == 0): return safe_iteration(id, next)
@@ -1807,6 +1857,7 @@ int safe_place(int id, char* state, int* via):
 	int left = safe_child(&n, n.left)
 	if (n.op == 'v'):
 		int index = safe_index(n.binding)
+		if ((index < 0) && safe_clause_result(id, n.binding)): return -1
 		if (index < 0): safe_error(id, c"safe: access to global or untracked storage", -1)
 		return index
 	if ((n.op == 'd') || (n.op == '.') || (n.op == 'i') || (n.op == 'I') || (n.op == 'B')):
@@ -1828,6 +1879,7 @@ int safe_place(int id, char* state, int* via):
 				if (base.op == '.'): root = safe_place(left, state, via)
 				else: root = safe_borrow(left, base.semantic_type, state, via)
 			else:
+				if (index < 0): safe_clause_result(left, base.binding)
 				if (index < 0): safe_error(id, c"safe: dereference requires a named checked pointer", -1)
 				safe_read(index, id, state)
 				root = index
@@ -2044,6 +2096,7 @@ int safe_borrow_groups(int id, int want, char* state, int* parent, safe_borrowed
 	if (safe_optional(want) && safe_null(id)): return -1
 	int kind = safe_borrow_kind(want)
 	if (access_kind == 2): kind = 2
+	if (kind == 3): safe_clause_readonly(id)
 	retained_node n
 	retained_node_load(id, &n)
 	if (safe_optional(n.semantic_type) && (safe_optional(want) == 0)): safe_require_present(id, state)
@@ -2750,8 +2803,10 @@ int safe_eval_groups(int id, char* state, int want, safe_borrowed* components):
 		# Audited scalar constants; ordering validity is checked per call.
 		if ((wanted == 0) && (safe_memory_order(n.binding) >= 0)): return -1
 		int index = safe_index(n.binding)
+		if ((index < 0) && safe_clause_result(id, n.binding)): return -1
 		if (index < 0): safe_error(id, c"safe: global and function values are not supported", -1)
 		safe_read(index, id, state)
+		if (wanted == 1): safe_clause_readonly(id)
 		safe_access(index, -1, wanted == 1, id, state)
 		if (wanted == 1):
 			safe_read_whole(index, id, state)
@@ -2764,6 +2819,7 @@ int safe_eval_groups(int id, char* state, int want, safe_borrowed* components):
 			safe_moved_at[index] = id
 		return index
 	if ((op == '.') && (wanted == 1)):
+		safe_clause_readonly(id)
 		int parent_index = safe_unique_owner_root(left)
 		if (parent_index < 0):
 			safe_error(id, c"safe: partial move requires a stable unique owner path", -1)
@@ -2798,6 +2854,7 @@ int safe_eval_groups(int id, char* state, int want, safe_borrowed* components):
 		else: safe_call_groups(id, &n, state, &parent, components)
 		return -1
 	if (op == '='):
+		safe_clause_readonly(id)
 		retained_node lhs
 		retained_node_load(left, &lhs)
 		int lk = safe_borrow_kind(lhs.semantic_type)
@@ -2924,6 +2981,7 @@ int safe_eval_groups(int id, char* state, int want, safe_borrowed* components):
 		safe_eval(left, state, -1)
 		return -1
 	if (op == 'U'):
+		safe_clause_readonly(id)
 		if (safe_scalar_type(n.semantic_type) == 0): safe_error(id, c"safe: increment requires a scalar place", -1)
 		int via = -1
 		int root = safe_place(left, state, &via)
@@ -3065,7 +3123,7 @@ void safe_transfer(int event, char* state):
 	else if (f.action == 8):
 		safe_read(index, f.node, state)
 		safe_access(safe_origin[index], index, 0, f.node, state)
-	else if (f.action == 7):
+	else if ((f.action == 7) || (f.action == 11)):
 		int roots = -1
 		if (f.returning >= 0): roots = safe_graph[f.returning].return_roots
 		int saved = safe_call_roots.length
@@ -3076,7 +3134,9 @@ void safe_transfer(int event, char* state):
 			if (exclusive >= 0):
 				safe_call_roots.push(exclusive)
 				safe_call_kinds.push(3)
+		safe_clause = f.action == 11
 		safe_eval(f.expression, state, -1)
+		safe_clause = 0
 		while (safe_call_roots.length > saved):
 			safe_call_roots.pop()
 			safe_call_kinds.pop()

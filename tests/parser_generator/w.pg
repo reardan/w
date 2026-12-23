@@ -117,6 +117,13 @@ literal KW_STATIC "static"
 # they are also listed in name_token.
 literal KW_NAMESPACE "namespace"
 literal KW_USING "using"
+# 'requires' and 'ensures' open a contract clause at the head of a
+# function body (grammar/contract.w, docs/projects/contracts.md). They
+# are contextual in the compiler (a symbol or type of that name keeps
+# the word an identifier), so they are also listed in name_token, and
+# contract_word below lets them name a struct and a type.
+literal KW_REQUIRES "requires"
+literal KW_ENSURES "ensures"
 
 literal ELLIPSIS "..."
 literal SHL_ASSIGN "<<="
@@ -196,7 +203,7 @@ rule import_alias_opt = KW_AS name_token |
 rule import_attestation_opt = KW_UNSAFE STRING |
 rule dotted_name = name_token dotted_tail*
 rule dotted_tail = DOT name_token
-rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING
+rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING | KW_REQUIRES | KW_ENSURES
 # 'namespace geo:' then indented declarations; 'using geo.inner'
 # (grammar/namespace_declaration.w). PG blocks are line-based and blind
 # to indentation, so a definition's body cannot tell where the next
@@ -223,7 +230,8 @@ rule asm_body_lines = asm_body_line asm_body_lines |
 rule asm_body_line = NEWLINE tab_prefix asm_tokens | NEWLINE
 rule asm_tokens = asm_token asm_tokens |
 rule asm_token = name_token | NUMBER | STRING | CHAR_LITERAL | ELLIPSIS | SHL_ASSIGN | SHR_ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN | STAR_ASSIGN | SLASH_ASSIGN | PERCENT_ASSIGN | AMP_ASSIGN | PIPE_ASSIGN | CARET_ASSIGN | AND_AND | OR_OR | EQ_EQ | BANG_EQ | LT_EQ | GT_EQ | SHIFT_LEFT | SHIFT_RIGHT | ARROW | PLUS | MINUS | STAR | SLASH | PERCENT | LT | GT | AMP | PIPE | BANG | ASSIGN | DOT | COMMA | COLON | SEMI | LPAREN | RPAREN | LBRACK | RBRACK | LBRACE | RBRACE
-rule struct_decl = KW_STRUCT IDENT generic_opt block
+rule struct_decl = KW_STRUCT IDENT generic_opt block | KW_STRUCT contract_word generic_opt block
+rule contract_word = KW_REQUIRES | KW_ENSURES
 rule union_decl = KW_UNION IDENT block
 # A plain enum's lines are statements ('red', 'green = 4'); a sum type's
 # variant lines are 'name(type field, ...)' (grammar/sum_type.w).
@@ -324,7 +332,7 @@ rule param_type_tail = COMMA type_ref
 # checks the member against the aliased module's declarations. The
 # same spelling, repeated, is a namespace-qualified type
 # ('geo.inner.T', docs/projects/namespaces.md).
-rule type_atom = KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_BOOL | KW_UINT | KW_GENERATOR | KW_VAR | IDENT qualified_type_opt
+rule type_atom = KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_BOOL | KW_UINT | KW_GENERATOR | KW_VAR | IDENT qualified_type_opt | contract_word
 rule qualified_type_opt = DOT name_token qualified_type_opt |
 rule pointer_part = STAR
 rule array_part = LBRACK expression_opt RBRACK
@@ -335,7 +343,7 @@ rule statement = base_statement statement_suffix
 # ('i = i + 1; if (i == 2): continue', 'if (x): break; pass').
 rule statement_suffix = SEMI statement_after_semi |
 rule statement_after_semi = statement |
-rule base_statement = unsafe_stmt | if_stmt | elif_stmt | else_stmt | while_stmt | switch_stmt | match_stmt | case_stmt | gpu_for_stmt | for_stmt | launch_stmt | return_stmt | yield_stmt | defer_stmt | break_stmt | continue_stmt | goto_stmt | pass_stmt | debugger_stmt | inline_asm_stmt | asm_block_stmt | local_decl | infer_decl | label_stmt | expression_stmt | block
+rule base_statement = unsafe_stmt | if_stmt | elif_stmt | else_stmt | while_stmt | switch_stmt | match_stmt | case_stmt | gpu_for_stmt | for_stmt | launch_stmt | return_stmt | yield_stmt | defer_stmt | contract_stmt | break_stmt | continue_stmt | goto_stmt | pass_stmt | debugger_stmt | inline_asm_stmt | asm_block_stmt | local_decl | infer_decl | label_stmt | expression_stmt | block
 # 'asm x86:' + indented string lines opening a function body
 # (grammar/asm_function.w); the lines parse as string statements.
 rule unsafe_stmt = KW_UNSAFE block
@@ -372,6 +380,15 @@ rule for_binding_tail = COMMA for_binding |
 rule return_stmt = KW_RETURN expression_opt
 rule yield_stmt = KW_YIELD expression
 rule defer_stmt = KW_DEFER COLON? base_statement
+# A contract clause: one expression to the end of the line (gap_many
+# carries it onto continuation lines). PG is syntax-only and permissive:
+# the clause is just another statement alternative, tried before the
+# declaration and expression forms, so 'requires(x)' with a function of
+# that name parses as a clause too; the compiler decides by scope and
+# enforces the position. The comma tail is expression_stmt's: it keeps
+# tests/contract_trailing_error_fixture.w, whose clause the compiler
+# rejects for it, parsable here.
+rule contract_stmt = contract_word expression expr_stmt_tail*
 rule break_stmt = KW_BREAK
 rule continue_stmt = KW_CONTINUE
 # goto and its target label (grammar/goto_statement.w, issue #435)

@@ -162,6 +162,7 @@ struct inline_record:
 	int profile_class  # the profile's class of the callee (0 unknown, 1 cold, 2 hot)
 	int sites          # --stats: call sites that inlined this body
 	int refused        # --stats: eligible sites refused by a site rule
+	int clause_to      # K1: file offset where the body's head clauses end, -1 none
 
 
 list[int] inline_records          # inline_record* per usable record
@@ -195,6 +196,14 @@ int inline_capture_codepos
 # The capture's caps (inline_capture_max_bytes/_tokens at its start)
 int inline_capture_bytes_cap
 int inline_capture_tokens_cap
+
+# K1 (grammar/contract.w): the clause lines at the head of the body
+# being captured, as file offsets from..to (-1: none). inline_body_end
+# counts the body's tokens without them and, under --contracts=off,
+# blanks them in the copy the call sites re-parse, which is then the
+# copy of the same source with its clause lines blanked.
+int inline_clause_from
+int inline_clause_to
 
 # --stats
 int inline_bodies_recorded
@@ -460,6 +469,7 @@ inline_record* inline_record_keep(inline_record* s):
 	rec.profile_class = s.profile_class
 	rec.sites = 0
 	rec.refused = 0
+	rec.clause_to = s.clause_to
 	return rec
 
 
@@ -487,6 +497,8 @@ void inline_body_begin(int variadic, int generic, int asm_body, int generator):
 	inline_capture_hazards = inline_hazard_count
 	inline_capture_warnings = warning_count
 	inline_capture_codepos = codepos
+	inline_clause_from = -1
+	inline_clause_to = -1
 	if (rec.ok): inline_capture_active = 1
 
 
@@ -508,6 +520,41 @@ void inline_note_call(char* name):
 # divides inlines exactly where it did before the check existed.
 void inline_exclude_bytes(int start):
 	if (inline_capture_active): inline_capture_codepos = inline_capture_codepos + (codepos - start)
+
+
+# Contract clauses (K1, grammar/contract.w). A clause's check -- its
+# expression, the branch and the trap path -- is left out of the body's
+# byte budget whole, so a function inlines exactly where it would
+# without its clauses; a clause that calls still makes the body a
+# non-leaf, like any call. The begin side moves the capture's start far
+# ahead, so a lookup inside the clause cannot trip the byte cap while
+# the check's bytes are still counted (inline_note_lookup); the end side
+# puts it back, past the check.
+int inline_exclude_begin():
+	int saved = inline_capture_codepos
+	inline_capture_codepos = saved + (1 << 24)
+	return saved
+
+
+void inline_exclude_end(int saved, int start):
+	inline_capture_codepos = saved + (codepos - start)
+
+
+void inline_note_clauses(int from, int to):
+	if ((inline_capture_record <= 0) || (inline_depth != 0)): return;
+	if (inline_clause_from < 0): inline_clause_from = from
+	inline_clause_to = to
+
+
+# Blank text[from..to) -- tabs and line ends stay, so the line structure
+# and the indentation the lexer reads are unchanged -- after copying the
+# bytes to a block the caller restores from or frees.
+char* inline_clause_blank(char* text, int from, int to):
+	char* held = cast(char*, malloc(to - from + 1))
+	for i in range(from, to):
+		held[i - from] = text[i]
+		if ((text[i] != 9) && (text[i] != 10)): text[i] = ' '
+	return held
 
 
 # A copy of the source bytes offset..end of the file being compiled,
@@ -754,9 +801,22 @@ void inline_body_end():
 			else:
 				rec.text = text
 				rec.length = inline_trim_tail(text, length)
+				# K1: the body's facts are those of the body without its
+				# clause lines; with the checks compiled in, a clause's own
+				# write or '&' of a parameter still counts for param_ro
+				char* held = 0
+				rec.clause_to = -1
+				if (contracts_mode): rec.clause_to = inline_clause_to
+				int from = inline_clause_from - rec.offset
+				int to = inline_clause_to - rec.offset
+				if ((inline_clause_from >= 0) && (from > 0) && (to > from) && (to <= rec.length)): held = inline_clause_blank(text, from, to)
 				# The token count every budget reads, from the bytes alone
 				rec.tokens = inline_text_tokens(text, rec.length)
 				if (rec.tokens > inline_capture_tokens_cap): rec.ok = 0
+				if (held != 0):
+					if (contracts_mode):
+						for i in range(from, to): text[i] = held[i - from]
+					free(held)
 	if (rec.ok):
 		char** names = rec.param_names
 		for i in range(rec.param_count):

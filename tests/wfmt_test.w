@@ -118,6 +118,21 @@ void test_keyword_misparse_keeps_condition_spacing():
 	assert_unchanged(c"x = a / range * n\x0a")
 
 
+# Contract clauses (docs/projects/contracts.md): a keyword and an
+# expression, kept on their lines and spaced like any other.
+void test_contract_clauses():
+	assert_formats(c"int f(int n):\x0a\x09requires  n>=0\x0a\x09ensures result*result<=n\x0a\x09return n\x0a", c"int f(int n):\x0a\x09requires n >= 0\x0a\x09ensures result * result <= n\x0a\x09return n\x0a")
+	assert_formats(c"int f(int a, int b):\x0a\x09requires (a>0)&&\x0a\x09\x09(b>0)   # both\x0a\x09return a\x0a", c"int f(int a, int b):\x0a\x09requires (a > 0) &&\x0a\x09\x09(b > 0)   # both\x0a\x09return a\x0a")
+	assert_formats(c"int f(int* p):\x0a\x09requires *p> - 1\x0a\x09return *p\x0a", c"int f(int* p):\x0a\x09requires *p > -1\x0a\x09return *p\x0a")
+	# The words are contextual: a '(' after one keeps its spacing, so a
+	# call of a function named 'requires' stays a call ...
+	assert_unchanged(c"int g(int x):\x0a\x09requires(x)\x0a\x09return ensures(x) + 1\x0a")
+	assert_unchanged(c"int g(int x):\x0a\x09requires (x > 0) || (x < -5)\x0a\x09return x\x0a")
+	# ... and the other uses of the names format as before
+	assert_formats(c"int requires=3\x0aensures:=requires+1\x0ap.requires=ensures\x0a", c"int requires = 3\x0aensures := requires + 1\x0ap.requires = ensures\x0a")
+	assert_unchanged(c"struct ensures:\x0a\x09int requires\x0a")
+
+
 void test_parse_error_leaves_input():
 	assert1(wfmt_format(c"int f(:\x0a", c"bad.w") == 0)
 	assert1(wfmt_error != 0)

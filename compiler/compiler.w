@@ -926,6 +926,8 @@ int link_option(char* arg, int apply):
 	# Whole-program: the pre-scan sets div_check_mode, so the runtime
 	# closure is covered whatever the flag's position (K3)
 	if ((strcmp(arg, c"--div-check=on") == 0) || (strcmp(arg, c"--div-check=off") == 0)): return 1
+	# Whole-program like --div-check: the pre-scan sets contracts_mode (K1)
+	if ((strcmp(arg, c"--contracts=on") == 0) || (strcmp(arg, c"--contracts=off") == 0)): return 1
 	if (strcmp(arg, c"--strict") == 0):
 		if (apply): strict_mode = 1
 		return 1
@@ -1159,6 +1161,8 @@ void help_shared_options():
 	println(c"  --bounds=on|off|trap  array bounds checks: on (default), off, or trap")
 	println(c"  --div-check=on|off    integer division checks: a zero divisor traps with a message")
 	println(c"                        and INT_MIN / -1 wraps on every target (default on)")
+	println(c"  --contracts=on|off    'requires' and 'ensures' clauses: on (default) checks them at run")
+	println(c"                        time, off compiles as if the clause lines were not there")
 	println(c"  --pac=off|ret|full    arm64 pointer-authentication level (Android: off, otherwise: ret)")
 	println(c"  --safe                experimental ownership and borrowing checks")
 	println(c"  --profile=script      addon API gating: reject asm, raw_asm, syscall/thread built-ins,")
@@ -1238,7 +1242,7 @@ void help_selectors():
 
 
 void help_link():
-	println(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
+	println(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
 	println(c"")
 	println(c"Compile W source files into a native executable. Without -o the")
 	println(c"executable bytes are written to stdout.")
@@ -1264,7 +1268,7 @@ void help_link():
 
 
 void help_check():
-	println(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile without writing an executable. Diagnostics go to stderr; with")
 	println(c"--json each becomes one NDJSON record on stdout. Empty output with")
@@ -1291,7 +1295,7 @@ void help_check():
 
 
 void help_deps():
-	println(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then print the path of every file in the")
 	println(c"program's transitive import closure (the root, every import, and the")
@@ -1306,7 +1310,7 @@ void help_deps():
 
 
 void help_symbols():
-	println(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then dump the global symbol table and the")
 	println(c"user-declared types with their declaration locations.")
@@ -1331,7 +1335,7 @@ void help_symbols():
 
 
 void help_defhash():
-	println(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+	println(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 	println(c"")
 	println(c"Compile like 'w check', then print one NDJSON record per top-level")
 	println(c"definition declared in the root file(s): file, name, kind, a sha256")
@@ -1487,7 +1491,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	code_fixed = 0
 	code_fixed_error_hook = 0
 	if (argc <= start_index):
-		println2(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
+		println2(c"usage: w [x86|x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [-o output] [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe] [--quiet] [-v|--verbose] [--version]")
 		println2(c"run 'w --help' for details")
 		exit(1)
 	int i = start_index
@@ -1533,6 +1537,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	arm64_pac = 1
 	bounds_mode = 1
 	div_check_mode = 1
+	contracts_mode = 1
 	strict_mode = 0
 	safe_reset()
 	script_profile_reset()
@@ -1741,6 +1746,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			# K3: the division check covers the runtime too; the last one wins
 			if (strcmp(*flag_arg, c"--div-check=on") == 0): div_check_mode = 1
 			if (strcmp(*flag_arg, c"--div-check=off") == 0): div_check_mode = 0
+			# K1: so are contract clauses
+			if (strcmp(*flag_arg, c"--contracts=on") == 0): contracts_mode = 1
+			if (strcmp(*flag_arg, c"--contracts=off") == 0): contracts_mode = 0
 			# --no-asm covers the runtime and every input, whatever its position
 			if (strcmp(*flag_arg, c"--no-asm") == 0): link_option(*flag_arg, 1)
 			# Register promotion is whole-program too: the auto-imported
@@ -2103,6 +2111,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (stats_mode): sym_stats_dump()
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
+	if (stats_mode && (contract_checks_emitted > 0)): print_int(c"contracts: checks emitted: ", contract_checks_emitted)
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use
 	if (stats_mode && ast_retain_mode):
 		print_int0(c"Retained AST nodes: ", retained_node_count())
@@ -2363,7 +2372,7 @@ int check_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w check [--json] [--quiet] [--all-errors] [--imports] [--bool-ops] [--lint] [--fix] [--line-length=N] [-v|--verbose] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w check --help' for details")
 		exit(1)
 	return link_impl(argc, argv, i, 1)
@@ -2467,7 +2476,7 @@ int deps_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w deps [--json] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w deps --help' for details")
 		exit(1)
 	deps_mode = 1
@@ -2917,7 +2926,7 @@ int defhash_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w defhash [--closure] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w defhash --help' for details")
 		exit(1)
 	defhash_mode = 1
@@ -3030,6 +3039,9 @@ char* symbols_arch_name():
 # entries (functions, globals, enum constants), which have no fields.
 # file_index -1 marks a type with no source location (c_import types in the
 # --layout view); it prints with the "<c_import>" file marker.
+void contract_notes_json();
+
+
 void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, int line, int column, int type_index):
 	char* file_name = debug_file_name(file_index)
 	if (file_index < 0): file_name = c"<c_import>"
@@ -3053,6 +3065,7 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 			diag_write_json_int_field(c"total_size", type_get_size(type_index))
 			diag_write_cstr(c", ")
 			symbols_emit_fields_json(type_index)
+	else: contract_notes_json()
 	diag_write_cstr(c"}\x0a")
 	diag_flush()
 
@@ -3091,6 +3104,7 @@ void symbols_dump(int json):
 		if (file_index >= 0):
 			char* type_name = symbols_type_display(load_int(table + t + 6))
 			char* kind = symbols_kind_name(load_int(table + t + 10))
+			contract_note_symbol = t
 			symbols_emit(json, sym, kind, type_name, file_index, sym_decl_line(t), sym_decl_column(t), -1)
 			free(type_name)
 		t = next_token(t)
@@ -3207,7 +3221,7 @@ int symbols_main(int argc, int argv):
 			exit(0)
 		else: scanning = 0
 	if (argc <= i):
-		println2(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--pac=off|ret|full] [--strict] [--safe]")
+		println2(c"usage: w symbols [--json] [--layout] [--all-errors] [x64|arm64|arm64_android|arm64_darwin|arm64_ios|arm64_ios_sim|win64|wasm] <file.w>... [--bounds=on|off|trap] [--div-check=on|off] [--contracts=on|off] [--pac=off|ret|full] [--strict] [--safe]")
 		println2(c"run 'w symbols --help' for details")
 		exit(1)
 	link_impl(argc, argv, i, 1)

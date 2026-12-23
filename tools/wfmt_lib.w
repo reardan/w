@@ -34,6 +34,9 @@ The canonical style:
   them goes); a trailing comment keeps its original separation from the
   code, or gets one space when it had none
 - strings, char literals and 'asm' function bodies are left alone
+- a contract clause ('requires e', 'ensures e') is a keyword and an
+  expression, spaced like any other; only a '(' straight after the
+  word keeps its spacing, since 'requires(x)' may be a call
 
 Lines are never joined or split, so long lines stay a 'check --lint'
 finding (line-too-long) rather than a formatting change: a line break
@@ -450,6 +453,11 @@ char* wfmt_format(char* source, char* filename):
 			# misreading a binary operator: keep its original spacing
 			if ((prev_role == wfmt_role_unary) && wfmt_ends_operand(prev_prev_role) && (space.length > 0) && (prev.kind != wlang_token_AT)): gap = 1
 			if ((role == wfmt_role_open_tight) && wfmt_is_control_keyword(prev.kind)): gap = 1
+			# 'requires (n > 0)' is a contract clause and 'requires(x)' a
+			# call of a function with that name (the words are contextual,
+			# docs/projects/contracts.md); the grammar cannot tell which,
+			# so a '(' after one keeps the spacing it was written with
+			if ((t.kind == wlang_token_LPAREN) && ((prev.kind == wlang_token_KW_REQUIRES) || (prev.kind == wlang_token_KW_ENSURES))): gap = space.length > 0
 			if ((gap == 0) && wfmt_would_merge(prev, t)): gap = 1
 			if (gap): string_append_char(line, ' ')
 		string_clear(space)

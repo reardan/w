@@ -26,7 +26,7 @@ Contents: [Lexical structure](#lexical-structure) ·
 [Types](#types) · [Integer model](#integer-model) ·
 [Declarations](#declarations) · [Expressions](#expressions) ·
 [Pointers and arrays](#pointers-and-arrays) ·
-[Statements](#statements) ·
+[Statements](#statements) · [Contracts](#contracts) ·
 [Containers and strings](#built-in-containers-and-strings) ·
 [Modules](#modules-and-programs) · [Type checking](#type-checking) ·
 [Undefined behaviour](#undefined-behaviour) ·
@@ -261,11 +261,40 @@ the function exits, not where the `defer` is written
 | `switch e:` / `case a, b:` / `default:` | No fallthrough. `break` leaves the switch and `continue` goes to the enclosing loop. Case values are integers, `string` or `char*` (compared by contents). A literal or enum-constant label that repeats an earlier one is an error. **(#532)** |
 | `match s:` / `case circle(r):` / `case a, b:` / `default:` | Sum types. Bindings are copies of the payload fields, and `_` skips one. Without `default` every variant must be named. `break` and `continue` act on the enclosing loop ([sum_types.md](projects/sum_types.md)). |
 | `break`, `continue`, `return [e]`, `pass` | |
-| `defer call(...)` | Function-scoped, runs LIFO at every exit ([defer.md](projects/defer.md)). |
+| `defer call(...)` | Function-scoped, runs LIFO at every exit ([defer.md](projects/defer.md)), before the function's `ensures` clauses are checked. |
 | `goto name` / `name:` | Function-scoped labels written at the indentation of the statements around them. Native targets only. |
 | `yield e` | Only inside a generator. |
 | `debugger` | Emits a breakpoint trap (`int3`) for `wdbg` ([debugging.txt](debugging.txt)). |
 | `x++`, `x--`, `++x`, `--x` | Statements only. |
+
+## Contracts
+
+A function body may open with `requires` and `ensures` clauses, which
+the compiler turns into run-time checks
+([contracts.md](projects/contracts.md)):
+
+```w
+int isqrt(int n):
+	requires n >= 0
+	ensures result * result <= n
+	ensures (result + 1) * (result + 1) > n
+	int r = 0
+	while ((r + 1) * (r + 1) <= n): r = r + 1
+	return r
+```
+
+| Rule | |
+|---|---|
+| Position | Clause lines come first in the body, before any statement. One clause per line; lines indented deeper continue it. Not in a body written on the signature's line. |
+| Expression | An integer, `bool`, `char`, enum or pointer value (null fails). It may call functions; purity is not enforced. |
+| `requires e` | Checked once on entry, in source order. Sees the parameters and globals. |
+| `ensures e` | Checked at every exit (`return`, a propagating `?`, the end of the body), after the deferred statements have run. Sees the parameters as they are at the exit, the globals and `result`; never the body's locals. |
+| `result` | The returned value, in `ensures` only, at the return type (integers of any width, floats, pointers, struct values). A parameter named `result` makes it ambiguous, which is an error; a `void` function has none. |
+| Failure | `requires failed: n >= 0` (or `ensures failed: ...`, the clause text as written), then `  in <function> (<file>:<line of the clause>)` and a stack trace on stderr; exit status 1 on every target. On wasm there is no trace. |
+| Contextual words | A head-of-body line starting with `requires` or `ensures` is a clause only when nothing of that name (variable, parameter, function, type, import alias) is in scope and the next token does not begin with `:` or `=`. A program that uses either word as a name is unchanged. |
+| Allowed on | Functions, struct methods, operator definitions, generic functions (checked per instantiation), functions with `defer`. Not on prototypes or `extern` functions (clauses belong to the definition), functions with `asm` blocks, GPU kernels or generators. |
+| `--contracts=off` | Clauses are read and skipped: the program is byte-identical to the one with its clause lines emptied. The default is `--contracts=on`. REPL and debugger sessions run with the checks off. |
+| `--safe` | A clause only reads (no move, write or `refmut` borrow), an `ensures` that reads a moved parameter is a use after move, and `result` must be a plain value. |
 
 ## Built-in containers and strings
 
@@ -375,7 +404,7 @@ and a use in an expression.
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
 | Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` `requires` `ensures` | Usable as ordinary names. `requires` and `ensures` open a [contract clause](#contracts) only while no symbol or type of that name is in scope. `result` is an ordinary name everywhere except inside an `ensures` clause. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container

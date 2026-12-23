@@ -297,16 +297,19 @@ int main(int argc, int argv):
 	# the W stack, so there functions with asm blocks compile their
 	# portable W bodies (--no-asm), which grammar/asm_function.w requires to
 	# be equivalent.
-	char* args = cast(char*, malloc(6 * __word_size__))
+	# Contract clauses (docs/projects/contracts.md) are not lowered to IR
+	# yet: they are read and skipped, as under --contracts=off.
+	char* args = cast(char*, malloc(7 * __word_size__))
 	save_ptr(args, cast(int, compiler_argv0))
 	llvm_arm64 = strcmp(arch, c"arm64") == 0
 	save_ptr(args + __word_size__, cast(int, arch))
 	save_ptr(args + 2 * __word_size__, cast(int, c"--quiet"))
 	save_ptr(args + 3 * __word_size__, cast(int, c"--ast-required"))
-	int count = 5
+	save_ptr(args + 4 * __word_size__, cast(int, c"--contracts=off"))
+	int count = 6
 	if (llvm_arm64):
-		save_ptr(args + 4 * __word_size__, cast(int, c"--no-asm"))
-		count = 6
+		save_ptr(args + 5 * __word_size__, cast(int, c"--no-asm"))
+		count = 7
 	save_ptr(args + (count - 1) * __word_size__, cast(int, input))
 	int status = link_impl(count, cast(int, args), 1, 1)
 	free(args)

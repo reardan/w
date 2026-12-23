@@ -22,6 +22,14 @@ int bounds_mode
 # --div-check=on|off (K3, docs/projects/division_check.md): 1 when integer
 # '/' and '%' check their divisor (code_generator/x86.w, div_guard)
 int div_check_mode
+# --contracts=on|off (K1, docs/projects/contracts.md): 1 when 'requires'
+# and 'ensures' clauses are compiled into checks (grammar/contract.w);
+# 0 skips their tokens like a comment's
+int contracts_mode
+# 'w symbols --json': the symbol record being printed (contract_notes_json)
+int contract_note_symbol
+# --stats: clause checks compiled ('ensures' counts once per exit)
+int contract_checks_emitted
 
 # Namespaces (compiler/namespace.w, docs/projects/namespaces.md): the
 # number of declared namespaces (0 in every program without one, which

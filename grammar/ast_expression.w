@@ -3544,6 +3544,7 @@ int ast_expression_has_call(expression_ast* tree, int first, int end):
 				entry = tree.next_arg[entry]
 		if ((op == ast_propagate) && (for_cleanup_count() > 0)): return 1
 		if ((op == ast_propagate) && (defer_count() > 0)): return -1
+		if ((op == ast_propagate) && (contract_count() > contract_base)): return -1
 		if ((op == ast_nd_index) || (op == ast_nd_store) || (op == ast_nd_read)): return 1
 		if ((op == 'y') && ((tree.value[i] != 21) || tree.high[i])): return 1
 		if ((op == '+') || (op == '-') || (op == '*') || (op == '/') || (op >= 0x90)):

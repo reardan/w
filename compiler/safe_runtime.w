@@ -107,5 +107,7 @@ char* safe_runtime_digest(char* path):
 	# K3 adds __w_div_trap beside __w_bounds_trap: it prints a fixed
 	# message and the stack trace and exits, takes no arguments, and
 	# allocates and stores nothing; every other entry point is unchanged.
-	if (ends_with(path, c"/structures/w_list.w")): return c"2cdf57bd8f7e336c3a30e25cd6f1b36319994655676b1f87a1e10f0d1407c5a4"
+	# K1 adds __w_contract_trap beside it: the same shape, with the
+	# report passed in as a C string the compiler built.
+	if (ends_with(path, c"/structures/w_list.w")): return c"f4b4a40b6d82e3a4dad19f2838339be189faea8fc8c892a8196e793b9d3aa1ab"
 	return 0
