@@ -2272,7 +2272,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# Dependency discovery needs source imports, not a loadable image.
 	# Extern-only consumers can be scanned before their libraries exist.
 	if (deps_mode == 0):
-		if ((target_os == 0) || (target_os == 2) || (target_os == 4)): emit_debugging_symbols(word_size)
+		# D4: the DWARF sections describe an image check_mode never writes.
+		if ((check_mode == 0) && ((target_os == 0) || (target_os == 2) || (target_os == 4))): emit_debugging_symbols(word_size)
 		be_finish(word_size)
 
 	if ((output_path != 0) | check_mode): close(output_fd)
@@ -2476,8 +2477,30 @@ int link(int argc, int argv):
 	return link_impl(argc, argv, 1, 0)
 
 
+# D4 (docs/projects/compiler_performance.md §17): check and deps write no
+# image, so the passes that only make the image faster are left out: the
+# register-promotion scan of each body, expression registers, induction
+# variables and condition chains. None of them reports anything but its
+# own internal errors and --stats lines. The flags that turn them back on
+# (--regs, --expr-regs, --ivopts) still do: link_impl applies them after
+# this.
+#
+# Two passes stay because check's output depends on them and must not
+# move. A rotated loop lowers its condition after its body, so a warning
+# reported once per symbol (check --imports) names a use in the body
+# rather than the one in the condition. And a body inlined into another
+# file is checked against that file's imports, which can add a
+# transitive-import warning at the body's own line.
+void analysis_skip_optimizers():
+	regalloc_disabled = 1
+	cond_branch_disabled = 1
+	ers_disabled = 1
+	ivopt_disabled = 1
+
+
 int check_main(int argc, int argv):
 	int i = 2
+	analysis_skip_optimizers()
 	analysis_requested = 0
 	diag_json = 0
 	check_imports_mode = 0
@@ -2659,6 +2682,7 @@ int deps_main(int argc, int argv):
 		println2(c"run 'w deps --help' for details")
 		exit(1)
 	deps_mode = 1
+	analysis_skip_optimizers()
 	link_impl(argc, argv, i, 1)
 	deps_dump(json)
 	return 0

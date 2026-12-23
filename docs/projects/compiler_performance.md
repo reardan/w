@@ -1050,3 +1050,96 @@ candidates, should the ceiling need to come down further, are the
 source copies (a file whose last generic, inline candidate and loop
 have been compiled is not read again), the DWARF tables in modes that
 write no image, and the leaked block records.
+
+## 17. What `check` skips (2026-12-22)
+
+`w check` compiles like a build and discards the image. Before this
+section it differed from a build by one step: it did not hash and
+write the image (`elf_fill_build_id`, 1.19 G instructions of SHA-256 on
+the self-compile). Unit D4 of docs/projects/rust_gap_plan.md asked for
+`check` to stop before lowering and emission where its diagnostics do
+not depend on them, with a target of 60% of a full compile.
+
+### What it leaves out now
+
+`check_main` and `deps_main` call `analysis_skip_optimizers`
+(`compiler/compiler.w`) before the compile:
+
+| Left out | Instructions saved on the self-compile | Why it is safe |
+| --- | --- | --- |
+| The register-promotion scan of every function body (`regalloc_function_scan`, `rs_scan_body`), expression registers, induction variables, condition chains | about 2,060 M | They choose how a value is held, not whether the program is valid; their only messages are internal errors and `--stats` lines |
+| The DWARF sections (`emit_debugging_symbols`) | 250 M | They describe an image that is not written. Skipped for every `check_mode` command (`symbols` and `defhash` too) |
+
+Together 2,310,815,061 instructions. `--regs`, `--expr-regs` and
+`--ivopts` on a `check` command line still turn their pass back on,
+since `link_impl` applies flags afterwards. `symbols` and `defhash`
+keep the passes: only `check` and `deps` were compared.
+
+Two passes that `-O0` and `--no-inline` would also turn off stay on,
+because what `check` prints depends on them:
+
+- **Rotated loops.** A rotated `while` lowers its condition after its
+  body, so a warning that is reported once per symbol
+  (`check --imports`: "resolves through a transitive import") names the
+  use in the body, and without rotation it names the use in the
+  condition, one line earlier. The message is the same and the position
+  moves. `tests/check_position_fixture.w` pins the position, and the
+  `--stats` lines that show the register scan is off under `check` and
+  on in a build.
+- **Inlining.** A body inlined into another file is checked against
+  that file's imports: `check --imports lib/stream_checked_test.w`
+  reports `IO_OK` at `lib/stream.w:122`, inside `stream_clear_error`,
+  only because that function is inlined into the test. That is a
+  diagnostic an optimization decides, and worth fixing on its own
+  (suppress the import check at `inline_depth != 0`, as `lint` does);
+  until then leaving the inliner out would drop it. It costs `check`
+  about 145 M instructions.
+
+### How it was checked
+
+The requirement was that every diagnostic `check` prints stays as it
+is. Beyond the fixture targets, the old and the new compiler were run
+over every tracked `.w` file under `tests/`, `lib/`, `tools/`,
+`examples/`, `libs/extras/`, `structures/` and `graphics/` (2,786
+files) with `check --json --lint --imports` and with `x86 check
+--quiet`, comparing exit status, stdout and stderr byte for byte. With
+all of `-O0` 35 files differed, all of them the loop position above;
+with inlining off one more did, the `IO_OK` warning. With both kept,
+none differ. `deps` was compared the same way on 62 files for three
+targets.
+
+### Result, and why it is not 60%
+
+`bin/wv2 check x64 --quiet w.w` against `bin/wv2 x64 --quiet w.w -o
+...`, callgrind instructions:
+
+| | Full compile | `check` | Ratio |
+| --- | --- | --- | --- |
+| Before D2 (§15) | 20,279,952,534 | 19,094,617,762 | 94.2% |
+| After D2 (§16) | 16,061,916,905 | 14,868,932,983 | 92.6% |
+| After D4 | 16,061,916,905 | 12,558,117,922 | 78.2% |
+
+`check`'s heap high-water mark on the same input is 43.1 MB.
+
+The remaining 12.6 G is the front end, and both of its halves report
+diagnostics:
+
+| Inclusive instructions | What | Diagnostics it produces |
+| --- | --- | --- |
+| 5,980 M | Parsing each expression into its tree (`ast_expression_prepare_at`): the lexer, the extent scan, the token replay (882 M), symbol lookups, the copy into the retained arena | Unknown names, argument counts, literal diagnostics, most warnings |
+| 2,720 M | Lowering the retained statements (`retained_walk_drain`); 1,749 M of it is `emit_expression_ast` | Type mismatches: `coerce` and the conversion warnings are called from the same functions that encode the instruction |
+| 1,553 M | `type_canonical`, called 10.8 million times from both halves | |
+| 1,764 M | The lexer (`get_token`), part of the first row | |
+
+So `check` cannot stop before lowering today: the type checks live in
+the lowering. Encoding itself is small (`emit`, `emit_i` and `save_i`
+are about 190 M together), so a lowering that checked without encoding
+would not reach 60% either. What would:
+
+- A cheaper `type_canonical` (a per-index cache of the resolved index,
+  invalidated where an alias target is set): about 1 G off both
+  commands.
+- Retiring the token replay and the extent scan with the streaming
+  grammar (D5): 1.3 G off both.
+- Type checks as a pass over the tree, separate from encoding: the
+  design change that would let `check` skip lowering.
