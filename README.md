@@ -227,7 +227,7 @@ stock x86-64 system.
 
 ## Language snapshot
 
-The [language reference](docs/language_reference.md) covers types, the integer model, undefined behaviour and reserved names in detail.
+The [language reference](docs/language_reference.md) covers types, the integer model, undefined behaviour and reserved names in detail. The [threat model](docs/threat_model.md) says what W promises and does not, what is trusted (seeds, release hosting, the build cache, remote execution), what `--safe`, `--profile=script` and `wvm` cells claim, and the known holes. Integer division by zero is a trap with a message on every target (`--div-check=on`, the default; [docs/projects/division_check.md](docs/projects/division_check.md)).
 
 Implemented and covered by tests:
 
@@ -609,6 +609,11 @@ seeds — is `docs/release.md`.
   suggestion) when the compiler has one; stderr keeps the usual human progress text
   unless `--quiet` is given, which silences the non-diagnostic banners so a
   clean file produces no output at all.
+- `./bin/wv2 explain W0005` prints what a diagnostic code means, a minimal
+  program that produces it and the corrected program, from
+  `docs/diagnostics/` (`--list` for every code; a message text in quotes
+  also works). `check --json` records carry the file's path in `explain`.
+  See [docs/projects/diagnostics_explain.md](docs/projects/diagnostics_explain.md).
 - Human-readable diagnostics follow rustc's layout: a `error:`/`warning:`
   header, a `--> file:line:col` location line, the source line behind a
   line-number gutter with the offending token underlined, and an optional
@@ -744,7 +749,13 @@ seeds — is `docs/release.md`.
   `WBUILDD=0` (or when no daemon can be reached) the client simply runs
   the one-shot command. `wbuildd_test` asserts the query paths stay
   byte-identical, including after edits; `verify_warm` does the same
-  for builds, down to every output binary.
+  for builds, down to every output binary. `bin/wbuildd watch TARGET...`
+  runs the targets, then again whenever a file in their input closure is
+  saved; `watch --changed` runs what `bin/wtest changed` selects for the
+  saved files; `watch --check FILE...` prints `check --json` diagnostics
+  per save, each batch ended by a `{"watch":"done",...}` record. Ctrl-C
+  ends a watch and leaves the daemon running (Linux only;
+  `wbuildd_watch_test`).
 - Agent-facing guidance is committed alongside the code: `.cursor/skills/`
   holds step-by-step skills (`w-check-diagnostics`, `w-select-tests`,
   `w-debug-wdbg`, `w-repl-explore`) and `.cursor/rules/` holds path-scoped

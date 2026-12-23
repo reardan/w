@@ -178,7 +178,7 @@ Rattle's tracer adds probes to a copy of a finished executable. W's blocking pri
 
 ### V3: what the document has to admit
 
-Rattle's threat model is credible because it lists its own holes. The W version has material for the same honesty: the Linux seed's lineage is a chain of binaries, `SHA256SUMS` is not signed, the macOS release leg does not cold-bootstrap from the pinned `w_darwin` seed (`docs/release.md`), the release allocator does not detect a double free outside its debug mode, and `--safe` covers about a dozen source files. Any soundness bug found in `compiler/safe.w` gets a line there until it is fixed.
+Rattle's threat model is credible because it lists its own holes. The W version has material for the same honesty: the Linux seed's lineage is a chain of binaries, `SHA256SUMS` is not signed, the macOS release leg does not cold-bootstrap from the pinned `w_darwin` seed (`docs/release.md`), the release allocator detects only an immediate double free outside its debug mode, and `--safe` covers about a dozen source files. Any soundness bug found in `compiler/safe.w` gets a line there until it is fixed.
 
 ### V4: why per-code files
 
@@ -267,15 +267,43 @@ Changes made to the plan while implementing it:
   function's definition line means the same and is invisible to the seed.
 - **V5 runs in wave 1** beside V3, because the threat model cites its
   result.
+- **K3's `INT_MIN / -1` wrap is part of `--div-check=on`.** With
+  `--div-check=off` the x86 family keeps SIGFPE, so that off stays
+  byte-identical. The flag is whole-program (it covers the runtime),
+  unlike `--bounds`. REPL and debugger sessions, GPU kernels and
+  `bin/wllvm` do not carry the check.
+- **V1 spells `check --watch FILE` as `bin/wbuildd watch --check FILE`**,
+  and the Mac prints an unsupported message instead of polling.
+- **V5 follows the SEEDS file at each tag, not release order.** v0.3.0 was
+  bootstrapped from v0.1.0, and v0.1.0 from a seed committed in its tree.
+  Release binaries embed their checkout path, so `tools/seed_chain.w`
+  rebuilds inside a mount namespace at the runner's path.
+- **V4 has entries below a code.** Every `safe:` message shares W0413, so
+  each has its own `W0413-<slug>.md` file and `w explain '<message>'`
+  finds it.
+- **T1's default per-test deadline is 300000 ms**, not 60000: one real
+  test takes 40 s alone and crossed 60 s under load.
 - **Gate G2 needs the maintainer.** Tagging a release and bumping `SEEDS`
   happens after the wave 1 and wave 2 pull request is merged.
 
 ## Status
 
+Wave 1 landed on 2026-12-23. Gate G1 is not met yet: the suite is not
+green under isolation (see T1).
+
 | Unit | State |
 | --- | --- |
-| K1, K2, K3, K4 | not started |
-| F1, F2 | not started |
-| T1, T2, T3, T4 | not started |
-| V1, V2, V3, V4, V5 | not started |
-| S1, S2, S3 | not started |
+| K1, K2, K4 | not started (wave 2) |
+| K3 | done: `--div-check=on\|off`, default on; `docs/projects/division_check.md`. x64 self-compile: +0.019% instructions, +2.2 KB of code |
+| F1 | not started (wave 2) |
+| F2 | done: `mutex_init_level`, `task_mutex_new_level`, `safe_mutex_new_level`; levels assigned in the executor and the task runtime (the thread pool has no mutex to level). An unleveled lock/unlock pair is unchanged at 17 ns; a leveled pair costs about 50 ns (x64) to 60 ns (x86) |
+| T1 | runner done (`--isolate`, `W_TEST_ISOLATE=1`, `--test-timeout`), not the default. A sweep of 490 targets fixed `dir_test`, `fs_at_test` and `repl_type_rollback_test`; the setup/cleanup-as-tests files (16), `vcs_cas_test`, `vcs_repo_test` and `ast_symbol_probe_64_test` still fail under isolation. Windows re-exec not done |
+| T2 | done: `expect_trap`, `expect_exit` (`lib/expect_trap.w`), capability skips counted |
+| T3 | not started (wave 2) |
+| T4 | done: warning W0460, `metadata_check` import rule |
+| V1 | done: `bin/wbuildd watch` (`TARGET...`, `--changed`, `--check FILE...`), gate `wbuildd_watch_test`; save-to-rerun 100 to 104 ms; Linux only, the Mac prints an unsupported message instead of polling |
+| V2 | not started (wave 2) |
+| V3 | written (`docs/threat_model.md`) and linked from `SECURITY.md`; waiting for the maintainer's read |
+| V4 | done except "every `safe:` message has an entry": 34 of about 196 are written, the rest are ratcheted in `docs/diagnostics/TODO-W0413.txt`; 53 of 441 codes have a file. The contracts skill waits for K1 and F1 |
+| V5 | done: 16 of 16 release assets reproduce byte for byte (`docs/release.md`, "Seed chain"); the workflow step is delivered as a patch |
+| S1, S2, S3 | not started (wave 3) |

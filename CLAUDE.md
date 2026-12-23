@@ -58,6 +58,7 @@ natively on the Mac with `tools/mac/run_darwin_tests.sh`.
 ./wbuild update      # ONLY after verify_x64: archives seed, promotes the bin/wv3_64 fixpoint to ./w (local only; publishing = release + SEEDS bump, docs/release.md)
 ./wbuild wdbg        # in-process debugger (bin/wdbg file.w)
 ./wbuild wdbg_web    # browser debugger (bin/wdbg_web file.w prints an https URL)
+./bin/wbuildd watch <target>...   # rerun on save (Linux; --changed = wtest selection per save, --check FILE = diagnostics per save); docs/projects/wbuildd.md "Watch mode"
 ./bin/wv2 repl.w -o bin/repl && ./bin/repl   # interactive REPL
 ```
 
@@ -104,6 +105,13 @@ is the rewriting formatter: `-w` rewrites files in the canonical spacing,
 formatted and `wfmt_check` (in `tests`) enforces it: run `bin/wfmt -w` on the
 `.w` files you change; `tools/wfmt_exclude.txt` lists files that must stay
 byte-exact (the `--safe` audited runtime sources, whitespace fixtures).
+
+**Explain a diagnostic**: `./bin/wv2 explain W0005` (or `explain '<message
+text>'`, `explain --list`) prints `docs/diagnostics/<code>.md`: meaning, a
+minimal example, the fix. `./wbuild diagnostics_test` compiles every
+example and fix and enforces the `TODO.txt` ratchets; after adding a
+diagnostic or an entry run `bin/diagnostics_check --write-todo`
+(docs/projects/diagnostics_explain.md).
 
 **Find declarations**: `./bin/wv2 symbols --json file.w` instead of grepping.
 
@@ -218,6 +226,24 @@ imports them needs one `./wbuild` first.
   from the manifest (literal step references + import closures); a
   `tools/test_map.w` residue rule is only needed for coupling the import
   graph cannot see (run-time data files, non-default-arch modules).
+- Test functions live in `*_test.w` or fixture files: a zero-argument
+  `test_*` function anywhere else is warning W0460 (and `--strict` fails
+  the self-host build); mark a deliberate one `# test-gate: allow` on its
+  definition line. `metadata_check` also rejects a non-test module that
+  reaches `lib.testing`. `--isolate` / `W_TEST_ISOLATE=1` runs each test
+  in a forked child (`--test-timeout=MS`, default 300000); it is not the
+  default yet. `expect_trap(fn, text)` / `expect_exit(fn, status)` assert
+  that a function traps or exits, from an ordinary test, so a trap test
+  needs no fixture file and `expect_fail` step (docs/testing.md).
+- Run-time checks added by docs/projects/rattle_gap_plan.md: integer
+  division by zero traps with `division by zero` on every target and
+  `INT_MIN / -1` wraps (`--div-check=on`, default;
+  docs/projects/division_check.md); a mutex given a level
+  (`mutex_init_level`, `task_mutex_new_level`, `safe_mutex_new_level`)
+  traps when locks are taken out of order (docs/projects/threads.md,
+  "Lock levels"). `lib/thread.w`, `lib/safe_thread.w`, `lib/lock_level.w`
+  and `structures/w_list.w` are sha256-pinned in
+  `compiler/safe_runtime.w`: re-pin after any edit to them.
 - New code in `compiler/`, `grammar/` and `code_generator/` needs a test
   that reaches it: the CI `coverage` job checks that >= 80% of changed
   executable lines ran under `tests` (`wcoverage changed`; `# coverage:

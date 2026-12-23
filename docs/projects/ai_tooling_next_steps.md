@@ -1885,3 +1885,65 @@ contribution rules ask for; `check --json` per target (whitespace and lint
 warnings) is the nearest substitute. Direction: qualify the parser
 generation and `wfmt` for `tests_darwin`, or let `wfmt` fall back to the
 compiler's own whitespace check when its parser is absent.
+
+## Friction found building the rattle gap plan, wave 1 (2026-12-23)
+
+- **`bin/wv2 deps` prints nothing for a root with any compile error.** The
+  import closure of a file that does not compile is therefore unknown,
+  exactly when a watcher needs it most: `bin/wbuildd watch --check` has to
+  re-check on every `.w` save until the file compiles again. Direction:
+  let `deps` print the imports it resolved before the first error (exit
+  status still non-zero).
+- **`wtest changed` selects hour-long targets for small edits.**
+  `wfuzz_c_smoke` and `wfuzz_c_import` declare `tests/` as data, so any
+  save under `tests/` selects a fuzz campaign; `compiler_coverage` (2 h)
+  is selected for any `tools/wexec.w` edit; a codegen change prints 168
+  umbrella and tool targets, among them `regalloc_diff_test` (an
+  hour-long sweep); `lib/testing.w` selects about 1000. Direction: a
+  `slow` tag that `--available` selections skip unless asked, narrower
+  `data` for the fuzz corpus, and a way to ask for "the nearest tests".
+- **The first `wtest changed` after a build took 24 to 28 minutes** on a
+  loaded 4-core machine (about 2,490 roots); CLAUDE.md says "several
+  minutes". `wtest_map_test` timed out at 900000 ms for the same reason
+  (warm, it takes 80 s). Direction: let the daemon's prewarm own the
+  closure cache, and have the test reuse it.
+- **`wtest changed` selects nothing for untracked files**; feeding it
+  `git ls-files --others --exclude-standard` as well works. A new
+  `# wbuild: binary=` tool with no tag only fails at `manifest_check`
+  ("belongs to no umbrella").
+- **wexec's cache key ignores the caller's environment**, so re-running
+  targets with an exported variable (`W_TEST_ISOLATE=1`) silently reuses
+  cached passes unless `--no-cache` is given.
+- **wexec's termination handler is only installed by the lock holder.** A
+  nested run under `WEXEC_LOCK_HELD` that is killed can leave workers
+  that keep the parent's pipes open.
+- **`process_run` always pipes all three streams**, so a test cannot hand
+  a child its own terminal or a file without `fork`/`dup2` by hand; and
+  it does nothing about SIGPIPE when the child exits without reading its
+  stdin (`wsh_test` died of it once).
+- **Code W0413 is assigned to two rows** of `compiler/diagnostics.w`
+  (`safe: @` and the `condition-parens` lint), and every `safe:` message
+  shares it, so the code alone does not identify a safe-mode error.
+  `w explain` works around it with per-message entries; per-message codes
+  would remove the workaround.
+- **`check --safe` reports one `safe:` error per run**, and not the
+  earliest in the file: with use-after-move errors on lines 11 and 14 of
+  one function, only line 14 is reported.
+- **An arity error (W0005) on a call that ends its line** is positioned
+  at line+1, column 1 (the next token), not at the call.
+- **56 distinct messages in fixture `expect_stderr` lines classify as
+  W0000** (no row in the code table).
+- **`w inspect --disasm` does not decode `jmp rel8` (0xeb)**, which
+  `code_generator/bfloat.w` emits: it prints `.byte 0xeb` and
+  desynchronizes the rest of the function.
+- **`wgrind_compiler_test`'s 120 s step timeout** fails on a loaded
+  4-core machine (2m18 on an unchanged tree).
+- **`print_stack_trace` on a spawned x86 thread dies with SIGBUS**: its
+  scan runs upward past the thread stack (likely `st_chain` treating
+  `thread_entry`'s zero return slot as a broken chain and falling back to
+  `st_scan`). It affects every assert failure on a spawned x86 thread;
+  `lib/lock_level.w` walks frames itself to avoid it.
+- **Release binaries embed the absolute checkout path**, so a rebuild
+  elsewhere differs; `tools/seed_chain.w` needs a mount namespace to
+  reproduce a seed. A compiler-side fix would remove that need.
+

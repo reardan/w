@@ -120,7 +120,13 @@ Use the toolchain's structured tools instead of raw compile/test cycles:
    bin/wbuildd changed` and `bin/wbuildd build <targets>` print exactly
    what the `bin/wv2`/`bin/wtest`/`bin/wexec` commands print; the first
    one starts the daemon (`WBUILDD=0` runs the one-shot command instead),
-   and `WBUILDD=1 ./wbuild ...` builds through it. `bin/wbuildd status`
+   and `WBUILDD=1 ./wbuild ...` builds through it. `bin/wbuildd watch
+   <targets>` reruns them on save, `bin/wbuildd watch --changed` runs the
+   `wtest changed` selection for each batch of saved files, and
+   `bin/wbuildd watch --check <file.w>` streams `check --json` diagnostics
+   per save, each batch ended by one
+   `{"watch":"done","file":...,"errors":N,"warnings":N}` line.
+   `bin/wbuildd status`
    / `stop` manage it; see `docs/projects/wbuildd.md`.
 
 Detailed how-tos live in `.cursor/skills/` (`w-check-diagnostics`,

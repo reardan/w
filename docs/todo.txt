@@ -15,6 +15,29 @@ current state:
 			github releases:
 				tag-triggered workflow publishes verified binaries for every
 				target; bootstrap seeds download per the sha256 pins in ./SEEDS
+			rattle gap plan, wave 1 (docs/projects/rattle_gap_plan.md):
+				test runner: process per test (--isolate, W_TEST_ISOLATE,
+					--test-timeout); expect_trap / expect_exit; capability
+					skips counted in the Summary
+				test gate: W0460 for test_* functions outside _test.w/fixture
+					files; metadata_check rejects non-test modules that reach
+					lib.testing
+				integer division: a zero divisor traps with 'division by zero',
+					a stack trace and exit 1 on every target, and INT_MIN / -1
+					wraps (--div-check=on, default;
+					docs/projects/division_check.md)
+				bin/wbuildd watch (TARGET... / --changed / --check FILE...):
+					rerun or re-check on save; Linux only
+				w explain CODE: per-code explanations in docs/diagnostics/,
+					checked by diagnostics_test
+				bin/seed_chain: rebuilds every pinned seed from its tagged
+					source (docs/release.md "Seed chain"); docs/threat_model.md
+				missing: isolation is not the default (order-dependent files
+					remain: the setup/cleanup-as-tests idiom in 16 files,
+					vcs_cas_test, vcs_repo_test, ast_symbol_probe_64_test); no
+					process per test on win64 or wasm; bin/wllvm still models
+					SIGFPE for a zero divisor; 387 codes and 162 safe: messages
+					have no explanation yet (docs/diagnostics/TODO*.txt)
 			compiler CLI:
 				-o output path
 				usage message instead of segfaulting when no input is passed
@@ -519,6 +542,9 @@ current state:
 			watchpoints are software (statement-granularity single-step
 				scan): large slowdown while any exist
 		threading:
+			lock levels (mutex_init_level, task_mutex_new_level,
+				safe_mutex_new_level): order checked at run time on every
+				acquisition; docs/projects/threads.md "Lock levels"
 			lib/thread.w (spawn/join/parallel_for dispatching to a
 				persistent worker pool, join-time stack reclamation,
 				wmutex/wcond, host atomic_add/atomic_cas intrinsics,
