@@ -10,9 +10,9 @@
 # the save reports MM_SAVE_CONFLICT. See docs/projects/mermaid.md.
 #
 # Windows has no lib.fs adapter (fs_open is ENOSYS there), so the same
-# protocol runs on the portable open/write/fsync/rename calls: MoveFile
-# never replaces an existing name, which gives the no-replace placement,
-# and NTFS journals the rename itself (there is no directory barrier).
+# protocol runs on the portable open/write/fsync calls and win_rename_new,
+# which never replaces an existing name, for the no-replace placement;
+# NTFS journals the rename itself (there is no directory barrier).
 import libs.extras.mermaid.io
 import lib.stat
 import lib.__arch__.hardlink
@@ -175,12 +175,12 @@ char* mm_save_stage(char* path, char* data, int length, int mode):
 	return 0
 
 # Publish src at dst without ever replacing an existing dst: 0 placed,
-# 1 dst exists (conflict), 2 failed. Windows' MoveFile never replaces; POSIX
+# 1 dst exists (conflict), 2 failed. win_rename_new never replaces; POSIX
 # targets use link(2). Filesystems without hard links fall back to an
 # exclusive copy, which is still no-replace but not atomic for readers.
 int mm_save_place(char* src, char* dst, char* data, int length, int mode):
 	if (os_windows()):
-		if (rename(src, dst) == 0): return 0
+		if (win_rename_new(src, dst) == 0): return 0
 		if (mm_disk_present(dst)): return 1
 		return 2
 	int linked = shell_hardlink(src, dst)
@@ -200,7 +200,7 @@ char* mm_save_restore(char* claim, char* path):
 		unlink(claim)
 		free(claim)
 		return 0
-	if (os_windows() && rename(claim, path) == 0):
+	if (os_windows() && win_rename_new(claim, path) == 0):
 		free(claim)
 		return 0
 	return claim

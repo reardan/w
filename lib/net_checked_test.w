@@ -1,4 +1,4 @@
-# wbuild: x64
+# wbuild: x64 arch=win64
 import lib.testing
 import lib.net
 

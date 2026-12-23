@@ -1,4 +1,4 @@
-# wbuild: x64
+# wbuild: x64 arch=win64
 # wbuild: step="bin/net_ipv6_test" env="W_TEST_LEAKS=1" expect_stdout="0 failed, 0 skipped [leak check]"
 # IPv6 sockets in lib/net.w (stdlib parity P3.10). Hosts without IPv6
 # (containers and sandboxes such as gVisor report EAFNOSUPPORT, others

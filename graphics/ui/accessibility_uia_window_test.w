@@ -260,6 +260,33 @@ int client_navigate(int node, int direction):
 	return to
 
 
+# Whether node comes from the bridge, which names its framework "W".
+int client_is_ours(int node):
+	char[24] v
+	ui_uia_variant_clear(&v[0])
+	if (hr(UiaGetPropertyValue(node, UIA_FrameworkIdPropertyId, &v[0])) != 0): return 0
+	int ours = 0
+	if (((load_int16(&v[0]) & 65535) == VT_BSTR) && (load_int64(&v[8]) != 0)):
+		int length = 0
+		char* text = ui_uia_utf8(load_int64(&v[8]), &length)
+		ours = strcmp(text, c"W") == 0
+		free(text)
+	VariantClear(&v[0])
+	return ours
+
+
+# The first child of the window's node that the bridge provides. Windows
+# lists the frame's own parts, such as the title bar, beside the bridge's;
+# wine has none.
+int client_first_hosted(int root):
+	int node = client_navigate(root, NavigateDirection_FirstChild)
+	while (client_is_ours(node) == 0):
+		int next = client_navigate(node, NavigateDirection_NextSibling)
+		UiaNodeRelease(node)
+		node = next
+	return node
+
+
 int client(int hwnd, int ox, int oy):
 	ui_uia_init()                                      /* the interface ids */
 	CoInitializeEx(0, 2)
@@ -273,7 +300,7 @@ int client(int hwnd, int ox, int oy):
 	client_text(root, UIA_FrameworkIdPropertyId, c"W")
 	assert_equal(UIA_PaneControlTypeId, client_i4(root, UIA_ControlTypePropertyId))
 	client_runtime_id(root, 2, 42, hwnd, 0)
-	int button = client_navigate(root, NavigateDirection_FirstChild)
+	int button = client_first_hosted(root)
 	client_text(button, UIA_NamePropertyId, c"Open")
 	assert_equal(UIA_ButtonControlTypeId, client_i4(button, UIA_ControlTypePropertyId))
 	# [UiaAppendRuntimeId, id] under the window: [42, hwnd, 4, id], the

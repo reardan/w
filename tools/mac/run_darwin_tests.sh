@@ -25,8 +25,12 @@ if [ -z "$tests" ]; then
 	# sockaddr/socket-ABI fixes. Linux CI only cross-compiles it; this
 	# script is where it actually runs.
 	tests="bin/dynamic_darwin_test bin/graphics_gl_smoke_darwin bin/pac_full_darwin_test bin/net_darwin"
+	# A shell on a pseudo-terminal: size, output, exit status.
+	tests="$tests bin/pty_test_darwin"
 	# Native scripting engine: the REPL case below uses -e instead of a prompt.
 	tests="$tests bin/repl_darwin bin/addon_host_test_darwin bin/addon_profile_test_darwin bin/jit_mprotect_darwin_fixture"
+	# to_json/from_json and protobuf descriptors: pointer cells dyld's slide moves.
+	tests="$tests bin/saved_vars_test_darwin bin/json_codec_test_darwin bin/protobuf_message_test_darwin"
 	# Cocoa window input (#462): synthetic NSEvents through the real
 	# AppKit queue; prints a SKIP line outside a GUI session.
 	tests="$tests bin/graphics_cocoa_input_darwin"

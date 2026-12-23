@@ -99,6 +99,7 @@ int c_abi_mode /* --c-abi: System V entries and function pointers (code_generato
 int elf_shared /* ELF shared object with explicit native exports */
 char* elf_soname /* Android shared object basename, set before finish */
 int elf_pie   /* ELF PIE; mandatory for Android */
+int macho_image /* Mach-O file output: always slid by dyld; 0 for in-process Darwin code */
 int x64_syscall_abi /* 1: KVM ring-3 vmcall, 0: native Linux syscall */
 int x64_hypercall_count
 int[64] x64_hypercall_sites

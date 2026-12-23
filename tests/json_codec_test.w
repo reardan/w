@@ -1,4 +1,4 @@
-# wbuild: x64 group=wasm_json_test@wasm
+# wbuild: x64 arch=arm64_darwin group=wasm_json_test@wasm
 /*
 Round-trip tests for the to_json/from_json builtins ("type <=> json").
 The compiler generates the codecs from its type table; the runtime lives
@@ -562,3 +562,37 @@ void test_same_type_shares_descriptor():
 	assert_equal(3, json_object_get(vb, c"x").int_value)
 	json_free(va)
 	json_free(vb)
+
+
+# A descriptor blob in the data segment must leave the next global word
+# aligned (AArch64 atomics fault otherwise). Each blob's names take 3
+# bytes, so padding to 4 would misalign one of the two globals whatever
+# the first blob's start.
+struct jc_align_a:
+	int ab
+
+
+struct jc_align_b:
+	int cd
+
+
+char* jc_align_first(jc_align_a* p):
+	return json_stringify(to_json(p))
+int jc_after_first
+
+
+char* jc_align_second(jc_align_b* p):
+	return json_stringify(to_json(p))
+int jc_after_second
+
+
+void test_globals_after_descriptors_stay_aligned():
+	assert_strings_equal(c"{\"ab\":1}", jc_align_first(new jc_align_a(1)))
+	assert_strings_equal(c"{\"cd\":2}", jc_align_second(new jc_align_b(2)))
+	if (__target_isa__ == 1):
+		assert_equal(0, cast(int, &jc_after_first) & 7)
+		assert_equal(0, cast(int, &jc_after_second) & 7)
+
+
+# wbuild: target=json_codec_darwin_test tag=tests_darwin dep=json_codec_test_darwin
+# wbuild: step="bin/json_codec_test_darwin" expect_stdout="All tests passed"

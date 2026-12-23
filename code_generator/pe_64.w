@@ -40,6 +40,10 @@ import code_generator.elf_all
 import lib.lib
 
 
+# --subsystem: the PE optional header field, 0 when not given.
+int pe_subsystem
+
+
 int sym_address(char* s);  /* from symbol_table.w */
 void error(char* s);       /* from diagnostics.w */
 
@@ -113,7 +117,9 @@ void pe_optional_header():
 	emit_int32(0) /* size of image OVERWRITTEN in pe_finish_64() */
 	emit_int32(4096) /* size of headers */
 	emit_int32(0) /* checksum (only required for drivers) */
-	emit_int16(3) /* subsystem: console */
+	# IMAGE_SUBSYSTEM_WINDOWS_CUI (3) unless --subsystem=windows (2)
+	if (pe_subsystem == 0): pe_subsystem = 3
+	emit_int16(pe_subsystem)
 	# dll characteristics: 0x100 NX_COMPAT (DEP-clean now that no section
 	# is writable+executable); no DYNAMIC_BASE, image loads at ImageBase.
 	emit_int16(256)

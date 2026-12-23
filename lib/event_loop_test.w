@@ -1,4 +1,4 @@
-# wbuild: x64
+# wbuild: x64 arch=win64
 # wbuild: step="bin/event_loop_test" env="W_TEST_LEAKS=1" expect_stdout="0 failed, 0 skipped [leak check]"
 import lib.testing
 import lib.net
@@ -211,6 +211,7 @@ void test_run_returns_when_nothing_is_watched():
 /* Backend-specific behavior. */
 
 void test_linux_uses_epoll():
+	if (os_windows()): return
 	event_loop* loop = event_loop_new()
 	assert_equal(1, event_loop_uses_epoll(loop))
 	event_loop_free(loop)

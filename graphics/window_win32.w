@@ -577,6 +577,18 @@ gfx_window* gfx_window_open(char* title, int width, int height):
 		gfx_input_queue_free(&win.input_queue)
 		free(win)
 		return 0
+	if (gl_win_modern() == 0):
+		# Windows' own software OpenGL 1.1, found where no graphics driver is
+		# installed (some virtual machines and remote sessions).
+		print_error(c"graphics.window: this system's OpenGL has no shaders; a graphics driver with OpenGL 3.0 is needed\n")
+		wglMakeCurrent(0, 0)
+		wglDeleteContext(context)
+		ReleaseDC(hwnd, dc)
+		DestroyWindow(hwnd)
+		gfx_win32_active = cast(gfx_window*, 0)
+		gfx_input_queue_free(&win.input_queue)
+		free(win)
+		return 0
 	win.dc = dc
 	win.context = context
 	ShowWindow(hwnd, 5)               /* SW_SHOW */

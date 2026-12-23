@@ -42,7 +42,12 @@ char* safe_runtime_digest(char* path):
 	# allocator or ownership changes, and no new checked-call entry points.
 	# GENERIC_READ spelled cast(int, 2147483648) (same bit pattern) so the
 	# decimal-literal wrap warning stays quiet; no contract change.
-	if (ends_with(path, c"/lib/__arch__/win64/syscalls.w")): return c"e3dcb6062ef9f7182de7df643bc62b73364f9b9014c163a44d63342ea55e80fb"
+	# File calls report -errno instead of -1 (still negative) and read
+	# returns 0 once a pipe's writers are gone; buffers keep their bounds.
+	# argv parsing writes at most one byte per command-line byte. Statx,
+	# poll, flock, process and console calls are not checked-call entry
+	# points; the socket hooks stay 0 unless lib/net.w installs them.
+	if (ends_with(path, c"/lib/__arch__/win64/syscalls.w")): return c"015b7da1e96ef2a34edc09dbb162bc7219d58ba8e5b9bd4899e8165627d7002f"
 	if (ends_with(path, c"/code_generator/integer.w")): return c"fc29beab52cc9fc74d3db3e3bcdc99e299514b590ce1450626270e924f594bbb"
 	if (ends_with(path, c"/lib/__arch__/x64/android.w")): return c"c3dedd9815d6a3b7af6d035889328b6028af988db1caac5b10e6beba63413ee3"
 	if (ends_with(path, c"/lib/__arch__/x64/context.w")): return c"ee3c5d5dc3c91bc1b7c13cf690bf1da4eda806216ee600b2981d5fe793fda032"
@@ -97,7 +102,8 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/crash_default.w")): return c"6a3e97be804432fafe9e46214142b78a80139f33b4310ff55d9823419a6a7018"
 	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"8f9eeccd5c165f9c89b482c2e97b0b5d6171c6aff16b538ce383bd4b0fe5119d"
 	if (ends_with(path, c"/lib/valgrind.w")): return c"793fe83498d76b5e8840c7ecdd807de90b935cd20a57eee6ec532105d93459dd"
-	if (ends_with(path, c"/lib/win32_stubs.w")): return c"7a5c41c01f0b3278c637301f2797b2e5002231003d12b696220c63c361b704f1"
+	# Constant-returning stubs only: they allocate, read and write nothing.
+	if (ends_with(path, c"/lib/win32_stubs.w")): return c"8457fee0b49ac5892f83cf2472c90115b048fdb0676df55d752ee9b730595ac7"
 	# Compact-dict layout (docs/projects/scripting.md Phase R1): an
 	# insertion-ordered entries array plus an (entry, hash) int32 index.
 	# Every allocation is __w_alloc with __w_size_mul-checked sizes, entry

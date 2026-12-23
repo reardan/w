@@ -45,6 +45,8 @@ const int UI_ACCESS_MULTISELECTABLE = 128
 # on a ROW it marks the column-header row explicitly (see
 # graphics.ui.accessibility_table).
 const int UI_ACCESS_HEADER = 256
+# A textbox that holds several lines (macOS then reports a text area).
+const int UI_ACCESS_MULTILINE = 512
 const int UI_ACCESS_ACTIVATE = 1
 const int UI_ACCESS_FOCUS = 2
 const int UI_ACCESS_SET_VALUE = 4

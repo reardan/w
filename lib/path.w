@@ -162,7 +162,8 @@ char* path_basename(char* path):
 	return path_clone_range(path + start, end - start)
 
 
-# Returns a malloc'd string the caller may free.
+# Returns a malloc'd string the caller may free. On Windows the parent of
+# "C:/name" and of "C:/" is "C:/".
 char* path_dirname(char* path):
 	int length = strlen(path)
 	if (length == 0): return strclone(c".")
@@ -174,6 +175,7 @@ char* path_dirname(char* path):
 	int slash = length - 1
 	while ((slash >= 0) && (path[slash] != '/')): slash = slash - 1
 
+	if (os_windows() && (slash <= 2) && (path[1] == ':') && (path[2] == '/')): return path_clone_range(path, 3)
 	if (slash < 0): return strclone(c".")
 
 	while ((slash > 0) && (path[slash - 1] == '/')): slash = slash - 1
