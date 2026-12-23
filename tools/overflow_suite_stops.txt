@@ -1,0 +1,16 @@
+# Targets of the 'tests' and 'tests_x64' umbrellas that stop when they
+# are built and run with W_FLAGS=--overflow=trap, one a line, each under
+# its reason (docs/projects/overflow_trap.md, "The suite under the
+# flag"). ./wbuild overflow_suite_check compares a run with this list and
+# fails for a stop that is not here and for a line that no longer stops.
+# None of these is an overflow in the code under test: each asserts
+# something about the compiler's default that W_FLAGS replaces.
+
+# Runs bin/wv2 with no arguments and expects the usage text; W_FLAGS
+# gives every compile an argument, so the compiler asks for an input file.
+compiler_cli_test
+
+# Asserts that a build that names no --overflow option wraps and has the
+# bytes of a --overflow=wrap build; under W_FLAGS no build names none.
+overflow_trap_fixture_test
+overflow_trap_fixture_x64_test

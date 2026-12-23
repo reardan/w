@@ -31,6 +31,7 @@
 			"manifest": "writes bin/build.json for reading",
 			"wtest_cache": "warms bin/wtest's deps cache",
 			"unused_result_sweep_check": "checks every tracked .w file as a root with --lint-closure, about an hour; tests runs the compiler's share as unused_result_compiler_check",
+			"overflow_suite_check": "rebuilds and runs the members of tests and tests_x64 with W_FLAGS=--overflow=trap, more than an hour; the nightly job runs it, tests runs the comparison logic as overflow_suite_test",
 			"elf": "hand-run scratch program (tests/elf.w)",
 			"net": "hand-run network demo; needs outbound network",
 			"simple": "hand-run scratch program (tests/simple.w)",
