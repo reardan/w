@@ -280,9 +280,9 @@ void wasm_blob_begin():
 
 void wasm_blob_end():
 	# Keep the data cursor word-aligned for the storage emitted after the
-	# blob (unaligned i32 accesses are legal on wasm, but tidy layout is
-	# free here).
-	while (codepos & 3): emit_int8(0)
+	# blob: AArch64 atomics fault on a misaligned global (on wasm unaligned
+	# accesses are legal, but tidy layout is free here).
+	while (codepos & (word_size - 1)): emit_int8(0)
 	data = code
 	data_size = code_size
 	datapos = codepos

@@ -552,7 +552,11 @@ script-profile rejection tests run separately. `symbol_address_darwin_test`
 checks packed symbol addresses, forward-reference chains across a 4 GB
 boundary, and the full-width `:symbols` display.
 
-Run these three targets directly for focused validation. Linux `tests`
+`saved_vars_darwin_test`, `json_codec_darwin_test` and
+`protobuf_message_darwin_test` run the compiled host side: descriptor
+pointers in a Mach-O image must follow the load slide.
+
+Run these targets directly for focused validation. Linux `tests`
 keeps the Darwin compile gates; native execution is required to validate
 Apple Silicon W^X permissions and instruction-cache maintenance.
 `tools/mac/run_darwin_tests.sh` includes an expression-mode REPL smoke

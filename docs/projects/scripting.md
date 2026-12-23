@@ -344,7 +344,8 @@ A2 (macOS) uses the same API and A64 emitter, with native host support:
    faults and stack overflow recover without leaving the signal stack
    active. Engine threads remain the separate A3 work item.
 4. **Gates.** `./wbuild tests` on a Mac includes `repl_test_darwin`,
-   `addon_host_darwin_test` and `addon_profile_darwin_test`.
+   `addon_host_darwin_test`, `addon_profile_darwin_test` and
+   `saved_vars_darwin_test`.
    Linux retains their Darwin compile gates. The native REPL cases cover
    expressions, persistent values, containers, imports, late binding,
    reset, file mode, JSON output and compile/runtime recovery. Addon
@@ -522,11 +523,12 @@ Open (they change later phases, not Phase E):
 
 - **Trust model.** Community addons in process (WoW's reality: P1+P2 are
   enough) or untrusted user scripts (P3 or the wasm tier)?
-- **Mac first?** Then Phase A is the critical path and should start now.
 - **Reload keeps or resets addon state?** This plan assumes reset (S1).
 
 Made by this plan:
 
+- Mac first: done. A2 (#885) runs the in-process engine natively on
+  Apple Silicon; only engine threads (A3) remain in Phase A.
 - The in-process JIT is the addon tier; `--shared` libraries are for
   engine modules; wasm is for untrusted code.
 - Reload semantics follow WoW: roll back and reload in order.

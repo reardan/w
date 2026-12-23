@@ -1,6 +1,7 @@
 # A W host engine loading W addons at run time through the addon engine
 # API (repl/embed.w, docs/projects/scripting.md). Run from the repository
-# root, x86 or x64 Linux:
+# root, on Linux as below, or on an Apple Silicon Mac after
+# `./wbuild build_darwin` with `bin/wv2_darwin arm64_darwin` as the compiler:
 #
 #   ./bin/wv2 x64 examples/scripting/addon_host.w -o bin/addon_host
 #   bin/addon_host examples/scripting/addon_v1.w examples/scripting/addon_v2.w examples/scripting/addon_bad.w

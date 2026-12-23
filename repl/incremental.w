@@ -88,6 +88,7 @@ char* incremental_options_key():
 	incremental_option(key, inline_requested)
 	incremental_option(key, asm_bodies_disabled)
 	incremental_option(key, elf_pie)
+	incremental_option(key, macho_image)
 	incremental_option(key, arm64_pac)
 	incremental_option(key, profile_generate_mode)
 	incremental_option(key, coverage_generate_mode)
