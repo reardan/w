@@ -53,3 +53,4 @@ int additive_expr():
 
 		else:
 			return type
+		lint_note_operator()

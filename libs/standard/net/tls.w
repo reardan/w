@@ -885,6 +885,7 @@ void tls_seq_inc(int* hi, int* lo):
 # TLSPlaintext of content type `ct`. When encrypted==1 the payload plus a
 # content-type trailer is sealed with the write keys into a TLSCiphertext
 # whose outer type is application_data. Returns 1 on success.
+@must_use("0 means the record was not sent")
 int tls_send_record(tls_conn* c, int ct, char* payload, int len, int encrypted):
 	if (encrypted == 0):
 		if (len > TLS_MAX_PLAINTEXT): return 0
@@ -1461,6 +1462,7 @@ void tls_set_suite(tls_conn* c, int suite):
 
 # Returns 1 for ServerHello, 2 for HelloRetryRequest, 0 on invalid input.
 # Validate the entire message before committing negotiation state.
+@must_use("the status is the only sign that the message was rejected")
 int tls_parse_server_hello(tls_conn* c, char* msg, int len, char* out_pub):
 	if (len < 44 || msg[0] != TLS_HS_SERVER_HELLO || load_be24(msg + 1) != len - 4): return 0
 	if (load_be16(msg + 4) != 0x0303): return 0
@@ -2399,8 +2401,13 @@ void tls_post_handshake_message(tls_conn* c, char* data, int dlen):
 			ku[2] = 0
 			ku[3] = 1
 			ku[4] = 0
-			tls_send_record(c, TLS_CT_HANDSHAKE, ku, 5, 1)
+			int ku_sent = tls_send_record(c, TLS_CT_HANDSHAKE, ku, 5, 1)
 			free(ku)
+			# The peer never saw our KeyUpdate: moving the write keys now
+			# would make every later record unreadable to it
+			if (ku_sent == 0):
+				tls_fail(c, c"tls: KeyUpdate response not sent")
+				return
 			tls_update_secret(c.hash_alg, write_secret, c.digest_size)
 			tls_install_write_keys(c, write_secret)
 

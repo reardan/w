@@ -38,6 +38,18 @@ int match_statement();   /* grammar/sum_type.w */
 # statements check their expression against its declared return type.
 int current_function_symbol
 
+
+# For compiler/lint.w, which is compiled before this file.
+int lint_current_function():
+	return current_function_symbol
+
+
+# Whether the expression statement being checked held an assignment
+# (grammar/expression.w and code_generator/expression_ast.w set the flag
+# where they emit one; the statement resets it before its expression).
+int lint_statement_assigns():
+	return expression_is_assignment
+
 # Set once the first 'debugger' statement is parsed, anywhere in the
 # compiled program (reachable or not) -- a static proxy for "this program
 # can pause itself without --break_start". Read by debugger/wdbg.w.
@@ -520,6 +532,7 @@ void statement_impl():
 		# expression parses never see it (grammar/increment.w)
 		increment_statement_context = 1
 		int discard_start = codepos
+		expression_is_assignment = 0
 		int discard_line = diag_token_line
 		int discard_column = diag_token_column
 		expression()

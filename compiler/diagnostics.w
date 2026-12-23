@@ -1172,3 +1172,5 @@ void diag_code_table():
 	diag_code_row(c"W0524", c"'@must_use' on '@', which is not a function")
 	diag_code_row(c"W0525", c"integer overflow in a constant expression under --overflow=trap; use wrap_add(), wrap_sub() or wrap_mul() where wraparound is intended")
 	diag_code_row(c"W0526", c"'@wrapping' must precede a function definition")
+	# --lint's unused-value (compiler/lint.w, docs/projects/unused_result.md)
+	diag_code_row(c"W0527", c"the value of this expression is computed and dropped [unused-value]")

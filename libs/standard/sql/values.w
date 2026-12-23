@@ -48,6 +48,7 @@ int sql_parse_int_n(char* text, int length, int* out):
 	*out = value
 	return 1
 
+@must_use("0 means the text did not parse and the output was not filled")
 int sql_parse_int(char* text, int* out):
 	if (text == 0): return 0
 	return sql_parse_int_n(text, strlen(text), out)
@@ -77,6 +78,7 @@ int sql_parse_bool_n(char* text, int length, int* out):
 		return 1
 	return 0
 
+@must_use("0 means the text did not parse and the output was not filled")
 int sql_parse_bool(char* text, int* out):
 	if (text == 0): return 0
 	return sql_parse_bool_n(text, strlen(text), out)
@@ -149,10 +151,12 @@ char* sql_format_int(int v):
 # covers SQLite's "YYYY-MM-DD HH:MM:SS[.fff]" and PostgreSQL's
 # "YYYY-MM-DD HH:MM:SS[.ffffff][+HH[:MM]]". PostgreSQL's infinity and
 # BC forms are rejected.
+@must_use("0 means the text did not parse and the output was not filled")
 int sql_parse_datetime(char* text, datetime* out):
 	if (text == 0): return 0
 	return datetime_fromisoformat(text, out)
 
+@must_use("0 means the text did not parse and the output was not filled")
 int sql_parse_date(char* text, date* out):
 	if (text == 0): return 0
 	return date_fromisoformat(text, out)

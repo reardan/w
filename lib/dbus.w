@@ -572,6 +572,7 @@ char* dbus_address_value(char* entry, int n, char* key):
 
 # Connect to a unix socket by filesystem path or (abstract = 1) by
 # abstract name. Returns the fd or a negative errno.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int dbus_connect_unix(char* name, int abstract):
 	if (abstract == 0): return socket_connect_unix_path(name)
 	int n = strlen(name)
@@ -594,6 +595,7 @@ int dbus_connect_unix(char* name, int abstract):
 
 # Connect to the first usable unix entry of an address list
 # ("unix:path=...;unix:abstract=..."). Returns the fd or -1.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int dbus_connect_address(char* address):
 	if (address == 0): return 0 - 1
 	int total = strlen(address)
@@ -720,6 +722,7 @@ void dbus_head_string_field(dbus_buf* h, int code, char* sig, char* value):
 
 # Frame the current body (signature sig) with a header and send it.
 # Returns the message's serial, or 0 on failure.
+@must_use("0 is the only sign that the message was not sent")
 int dbus_send(dbus_conn* c, int type, int flags, char* path, char* interface, char* member, char* destination, char* error_name, int reply_serial, char* sig):
 	if ((c == 0) || c.failed): return 0
 	c.serial = c.serial + 1
@@ -751,6 +754,7 @@ int dbus_send(dbus_conn* c, int type, int flags, char* path, char* interface, ch
 	return c.serial
 
 
+@must_use("0 is the only sign that the message was not sent")
 int dbus_call(dbus_conn* c, char* destination, char* path, char* interface, char* member, char* sig):
 	return dbus_send(c, DBUS_METHOD_CALL, 0, path, interface, member, destination, 0, 0, sig)
 

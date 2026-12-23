@@ -362,6 +362,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			ast_cond_discard = discard
 			emit_expression_ast(tree, tree.left[id])
 		emit_ast_binary_tail(tree, id)
+		lint_note_operator()
 		return
 	if (op == ast_propagate):
 		int child = tree.left[id]

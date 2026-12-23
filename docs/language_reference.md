@@ -202,11 +202,11 @@ when it runs.
 |---|---|---|
 | Local / global variable | `int x = 1`, `int x` | Locals are block-scoped and may shadow outer names. Redeclaring a name in the same block is silently accepted and shadows the first. |
 | Inferred local | `s := 0` | The type comes from the initializer ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
-| Discard | `_ := f()` | Evaluates `f()` and drops its value on purpose. `_` is the one name `:=` may declare again in the same block. `check --lint` reports a dropped `wresult[T]`, `result` or `option` value, and a dropped result of a `@must_use` function, unless it is written this way ([unused_result.md](projects/unused_result.md)). |
+| Discard | `_ := f()` | Evaluates `f()` and drops its value on purpose. `_` is the one name `:=` may declare again in the same block. The compiler warns about a dropped `wresult[T]`, `result` or `option` value, and a dropped result of a `@must_use` function, unless it is written this way ([unused_result.md](projects/unused_result.md)). |
 | Constant | `const int PAGE = 4 * KB` | Assigning to it is an error (`assignment to const`). |
 | Thread-local global | `thread_local int n` | Has no initializer and starts zeroed ([thread_local.md](projects/thread_local.md)). |
 | Function | `int add(int a, int b):` | The return type comes first. `void` means no value. |
-| Must-use function | `@must_use("the handle must be closed")` on the line before a function | An attribute, with an optional reason. A call statement that drops the result is reported by `check --lint` ([unused_result.md](projects/unused_result.md)). |
+| Must-use function | `@must_use("the handle must be closed")` on the line before a function | An attribute, with an optional reason. A call statement that drops the result is an always-on warning (`unused-result`) ([unused_result.md](projects/unused_result.md)). |
 | Asm function body | `int f(int a):` then `asm x86:` / `asm x64:` / `asm arm64:` blocks of string lines, then the W body | The block for the compile target replaces the W body, which every other target and `--no-asm` compile ([asm_functions.md](projects/asm_functions.md)). |
 | Default arguments, variadics | `int f(int a, int b = 2)`, `int sum(int... v)` | [default_args_variadics.md](projects/default_args_variadics.md) |
 | Generic function / struct | `T max[T](T a, T b):`, `struct pair[T]:` | Monomorphized. Instantiation is explicit (`max[int]`) or inferred for calls after the definition ([generics.md](projects/generics.md)). |

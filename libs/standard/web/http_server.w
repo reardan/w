@@ -702,6 +702,7 @@ ServerRequest* server_read_request(ConnectionContext* c):
 # Writes the status line, headers (adding Content-Length and Connection
 # when the handler did not supply its own), and body. Mirrors
 # http_client.w's http_send_request. Returns 1, or 0 with c.error set.
+@must_use("0 means the response was not sent")
 int server_write_response(ConnectionContext* c, ServerResponse* resp, int keep_alive):
 	string_builder* out = string_new()
 	string_append(out, c"HTTP/1.1 ")
@@ -746,7 +747,9 @@ void server_write_error(ConnectionContext* c, int error_code):
 	ServerResponse* resp = server_response_new(status)
 	server_response_set_text(resp, server_status_text(status))
 	server_response_add_header(resp, c"Content-Type", c"text/plain")
-	server_write_response(c, resp, 0)
+	# Best effort: the connection is being given up on already, and a
+	# failed write leaves its reason in c.error
+	_ := server_write_response(c, resp, 0)
 	server_response_free(resp)
 
 

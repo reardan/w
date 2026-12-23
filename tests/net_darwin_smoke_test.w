@@ -125,7 +125,7 @@ void test_http_get_loopback():
 		char* buf = cast(char*, malloc(4096))
 		if (read(conn, buf, 4095) <= 0): exit(1)
 		char* response = c"HTTP/1.1 200 OK\x0d\x0aContent-Length: 12\x0d\x0a\x0d\x0asmoke passed"
-		socket_send(conn, response, strlen(response), msg_nosignal())
+		if (socket_send(conn, response, strlen(response), msg_nosignal()) < 0): exit(1)
 		char* scratch = cast(char*, malloc(64))
 		while (read(conn, scratch, 64) > 0): scratch[0] = 0
 		exit(0)

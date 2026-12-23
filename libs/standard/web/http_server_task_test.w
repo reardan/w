@@ -75,7 +75,7 @@ void test_stalled_request_does_not_block_others():
 
 	int stalled = htt_connect(port)
 	char* partial = c"GET /slow HTTP/1.1\x0d\x0aHost: 127.0.0.1\x0d\x0a"
-	socket_send(stalled, partial, strlen(partial), msg_nosignal())
+	assert_equal(strlen(partial), socket_send(stalled, partial, strlen(partial), msg_nosignal()))
 
 	char* url = net_test_url(c"http", port, c"/fast")
 	char* body = htt_get(url)
@@ -84,7 +84,7 @@ void test_stalled_request_does_not_block_others():
 	free(url)
 
 	char* rest = c"Connection: close\x0d\x0a\x0d\x0a"
-	socket_send(stalled, rest, strlen(rest), msg_nosignal())
+	assert_equal(strlen(rest), socket_send(stalled, rest, strlen(rest), msg_nosignal()))
 	char* text = net_test_read_all(stalled)
 	asserts(c"stalled request answered", net_test_contains(text, c"200"))
 	asserts(c"stalled request body", net_test_contains(text, c"/slow"))
@@ -232,7 +232,7 @@ void test_threaded_server_serves_concurrently():
 
 	int stalled = htt_connect(port)
 	char* partial = c"GET /slow HTTP/1.1\x0d\x0a"
-	socket_send(stalled, partial, strlen(partial), msg_nosignal())
+	assert_equal(strlen(partial), socket_send(stalled, partial, strlen(partial), msg_nosignal()))
 	char* url = net_test_url(c"http", port, c"/threaded")
 	for i in range(4):
 		char* body = htt_get(url)
@@ -240,7 +240,7 @@ void test_threaded_server_serves_concurrently():
 		free(body)
 	free(url)
 	char* rest = c"Host: x\x0d\x0aConnection: close\x0d\x0a\x0d\x0a"
-	socket_send(stalled, rest, strlen(rest), msg_nosignal())
+	assert_equal(strlen(rest), socket_send(stalled, rest, strlen(rest), msg_nosignal()))
 	char* text = net_test_read_all(stalled)
 	asserts(c"stalled request answered", net_test_contains(text, c"/slow"))
 	free(text)

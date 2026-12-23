@@ -69,6 +69,7 @@ struct frame_reader:
 	int max_header_bytes
 
 
+@must_use("the result is the only pointer to the allocation")
 frame_reader* frame_reader_new(int fd):
 	frame_reader* r = new frame_reader()
 	r.fd = fd

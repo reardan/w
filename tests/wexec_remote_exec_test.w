@@ -63,7 +63,7 @@ void wret_copy_executable(char* from, char* to):
 	asserts(c"open copy destination", fd >= 0)
 	asserts(c"copy bytes", write(fd, data.data, data.length) == data.length)
 	close(fd)
-	file_chmod(to, 493)
+	asserts(c"chmod copy destination", file_chmod(to, 493) >= 0)
 	string_free(data)
 
 

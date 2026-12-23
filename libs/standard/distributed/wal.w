@@ -459,6 +459,7 @@ int wal_append(wal* w, char* payload, int len):
 # Flushes every appended record to stable storage (the header's
 # durability boundary): fsync(2). Returns 1 on success, 0 when the
 # kernel reports the flush failed -- which poisons the handle (header).
+@must_use("0 is the only sign of the I/O failure")
 int wal_sync(wal* w):
 	if (w.failed): return 0
 	if (w.inject_sync_failures > 0):

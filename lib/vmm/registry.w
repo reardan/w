@@ -253,6 +253,7 @@ int registry_recover(vm_registry* registry):
 	return ok
 
 
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 vm_registry* registry_open(char* socket_path):
 	if (__word_size__ != 8 || socket_path == 0 || socket_path[0] == 0): return 0
 	char* absolute = 0

@@ -632,6 +632,7 @@ int ini_read_fail_owned(ini_config* cfg, int status, int line, char* what):
 
 # Parse text into cfg (Python read_string). Returns INI_OK or the error
 # status, also kept in ini_error / ini_error_line / ini_error_message.
+@must_use("the status says whether the text parsed")
 int ini_read_string(ini_config* cfg, char* text):
 	cfg.error = INI_OK
 	cfg.error_line = 0
@@ -749,7 +750,8 @@ int ini_read_string(ini_config* cfg, char* text):
 # config, to be freed with ini_free, even when parsing failed).
 ini_config* ini_parse(char* text):
 	ini_config* cfg = ini_new()
-	ini_read_string(cfg, text)
+	# The status stays in cfg: the caller reads it with ini_error
+	_ := ini_read_string(cfg, text)
 	return cfg
 
 

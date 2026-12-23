@@ -31,6 +31,11 @@ Two families:
 The existing --imports and --bool-ops checks compose with --lint but
 stay separate: both audit the whole import closure, not just the roots.
 
+'unused-result' began as one of the semantic rules and is now an
+always-on warning: it needs no --lint and covers every file compiled,
+imports included (docs/projects/unused_result.md). It keeps its
+bracketed name, and 'nolint' on the line still silences it.
+
 --fix rewrites each root in place before compiling it, repairing every
 text issue a rewrite can settle mechanically: the rules above except
 line width, plus the two always-on style warnings (space indentation
@@ -354,9 +359,13 @@ void lint_self_assign_end(char* name, int rhs_tokens, int line, int column):
 
 
 # --- unused-result (docs/projects/unused_result.md) ---------------------
+# An always-on warning, not gated by lint_mode: see the note at
+# lint_unused_result_check.
 
 int sum_type_is(int type);               /* grammar/sum_type.w */
 int safe_check_requested();              /* compiler/safe.w */
+int lint_current_function();             /* grammar/statement.w */
+int lint_statement_assigns();            /* grammar/statement.w */
 
 # Functions marked '@must_use' (grammar/object_attributes.w): name -> the
 # reason string (a char* stored as an int; the empty string when the mark
@@ -397,6 +406,42 @@ void must_use_write_json(char* name):
 	else: diag_write_json_field(c"must_use", reason)
 
 
+# --lint's 'unused-value': the code position right after the binary
+# operator either emitter finished last, and the expression statement
+# lint_unused_value_check found to end there.
+int lint_value_end
+int lint_value_line
+int lint_value_column
+
+
+# Both operator emitters, after the code of an arithmetic, bitwise,
+# shift or comparison operator (not '&&', '||' or '?:', whose arms may
+# be run for their effect).
+void lint_note_operator():
+	if (lint_mode): lint_value_end = codepos
+
+
+# An expression statement that began at line/column was just emitted
+# from code position start, and its last bytes are not a call's. It
+# computes a value and drops it when they are an operator's ('f() == 0',
+# 'a + b'). An assignment anywhere in it keeps it quiet: a store into a
+# register-resident local need not emit a byte after the operator.
+void lint_unused_value_check(int start, int line, int column):
+	if ((lint_mode == 0) || (lint_value_end != codepos) || (lint_value_end <= start)): return
+	if (lint_statement_assigns() || (lint_file_active() == 0)): return
+	lint_value_line = line
+	lint_value_column = column
+
+
+void lint_unused_value_report():
+	int line = lint_value_line
+	lint_value_line = 0
+	if (lint_begin(line, lint_value_column, c"unused-value") == 0): return
+	diag_set_help(c"assign it, test it or delete the statement; '==' here is often a mistyped '='")
+	warning(c"warning: the value of this expression is computed and dropped [unused-value]")
+	lint_end()
+
+
 # The call either emitter finished last: the code position right after
 # its whole sequence (cleanup and result address included), the callee's
 # symbol (-1 for a call through a pointer and for a generic instance),
@@ -414,9 +459,15 @@ int lint_discard_line
 int lint_discard_column
 
 
+# 1 + the symbol of the function whose own statements are typed at a
+# prompt (a REPL, wdbg or wsh entry, repl/core.w): a call there is run
+# for its echo or its effect, so dropping its value is not reported.
+# 0 in a compile.
+int lint_interactive_function
+
+
 # Both call emitters, at the end of every call they emit.
 void lint_note_call(char* name, int symbol, int return_type):
-	if (lint_mode == 0): return
 	lint_call_end = codepos
 	lint_call_symbol = symbol
 	lint_call_type = return_type
@@ -449,13 +500,14 @@ int lint_result_type(int type):
 # The bytes just emitted still belong to the call noted last: a method
 # call drops its saved receiver after the call returns.
 void lint_note_call_tail():
-	if (lint_mode): lint_call_end = codepos
+	lint_call_end = codepos
 
 
 # Two arms of a conditional expression just joined: its value is no
 # single call's result, whatever bytes a target emits at the join.
 void lint_note_join():
 	lint_call_end = 0
+	lint_value_end = 0
 
 
 # A type as the source spells it: a generic instance's type-table name
@@ -483,16 +535,24 @@ void lint_part_type(int type):
 # call, an operator computes after it, and a call used as an argument is
 # followed by the outer call. Both front ends emit the same bytes, so
 # they agree on this by construction.
+#
+# The rule is an always-on warning: it runs in every file the compiler
+# compiles, imports included, with or without --lint. Two places stay
+# quiet: a body inlined at a call site, which was checked where it was
+# defined, and the statements of an interactive entry.
 void lint_unused_result_check(int start, int line, int column):
-	if (lint_mode == 0): return
-	if ((lint_call_end != codepos) || (lint_call_end <= start)): return
-	if (lint_file_active() == 0): return
+	if ((lint_call_end != codepos) || (lint_call_end <= start)):
+		lint_unused_value_check(start, line, column)
+		return
+	if ((filename == 0) || (inline_depth != 0)): return
+	if ((lint_interactive_function != 0) && (lint_interactive_function == lint_current_function() + 1)): return
 	lint_discard_line = line
 	lint_discard_column = column
 
 
 # The end of every statement: report the discarded call noted above.
 void lint_unused_result_report():
+	if (lint_value_line != 0): lint_unused_value_report()
 	if (lint_discard_line == 0): return
 	int line = lint_discard_line
 	lint_discard_line = 0

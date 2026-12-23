@@ -40,6 +40,7 @@ struct task_chan:
 	task_wait_queue receivers   # waiter.value: filled in on completion
 
 
+@must_use("the result is the only pointer to the allocation")
 task_chan* task_chan_new(int capacity):
 	task_chan* ch = new task_chan()
 	ch.buffer = deque_new[int]()

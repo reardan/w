@@ -311,6 +311,7 @@ process* box_session_spawn(char* qemu, char** args):
 
 # Boot and require the WVM1 readiness greeting. KVM and caller-supplied
 # Linux kernel/initramfs are mandatory. No host command execution fallback.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 vm_box_session* box_session_open(vm_box_options* options):
 	if (box_options_valid(options) == 0 || __word_size__ != 8): return 0
 	int probe = kvm_open_system()

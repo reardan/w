@@ -5,6 +5,7 @@ import lib.file_ops
 import lib.fs
 
 
+@must_use("the status is the only sign of the I/O failure")
 int storage_open(file_ops* ops, char* path, int flags, int mode):
 	io_result r
 	int fd = -1
@@ -24,6 +25,7 @@ int storage_close(file_ops* ops, int fd):
 	return 0
 
 
+@must_use("the status is the only sign of the I/O failure")
 int storage_seek(file_ops* ops, int fd, int offset, int whence):
 	io_result r
 	int status = IO_OK
@@ -41,6 +43,7 @@ int storage_size(file_ops* ops, int fd):
 	return size
 
 
+@must_use("the status is the only sign of the I/O failure")
 int storage_read(file_ops* ops, int fd, char* data, int length):
 	io_result r
 	int status = IO_OK
@@ -50,6 +53,7 @@ int storage_read(file_ops* ops, int fd, char* data, int length):
 	return r.transferred
 
 
+@must_use("the status is the only sign of the I/O failure")
 int storage_write(file_ops* ops, int fd, char* data, int length):
 	io_result r
 	int status = IO_OK

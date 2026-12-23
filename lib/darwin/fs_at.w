@@ -26,6 +26,7 @@ int fs_at_darwin_open(int dirfd, char* path, int native_flags, int mode):
 	return syscall7(463, fs_at_darwin_dirfd(dirfd), path, confined, mode, 0, 0)
 
 
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int fs_at_open_beneath(int dirfd, char* path, int flags, int mode):
 	if (flags & 2097152): return -22 # Linux O_PATH has no Darwin equivalent
 	return fs_at_darwin_open(dirfd, path, darwin_open_flags(flags), mode)
@@ -45,6 +46,7 @@ int fs_at_stat(int fd, file_stat* out):
 # Without O_PATH the file is opened before its type is known: O_NONBLOCK
 # keeps a FIFO from blocking and O_NOCTTY keeps a terminal from becoming
 # the controlling one. Regular-file reads ignore O_NONBLOCK.
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int fs_at_open_regular(int dirfd, char* path, file_stat* out):
 	int fd = fs_at_darwin_open(dirfd, path, FS_AT_DARWIN_O_NONBLOCK | FS_AT_DARWIN_O_NOCTTY, 0)
 	if (fd < 0): return fd

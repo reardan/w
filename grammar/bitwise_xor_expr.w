@@ -12,5 +12,6 @@ int bitwise_xor_expr():
 		binary2_finish_pop(right_type)
 		type = integer_result_type(left_type, right_type)
 		alu_xor()
+		lint_note_operator()
 
 	return type

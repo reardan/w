@@ -252,13 +252,13 @@ int orm_history_load_into(orm_db* db, orm_model_desc* m, sql_builder* b, orm_res
 		orm_history_entry* e = cast(orm_history_entry*, orm_result_alloc(out, sizeof(orm_history_entry)))
 		e.model = m
 		e.row = out.rows[start + i]
-		orm_parse_int(orm_history_cell(sr, i, c"history_id"), &e.history_id)
+		if (orm_parse_int(orm_history_cell(sr, i, c"history_id"), &e.history_id) == 0): ok = 0
 		e.date = orm_result_strdup(out, orm_history_cell(sr, i, c"history_date"))
 		char* t = orm_history_cell(sr, i, c"history_type")
 		if (t != 0): e.type = t[0]
 		char* u = orm_history_cell(sr, i, c"history_user_id")
 		if (u == 0): e.user_isnull = 1
-		else: orm_parse_int(u, &e.user_id)
+		else if (orm_parse_int(u, &e.user_id) == 0): ok = 0
 		e.reason = orm_result_strdup(out, orm_history_cell(sr, i, c"history_reason"))
 		e.context_id = orm_result_strdup(out, orm_history_cell(sr, i, c"history_context_id"))
 		out.rows[start + i] = cast(void*, e)
@@ -552,7 +552,11 @@ int orm_history_plan_undo(orm_db* db, orm_model_desc* m, char* context_id, list[
 		if (ok == 0): break
 		orm_history_undo* u = new orm_history_undo()
 		u.model = m
-		orm_parse_int(sql_value(r, i, 0), &u.pk)
+		# A key that is not an integer cannot be planned: stop, rather
+		# than plan the undo of row 0
+		if (orm_parse_int(sql_value(r, i, 0), &u.pk) == 0):
+			ok = 0
+			break
 		sql_builder* pb = orm_history_builder(db)
 		sql_builder_append(pb, c"SELECT history_id, history_type FROM ")
 		sql_builder_identifier(pb, h)
@@ -565,7 +569,8 @@ int orm_history_plan_undo(orm_db* db, orm_model_desc* m, char* context_id, list[
 		sql_builder_free(pb)
 		if (pr == 0): ok = 0
 		else:
-			if (pr.rows > 0 && sql_value(pr, 0, 1) != 0 && sql_value(pr, 0, 1)[0] != '-'): orm_parse_int(sql_value(pr, 0, 0), &u.target)
+			if (pr.rows > 0 && sql_value(pr, 0, 1) != 0 && sql_value(pr, 0, 1)[0] != '-'):
+				if (orm_parse_int(sql_value(pr, 0, 0), &u.target) == 0): ok = 0
 			sql_result_free(pr)
 		out.push(u)
 	sql_result_free(r)

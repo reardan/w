@@ -93,6 +93,7 @@ int event_sim_wait(void* self, pollfd* fds, int nfds, int timeout_ms):
 	return event_sim_deliver(sim, fds, nfds, event_sim_now(sim))
 
 
+@must_use("the result is the only pointer to the allocation")
 event_sim* event_sim_new(wclock* clock):
 	asserts(c"event_sim_new: needs a virtual clock", clock.is_virtual)
 	event_sim* sim = new event_sim()

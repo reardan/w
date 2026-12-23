@@ -135,6 +135,7 @@ int transport_tls_prepare(int fd, io_result* r):
 # Wrap an already connected fd and perform a TLS handshake. server_name
 # is the DNS identity to verify, independent of the socket's IP address.
 # Config may be 0 for secure defaults; skip-verify never authenticates.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_tls_connect(int fd, char* server_name, tls_config* cfg, int timeout_ms, io_result* r):
 	if (transport_tls_prepare(fd, r) == 0): return 0
 	tls_conn* c = tls_conn_new(fd, 0, cfg)
@@ -155,6 +156,7 @@ transport* transport_tls_connect(int fd, char* server_name, tls_config* cfg, int
 # Owns an accepted fd. For an authenticated client, peer is replaced with
 # the verified leaf fingerprint. Otherwise it remains an untrusted address
 # description. Config must supply certificate/key.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_tls_accept(int fd, char* peer, tls_server_config* cfg, int timeout_ms, io_result* r):
 	if (transport_tls_prepare(fd, r) == 0): return 0
 	tls_conn* c = tls_conn_new(fd, 0, 0)

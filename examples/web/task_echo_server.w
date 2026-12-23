@@ -109,7 +109,9 @@ int listen_on(int ip_address, int port, int* port_out):
 	if (err < 0):
 		return err
 	sockaddr_in addr
-	socket_getsockname_ipv4(fd, &addr)
+	err = socket_getsockname_ipv4(fd, &addr)
+	if (err < 0):
+		return err
 	*port_out = net_htons(addr.port)
 	socket_set_nonblocking(fd)
 	return fd

@@ -1,12 +1,11 @@
 # wbuild: binary=unused_result_sweep
-# wbuild: target=unused_result_compiler_check tag=tests dep=wv2 dep=unused_result_sweep data=tools/unused_result_baseline.txt
-# wbuild: step="bin/unused_result_sweep --baseline=tools/unused_result_baseline.txt w.w"
-# wbuild: target=unused_result_sweep_check dep=wv2 dep=unused_result_sweep data=tools/unused_result_baseline.txt
-# wbuild: step="git ls-files *.w" stdout_file="bin/unused_result_sweep_files.txt"
-# wbuild: step="bin/unused_result_sweep --closure-root=w.w --files-from=bin/unused_result_sweep_files.txt --baseline=tools/unused_result_baseline.txt" timeout=7200000
 /*
-unused_result_sweep: count the 'unused-result' findings of a set of W
-files (docs/projects/unused_result.md, "The sweep").
+unused_result_sweep: count the findings of one rule over a set of W
+files (docs/projects/unused_result.md, "The sweep"). 'unused-result' is
+an always-on warning, so every compile reports it; this tool is for the
+tree-wide question, asked by hand: after marking functions '@must_use',
+which calls in the whole tree now drop a result, including in files no
+test compiles.
 
 	bin/unused_result_sweep [options] file.w...
 	--files-from=list      also take the file names in list, one per line
@@ -14,20 +13,25 @@ files (docs/projects/unused_result.md, "The sweep").
 	                       its import closure: a compiler-internal file is
 	                       checked by compiling w.w in its place, so naming
 	                       each of them costs one compile of the compiler
-	--baseline=file        fail when a file has more findings than the
-	                       baseline allows ('<path> <count>' lines, '#'
-	                       comments; a file not listed is allowed none)
+	--rule=name            count the findings of another bracketed rule
+	                       (default unused-result). An opt-in lint rule
+	                       ('unused-value', 'unused-local', ...) is run
+	                       with 'check --lint-closure', so that it covers
+	                       the imports too
 	--compiler=path        the compiler to run (default bin/wv2)
 
-Each file is checked as a root with 'check --lint-closure --json
---quiet', so a library file is covered through every program that
-imports it, including a file that does not compile on its own. A
-finding is counted once however many roots reach it. A root that fails
-to compile still contributes the findings printed before its error;
-the report says how many roots failed.
+Each file is checked as a root with 'check --json --quiet', so a
+library file is covered through every program that imports it,
+including a file that does not compile on its own. A finding is counted
+once however many roots reach it. A root that fails to compile still
+contributes the findings printed before its error; the report says how
+many roots failed.
 
-The report: findings by directory, the most frequent callees, then one
-line per finding. Exit status 1 when the baseline is exceeded.
+The report: findings by directory, the most frequent subjects (for
+unused-result the callee), one line per finding, then the roots that
+did not compile on their own. The exit status
+is 0 whatever the count: the rule itself is the ratchet now, in every
+compile.
 */
 import lib.lib
 import lib.file
@@ -40,8 +44,10 @@ import lib.str
 list[char*] sweep_files
 set[char*] sweep_skip
 char* sweep_compiler
-char* sweep_baseline
 char* sweep_closure_root
+# The rule counted, and its "[rule]" message suffix
+char* sweep_rule
+char* sweep_rule_tag
 char* sweep_cwd
 
 # One entry per distinct finding, keyed "<file>:<line>:<column>"
@@ -50,7 +56,7 @@ list[char*] sweep_hit_files
 list[char*] sweep_hit_lines
 list[char*] sweep_hit_callees
 int sweep_roots
-int sweep_failed_roots
+list[char*] sweep_failed_roots
 
 
 void sweep_say(char* a, char* b):
@@ -100,16 +106,23 @@ char* sweep_relative(char* path):
 	return path
 
 
-# One NDJSON record of the compiler: remember an unused-result finding.
+# One NDJSON record of the compiler: remember a finding of the rule.
 void sweep_record(char* line):
-	if contains(line, c"[unused-result]") == 0: return
+	if contains(line, sweep_rule_tag) == 0: return
 	char* file = sweep_between(line, c"\"file\": \"", c"\"")
 	char* number = sweep_between(line, c"\"line\": ", c",")
 	char* column = sweep_between(line, c"\"column\": ", c",")
 	if (file == 0) || (number == 0) || (column == 0):
 		return
+	# The subject: the callee of a discarded call, else the first quoted
+	# name of the message
 	char* callee = sweep_between(line, c"\"message\": \"result of '", c"'")
-	if callee == 0: callee = strclone(c"(call through a pointer)")
+	if (callee == 0) && (strcmp(sweep_rule, c"unused-result") == 0):
+		callee = strclone(c"(call through a pointer)")
+	if callee == 0:
+		char* message = sweep_between(line, c"\"message\": \"", c"\", \"token\"")
+		if message != 0: callee = sweep_between(message, c"'", c"'")
+	if callee == 0: callee = strclone(c"-")
 	string_builder* key = string_new()
 	string_append(key, sweep_relative(file))
 	string_append(key, c":")
@@ -125,20 +138,23 @@ void sweep_record(char* line):
 
 
 void sweep_root(char* path):
-	char** argv = strv_new(6)
+	# The always-on rule needs no flag; an opt-in one is run over the
+	# whole import closure
+	int closure = strcmp(sweep_rule, c"unused-result") != 0
+	char** argv = strv_new(5 + closure)
 	strv_set(argv, 0, sweep_compiler)
 	strv_set(argv, 1, c"check")
-	strv_set(argv, 2, c"--lint-closure")
-	strv_set(argv, 3, c"--json")
-	strv_set(argv, 4, c"--quiet")
-	strv_set(argv, 5, path)
+	strv_set(argv, 2, c"--json")
+	strv_set(argv, 3, c"--quiet")
+	if closure: strv_set(argv, 4, c"--lint-closure")
+	strv_set(argv, 4 + closure, path)
 	process_result* result = process_run(sweep_compiler, argv, 0, 0, 600000)
 	free(cast(char*, argv))
 	sweep_roots = sweep_roots + 1
 	if result == 0:
-		sweep_failed_roots = sweep_failed_roots + 1
+		sweep_failed_roots.push(path)
 		return
-	if result.status != 0: sweep_failed_roots = sweep_failed_roots + 1
+	if result.status != 0: sweep_failed_roots.push(path)
 	for char* line in sweep_lines(result.stdout_text):
 		sweep_record(line)
 		free(line)
@@ -193,44 +209,6 @@ void sweep_print_counts(list[char*] names, int limit):
 		printed = printed + 1
 
 
-# Compare each file's count with the baseline's; returns the number of
-# files over their allowance.
-int sweep_check_baseline():
-	char* text = file_read_text(sweep_baseline)
-	if text == 0:
-		sweep_say(c"unused_result_sweep: cannot read ", sweep_baseline)
-		exit(2)
-	map[char*, int] allowed = new map[char*, int]
-	for char* line in sweep_lines(text):
-		if line[0] != '#':
-			int space = index_of(line, c" ")
-			if space > 0:
-				line[space] = 0
-				allowed[line] = atoi(line + space + 1)
-	map[char*, int] found = new map[char*, int]
-	list[char*] order = new list[char*]
-	for char* file in sweep_hit_files:
-		if (file in found) == 0:
-			found[file] = 0
-			order.push(file)
-		found[file] = found[file] + 1
-	int over = 0
-	for char* file in order:
-		int limit = 0
-		if file in allowed: limit = allowed[file]
-		if found[file] > limit:
-			string_builder* row = string_new()
-			string_append(row, file)
-			string_append(row, c": ")
-			string_append_int(row, found[file])
-			string_append(row, c" finding(s), the baseline allows ")
-			string_append_int(row, limit)
-			sweep_say(c"unused_result_sweep: ", row.data)
-			string_free(row)
-			over = over + 1
-	return over
-
-
 int main(int argc, int argv):
 	sweep_files = new list[char*]
 	sweep_skip = new set[char*]
@@ -238,7 +216,9 @@ int main(int argc, int argv):
 	sweep_hit_files = new list[char*]
 	sweep_hit_lines = new list[char*]
 	sweep_hit_callees = new list[char*]
+	sweep_failed_roots = new list[char*]
 	sweep_compiler = c"bin/wv2"
+	sweep_rule = c"unused-result"
 	sweep_cwd = cast(char*, malloc(4096))
 	sweep_cwd[0] = 0
 	_ := getcwd(sweep_cwd, 4096)
@@ -252,7 +232,7 @@ int main(int argc, int argv):
 				return 2
 			for char* line in sweep_lines(text): sweep_files.push(line)
 		else if starts_with(arg, c"--closure-root="): sweep_closure_root = arg + 15
-		else if starts_with(arg, c"--baseline="): sweep_baseline = arg + 11
+		else if starts_with(arg, c"--rule="): sweep_rule = arg + 7
 		else if starts_with(arg, c"--compiler="): sweep_compiler = arg + 11
 		else if starts_with(arg, c"--"):
 			sweep_say(c"unused_result_sweep: unknown option ", arg)
@@ -260,8 +240,9 @@ int main(int argc, int argv):
 		else: sweep_files.push(arg)
 	if (sweep_files.length == 0) && (sweep_closure_root == 0):
 		sweep_say(c"usage: unused_result_sweep [--files-from=list] [--closure-root=root.w]", c"")
-		sweep_say(c"       [--baseline=file] [--compiler=path] file.w...", c"")
+		sweep_say(c"       [--rule=name] [--compiler=path] file.w...", c"")
 		return 2
+	sweep_rule_tag = strjoin(strjoin(c"[", sweep_rule), c"]")
 	if sweep_closure_root != 0:
 		sweep_skip_closure(sweep_closure_root)
 		sweep_root(sweep_closure_root)
@@ -271,10 +252,12 @@ int main(int argc, int argv):
 
 	string_builder* head = string_new()
 	string_append_int(head, sweep_hit_files.length)
-	string_append(head, c" unused-result finding(s) from ")
+	string_append(head, c" ")
+	string_append(head, sweep_rule)
+	string_append(head, c" finding(s) from ")
 	string_append_int(head, sweep_roots)
 	string_append(head, c" root(s), ")
-	string_append_int(head, sweep_failed_roots)
+	string_append_int(head, sweep_failed_roots.length)
 	string_append(head, c" of which did not compile on their own")
 	sweep_say(c"unused_result_sweep: ", head.data)
 	string_free(head)
@@ -283,7 +266,7 @@ int main(int argc, int argv):
 		for char* file in sweep_hit_files: directories.push(sweep_directory(file))
 		sweep_say(c"by directory:", c"")
 		sweep_print_counts(directories, 1000)
-		sweep_say(c"most frequent callees:", c"")
+		sweep_say(c"most frequent:", c"")
 		sweep_print_counts(sweep_hit_callees, 20)
 		sweep_say(c"findings:", c"")
 		for i in range(sweep_hit_files.length):
@@ -295,6 +278,9 @@ int main(int argc, int argv):
 			string_append(row, c"  ")
 			sweep_say(row.data, sweep_hit_callees[i])
 			string_free(row)
-	if sweep_baseline != 0:
-		if sweep_check_baseline() > 0: return 1
+	# A file listed here was covered only up to its first error, and
+	# through whichever checked roots import it
+	if sweep_failed_roots.length > 0:
+		sweep_say(c"did not compile on their own:", c"")
+		for char* failed in sweep_failed_roots: sweep_say(c"  ", sweep_relative(failed))
 	return 0

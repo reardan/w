@@ -1285,6 +1285,7 @@ int repl_compile_entry(char* path):
 		safe_session_token = 0
 		repl_recovery = 0
 		repl_call_site_hook = 0
+		lint_interactive_function = 0
 		# A failure in the checked-session transcript names its line there;
 		# say which entry line that replays.
 		safe_session_explain(filename, line_number + 1)
@@ -1329,6 +1330,10 @@ int repl_compile_entry(char* path):
 
 	int entry_symbol = sym_declare_global(name, 1, 2)
 	sym_define_global(entry_symbol)
+	# The entry's own statements are typed at a prompt: a call there is
+	# run for its echo or its effect, so the always-on unused-result
+	# warning leaves them alone. A function the entry defines is checked.
+	lint_interactive_function = entry_symbol + 1
 	int entry_start = codepos
 	# arm64: blr leaves the return address in x30; push it into the
 	# return-address slot ret() pops (x86's call pushes it itself)
@@ -1378,6 +1383,7 @@ int repl_compile_entry(char* path):
 	if (safe_check_requested()): repl_safe_check_entry(repl_saved.retained.nodes)
 	repl_recovery = 0
 	repl_call_site_hook = 0
+	lint_interactive_function = 0
 	repl_jit_commit()
 
 	int address = sym_address(name)

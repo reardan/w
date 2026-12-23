@@ -115,6 +115,7 @@ int dns_names_equal_ci(char* a, char* b):
 # Strict dotted-quad parser: exactly four decimal octets 0..255
 # separated by dots, no leading zeros (avoids octal ambiguity), and
 # nothing else. Returns 1 with the host-order address in *out_ip, or 0.
+@must_use("0 means the text did not parse and the output was not filled")
 int dns_parse_ipv4_literal(char* text, int* out_ip):
 	if (text == 0): return 0
 	int value = 0
@@ -501,12 +502,14 @@ int dns_parse_response_rdata(char* msg, int msg_len, int query_id, char* hostnam
 # AAAA form of dns_parse_response_ttl: out16 gets the 16 network-order
 # address bytes. Returns dns_result_ok, _nodata, _nxdomain, _truncated
 # or _error.
+@must_use("the status is the only sign that the response was rejected")
 int dns_parse_response_aaaa(char* msg, int msg_len, int query_id, char* hostname, char* out16, int* out_ttl):
 	return dns_parse_response_rdata(msg, msg_len, query_id, hostname, dns_type_aaaa, out16, out_ttl)
 
 
 # Compatibility parser: callers that only need an address keep the original
 # result codes. The TTL variant additionally distinguishes validated NXDOMAIN.
+@must_use("the status is the only sign that the response was rejected")
 int dns_parse_response(char* msg, int msg_len, int query_id, char* hostname, int* out_ip):
 	int ttl = 0
 	int result = dns_parse_response_ttl(msg, msg_len, query_id, hostname, out_ip, &ttl)
@@ -1005,6 +1008,7 @@ const int dns_max_addresses = 16
 
 # IPv6 literal, bare ("::1") or bracketed as in URLs ("[::1]"); zone ids
 # are rejected. Returns 1 with the network-order bytes in out16, or 0.
+@must_use("0 means the text did not parse and the output was not filled")
 int dns_parse_ipv6_literal(char* text, char* out16):
 	if (text == 0): return 0
 	int length = strlen(text)

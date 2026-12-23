@@ -65,6 +65,7 @@ char* unix_fds_iovec(char* data, int n):
 	return iov
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int unix_send_fds(int sock, char* data, int n, int* fds, int count):
 	int space = unix_fds_cmsg_space(count)
 	char* control = cast(char*, malloc(space))
@@ -82,6 +83,7 @@ int unix_send_fds(int sock, char* data, int n, int* fds, int count):
 	return sent
 
 
+@must_use("the count says how much was transferred; a negative value is the error")
 int unix_recv_fds(int sock, char* buf, int cap, int* fds_out, int max, int* count_out):
 	*count_out = 0
 	int space = unix_fds_cmsg_space(max)

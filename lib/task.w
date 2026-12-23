@@ -476,6 +476,7 @@ int task_io_check():
 	return task_park_check(task_current())
 
 
+@must_use("the result is the only pointer to the allocation")
 task_scheduler* task_scheduler_new():
 	io_check_hook = task_io_check
 	io_wait_hook = task_io_wait

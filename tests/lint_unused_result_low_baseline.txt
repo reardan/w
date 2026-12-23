@@ -1,3 +1,0 @@
-# A baseline that allows nothing (lint_unused_result_test): the sweep
-# fails on tests/lint_unused_result_closure_part.w.
-tests/lint_unused_result_clean_fixture.w 0

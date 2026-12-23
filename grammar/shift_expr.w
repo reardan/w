@@ -38,3 +38,4 @@ int shift_expr():
 
 		else:
 			return type
+		lint_note_operator()

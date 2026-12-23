@@ -37,6 +37,7 @@ int bitset_mask32(): # overflow: wrap (2^32 - 1 wraps to -1 in a 32-bit word)
 
 
 @no_io
+@must_use("the result is the only pointer to the allocation")
 bitset* bitset_new(int size):
 	requires size >= 0
 	ensures result.size == size

@@ -537,6 +537,7 @@ int lsm_fail(lsm* l):
 # fsync the data wal: every lsm_put/lsm_delete/lsm_apply_batch that
 # returned 1 before this call survives a machine crash once it returns
 # 1. A failure marks the tree failed.
+@must_use("0 is the only sign of the I/O failure")
 int lsm_sync(lsm* l):
 	if (l.failed): return 0
 	if (wal_sync(l.log) == 0): return lsm_fail(l)
@@ -551,6 +552,7 @@ int lsm_sync(lsm* l):
 # then durably resets the data wal and clears the memtable (in that
 # order; see the header's crash-window notes). Empty memtable is a
 # no-op returning 1. Returns 0 on any I/O failure.
+@must_use("0 is the only sign of the I/O failure")
 int lsm_flush(lsm* l):
 	if (l.failed): return 0
 	int count = memtable_count(l.mem)
@@ -608,6 +610,7 @@ int lsm_log_record(lsm* l, char* rec, int len):
 # Durable insert/overwrite: wal first, then memtable, then the
 # auto-flush check. Returns 1, or 0 on a wal/flush I/O failure (on a
 # wal failure nothing was mutated).
+@must_use("0 is the only sign of the I/O failure")
 int lsm_put(lsm* l, char* key, char* value, int value_len):
 	if (value_len < 0 || l.failed): return 0
 	int key_len = strlen(key)
@@ -633,6 +636,7 @@ int lsm_put(lsm* l, char* key, char* value, int value_len):
 
 # Durable delete: records a tombstone that shadows every older tier
 # until a full compaction drops it. Same wal-first shape as lsm_put.
+@must_use("0 is the only sign of the I/O failure")
 int lsm_delete(lsm* l, char* key):
 	if (l.failed): return 0
 	int key_len = strlen(key)
@@ -883,6 +887,7 @@ void lsm_merge_advance(lsm_merge* m, char* key):
 # the header). Returns 1 (no-op when there are no tables), 0 on I/O
 # failure: before the manifest switch the tree is unchanged and the
 # merged table deleted; after it, the tree serves the merged table.
+@must_use("0 is the only sign of the I/O failure")
 int lsm_compact(lsm* l):
 	if (l.failed): return 0
 	int n = l.tables.length

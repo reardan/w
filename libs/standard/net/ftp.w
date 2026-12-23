@@ -845,6 +845,7 @@ char* ftp_mdtm(ftp_client* c, char* path):
 /* Passive mode */
 
 # Port from a 229 reply "... (<d><d><d>port<d>)" (RFC 2428), or -1.
+@must_use("the value is the result; -1 means the text was malformed")
 int ftp_parse_epsv_reply(char* text):
 	int i = 0
 	while ((text[i] != 0) && (text[i] != '(')): i = i + 1
@@ -869,6 +870,7 @@ int ftp_parse_epsv_reply(char* text):
 # or -1. The advertised host is validated but deliberately discarded:
 # see the SECURITY note at the top of this file. *out_host receives it
 # (host order) for diagnostics only.
+@must_use("the value is the result; -1 means the text was malformed")
 int ftp_parse_pasv_reply(char* text, int* out_host):
 	# Skip the reply code, then find the first digit of h1.
 	int i = 0

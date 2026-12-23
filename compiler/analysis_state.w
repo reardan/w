@@ -153,3 +153,4 @@ void analysis_statement_failed():
 	flow_terminates = 1
 	lint_last_stmt_jumps = 0
 	lint_discard_line = 0
+	lint_value_line = 0

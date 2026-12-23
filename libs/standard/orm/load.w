@@ -17,11 +17,13 @@ import libs.standard.sql.values
 # Value conversions: thin wrappers over libs/standard/sql/values.w (U0.1).
 
 # Optional sign then decimal digits. Returns 1, or 0 for null/invalid text.
+@must_use("0 means the text did not parse and the output was not filled")
 int orm_parse_int(char* text, int* out):
 	return sql_parse_int(text, out)
 
 
 # SQLite stores booleans as 0/1, PostgreSQL returns t/f.
+@must_use("0 means the text did not parse and the output was not filled")
 int orm_parse_bool(char* text, int* out):
 	return sql_parse_bool(text, out)
 

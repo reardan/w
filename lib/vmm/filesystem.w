@@ -171,6 +171,7 @@ int cell_fs_kind(int fd):
 	return load_int32(&st[24]) & 61440
 
 
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int cell_fs_open(cell_filesystem* fs, int dir, char* path, int flags, int mode):
 	# Only documented ordinary-file flags; no O_TMPFILE, O_ASYNC, direct I/O.
 	int allowed = 3 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | 32768 | 65536 | 131072 | 524288 | 1048576

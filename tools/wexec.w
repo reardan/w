@@ -2071,7 +2071,9 @@ int wexec_bundle_write_file(char* path, char* data, int length):
 	if (length > 0): written = write(fd, data, length)
 	close(fd)
 	# O_TRUNC keeps an existing file's mode; set the one chosen above.
-	file_chmod(path, mode)
+	# A file left with the wrong mode (an output that should run and
+	# cannot) is a failed write, not a success.
+	if (file_chmod(path, mode) < 0): return 0
 	return written >= length
 
 

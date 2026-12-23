@@ -19,6 +19,7 @@ int fs_at_linux_syscall(int x64, int x86):
 
 # struct open_how is three u64 fields (flags, mode, resolve); on i386
 # each low word is stored and the high words stay zero.
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int fs_at_open_beneath(int dirfd, char* path, int flags, int mode):
 	char[24] how
 	for i in range(24): how[i] = 0
@@ -40,6 +41,7 @@ int fs_at_stat(int fd, file_stat* out):
 # O_PATH opens nothing, so a FIFO cannot block and a device driver never
 # sees an open until the type check passes. /proc/self/fd/N then reopens
 # that same inode for reading.
+@must_use("the descriptor is the only handle on the open file; a negative value is the error")
 int fs_at_open_regular(int dirfd, char* path, file_stat* out):
 	int handle = fs_at_open_beneath(dirfd, path, FS_AT_O_PATH, 0)
 	if (handle < 0): return handle

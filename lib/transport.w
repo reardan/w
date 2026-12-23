@@ -91,6 +91,7 @@ const int TRANSPORT_EBADF = 9
 
 # Wraps adapter functions. peer is copied; context is freed by
 # transport_free after close.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_new(void* context, transport_io_fn* rd, transport_io_fn* wr, transport_close_fn* cl, char* peer):
 	transport* t = cast(transport*, malloc(sizeof(transport)))
 	t.context = context
@@ -318,6 +319,7 @@ int transport_socket_shutdown(void* context, int direction, io_result* r):
 
 # Wraps a connected stream socket. owns_fd: transport_close closes it.
 # peer describes the remote end (copied; 0 = "unknown").
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_from_socket(int fd, char* peer, int owns_fd):
 	socket_set_nosigpipe(fd)
 	transport_socket* s = cast(transport_socket*, malloc(sizeof(transport_socket)))
@@ -363,6 +365,7 @@ char* transport_format_sockaddr_peer(sockaddr_in* addr):
 	return transport_format_tcp_peer(ip, port)
 
 
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_from_socket_owned_peer(int fd, char* peer):
 	transport* t = transport_from_socket(fd, peer, 1)
 	free(peer)
@@ -371,6 +374,7 @@ transport* transport_from_socket_owned_peer(int fd, char* peer):
 
 # TCP connect to a host-order IPv4 address within timeout_ms (-1: no
 # limit). 0 on failure, preserving the checked connect status and errno.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_tcp_connect(int ip, int port, int timeout_ms, io_result* r):
 	int fd = net_connect_timeout_checked(ip, port, timeout_ms, r)
 	if (fd < 0): return 0
@@ -379,6 +383,7 @@ transport* transport_tcp_connect(int ip, int port, int timeout_ms, io_result* r)
 
 # Accepts one connection on a listening TCP socket, waiting up to
 # timeout_ms (-1: no limit). 0 on failure with r set.
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_tcp_accept(int listen_fd, int timeout_ms, io_result* r):
 	if (timeout_ms >= 0):
 		int ready = io_poll(listen_fd, poll_in, timeout_ms)
@@ -403,6 +408,7 @@ char* transport_format_unix_peer(char* path):
 
 # Connects to a Unix stream socket at path. 0 on failure with r set (the
 # errno is preserved: ENOENT, ECONNREFUSED, ...).
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_unix_connect(char* path, io_result* r):
 	int fd = socket_connect_unix_path(path)
 	if (fd < 0):
@@ -414,6 +420,7 @@ transport* transport_unix_connect(char* path, io_result* r):
 
 # Accepts one connection on a listening Unix socket bound at path (used
 # only for the peer description: Unix clients are normally unnamed).
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 transport* transport_unix_accept(int listen_fd, char* path, int timeout_ms, io_result* r):
 	if (timeout_ms >= 0):
 		int ready = io_poll(listen_fd, poll_in, timeout_ms)

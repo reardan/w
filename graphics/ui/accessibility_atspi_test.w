@@ -100,7 +100,7 @@ void atspi_test_registry(atspi_test_client* c, dbus_message* m):
 	dbus_put_string(out, c"Id")
 	dbus_put_sig(out, c"i")
 	dbus_put_i32(out, 7)
-	dbus_call(c.conn, m.sender, c"/org/a11y/atspi/accessible/root", c"org.freedesktop.DBus.Properties", c"Set", c"ssv")
+	asserts(c"Properties.Set sent", dbus_call(c.conn, m.sender, c"/org/a11y/atspi/accessible/root", c"org.freedesktop.DBus.Properties", c"Set", c"ssv") != 0)
 
 
 # Pump the bridge and the client until the reply to serial arrives.

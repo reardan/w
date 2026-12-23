@@ -77,7 +77,8 @@ void test_lsm_crashes():
 		assert1(lsm_put(l, c"key", c"value", 5))
 		assert1(lsm_sync(l))
 		fake_fs_fail_nth(fs, FAKE_FS_OP_ANY, cut, FAKE_FS_EIO)
-		lsm_flush(l)
+		# The injected fault may fail the flush or not; recovery is the test
+		_ := lsm_flush(l)
 		lsm_close(l)
 		# Clear an unused cut rule before recovery.
 		for i in range(fs.rules.length): free(fs.rules[i])

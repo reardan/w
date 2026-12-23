@@ -327,7 +327,7 @@ void test_ws_client_validates_handshake_response():
 	asserts(c"bind", socket_bind_ipv4(listener, ip4_from_string(c"127.0.0.1"), 0) >= 0)
 	asserts(c"listen", socket_listen(listener, 8) >= 0)
 	sockaddr_in bound
-	socket_getsockname_ipv4(listener, &bound)
+	asserts(c"getsockname", socket_getsockname_ipv4(listener, &bound) >= 0)
 	int port = net_htons(bound.port)
 	int pid = fork()
 	asserts(c"fork", pid >= 0)

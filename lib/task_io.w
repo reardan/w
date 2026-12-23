@@ -35,6 +35,7 @@ int task_io_interrupted():
 
 # Read up to len bytes. Returns bytes read, 0 on EOF, or a negative
 # errno; suspends while the descriptor has nothing to deliver.
+@must_use("the count says how much was transferred; a negative value is the error")
 int task_read(int fd, char* buf, int len):
 	while (1):
 		int n = read(fd, buf, len)
@@ -70,6 +71,7 @@ int task_read_exact_result(int fd, char* buf, int n, io_result* r):
 
 # Read exactly n bytes unless EOF or an error cuts the stream short.
 # Returns the number of bytes read (n on success) or a negative errno.
+@must_use("the count says how much was transferred; a negative value is the error")
 int task_read_exact(int fd, char* buf, int n):
 	io_result r
 	int status = task_read_exact_result(fd, buf, n, &r)
@@ -112,6 +114,7 @@ int task_write_all_result(int fd, char* buf, int len, io_result* r):
 # Write all len bytes, suspending whenever the descriptor's buffer is
 # full. Returns len, or a negative errno (-EIO for zero progress); use
 # task_write_all_result to learn how much was written before a failure.
+@must_use("the count says how much was transferred; a negative value is the error")
 int task_write_all(int fd, char* buf, int len):
 	io_result r
 	if (task_write_all_result(fd, buf, len, &r) == IO_OK): return len
@@ -122,6 +125,7 @@ int task_write_all(int fd, char* buf, int len):
 # Accept one connection, suspending until a peer arrives. The returned
 # descriptor is already non-blocking. listen_fd itself must be
 # non-blocking too.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int task_accept(int listen_fd):
 	while (1):
 		int fd = socket_accept_connection(listen_fd)
@@ -135,6 +139,7 @@ int task_accept(int listen_fd):
 
 
 # task_accept that also reports the peer address through peer.
+@must_use("the descriptor is the only handle on the socket; a negative value is the error")
 int task_accept_from(int listen_fd, sockaddr_in* peer):
 	while (1):
 		int fd = socket_accept_connection_from(listen_fd, peer)
@@ -149,6 +154,7 @@ int task_accept_from(int listen_fd, sockaddr_in* peer):
 
 # Connect fd (made non-blocking here) to ip:port, suspending during
 # connection establishment. Returns 0 or a negative errno.
+@must_use("a negative value is the only sign that it failed")
 int task_connect_ipv4(int fd, int ip_address, int port):
 	int err = socket_set_nonblocking(fd)
 	if (err < 0):

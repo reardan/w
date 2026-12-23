@@ -372,6 +372,7 @@ void executor_drop_locked(executor* ex, executor_job* j, int status):
 # waiting beyond those (>= 0) and max_bytes of admitted job cost
 # (>= 0). name labels diagnostics and is not owned. One worker starts
 # now; returns 0 if even that thread cannot be created.
+@must_use("the result is the only pointer to the allocation")
 executor* executor_new(char* name, int max_workers, int max_queued, int max_bytes):
 	# Current-task accessors become per-thread before any worker exists,
 	# so task_in_task() is false on worker threads.
@@ -478,6 +479,7 @@ int executor_await_admission_locked(executor* ex, executor_job* j, int timeout_m
 # executor_detach; otherwise *out is 0 and func will never run:
 # EXEC_OVERLOADED, EXEC_CLOSED, EXEC_TOO_LARGE, IO_TIMED_OUT or
 # IO_CANCELLED.
+@must_use("the status says whether the job was admitted")
 int executor_submit(executor* ex, executor_fn* func, void* arg, int cost, int timeout_ms, executor_job** out):
 	*out = 0
 	if (cost < 0): cost = 0
@@ -607,6 +609,7 @@ int executor_run(executor* ex, executor_fn* func, void* arg, int cost, int timeo
 
 
 # Fire and forget: submit and detach. Returns the submit status.
+@must_use("the status says whether the job was admitted")
 int executor_post(executor* ex, executor_fn* func, void* arg, int cost, int timeout_ms):
 	executor_job* j = 0
 	int status = executor_submit(ex, func, arg, cost, timeout_ms, &j)

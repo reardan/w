@@ -286,6 +286,7 @@ int wclock_virtual_read(void* self, int which, wtime* out):
 
 # Monotonic time starts at 0; wall time at wall_sec seconds after the
 # epoch.
+@must_use("the result is the only pointer to the allocation")
 wclock* wclock_virtual_new(int wall_sec):
 	wclock* c = wclock_alloc(wclock_virtual_read, 0)
 	c.self = cast(void*, c)

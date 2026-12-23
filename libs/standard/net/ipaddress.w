@@ -126,6 +126,7 @@ int ip__is_digit(int c):
 
 
 # Dotted IPv4 in text[start, end), strict like Python 3.9.5+.
+@must_use("0 means the text did not parse and the output was not filled")
 int ipv4_parse_range(char* text, int start, int end, ip_address* out):
 	if (text == 0 || start >= end): return 0
 	int i = start
@@ -156,6 +157,7 @@ int ipv4_parse_range(char* text, int start, int end, ip_address* out):
 
 # IPv6 in text[start, end): eight 16-bit groups, one optional "::", and
 # an optional dotted IPv4 tail. No zone ids or IPvFuture syntax.
+@must_use("0 means the text did not parse and the output was not filled")
 int ipv6_parse_range(char* text, int start, int end, ip_address* out):
 	if (text == 0 || start >= end || end - start > 45): return 0
 	int[8] words

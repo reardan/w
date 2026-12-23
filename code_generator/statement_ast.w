@@ -63,6 +63,7 @@ void emit_statement_ast_expression(statement_ast* node):
 	# A guard's condition is in discard position (grammar/cond_branch.w)
 	if ((node.kind == ast_stmt_guard) && cond_branch_on()): ast_cond_discard = 1
 	int discard_start = codepos
+	expression_is_assignment = 0
 	node.expression_type = emit_prepared_expression_ast(node.expression_tree, node.expression_root)
 	if (node.kind == ast_stmt_expression): lint_unused_result_check(discard_start, node.line, node.column)
 	statement_ast_discarded_read(node, node.expression_tree, node.expression_root)
@@ -129,6 +130,7 @@ void emit_statement_ast_walk(retained_statement_walk* walk, int phase):
 	if (phase == ast_walk_simple): emit_simple_statement_ast(node)
 	else if (phase == ast_walk_expression):
 		int discard_start = codepos
+		expression_is_assignment = 0
 		int root = retained_walk_lower_expression(walk)
 		node.expression_tree = walk.tree
 		expression_lhs_readonly = walk.tree.readonly

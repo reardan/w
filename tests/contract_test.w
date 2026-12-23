@@ -510,7 +510,8 @@ wresult[int]* broken_digits(int a):
 
 
 void fail_ensures_propagated():
-	broken_digits('x')
+	# called for its trap: the postcondition fails before a result exists
+	_ := broken_digits('x')
 
 
 void fail_requires_brace():

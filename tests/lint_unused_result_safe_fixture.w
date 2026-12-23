@@ -1,5 +1,5 @@
 # 'unused-result' under --safe (docs/projects/unused_result.md): a
-# dropped owner is the checker's error, and the lint rule does not
+# dropped owner is the checker's error, and the warning does not
 # report the same statement a second time. The plain result on the
 # line before it is still the rule's.
 import lib.lib

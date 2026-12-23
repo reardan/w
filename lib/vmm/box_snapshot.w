@@ -56,6 +56,7 @@ box_snapshot* box_snapshot_create(vm_box_session* session, int timeout_ms):
 	return snapshot
 
 
+@must_use("the handle is the only way to use or free it; 0 means it failed")
 vm_box_session* box_snapshot_open(box_snapshot* snapshot, int timeout_ms, char* directory, int memory_fd, int shared, int paused):
 	if (snapshot == 0): return 0
 	string_builder* path = string_new()

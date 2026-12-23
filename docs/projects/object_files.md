@@ -326,7 +326,7 @@ int driver_init_alias();           # a second global name, also usable from W
 | `@weak` | `STB_WEAK` binding: on a definition (a function or global symbol that would otherwise be local becomes weak too; for a function that is not exported, that symbol is its W-convention entry) or on an `extern` (an undefined weak reference). |
 | `@alias("target")` | On a function prototype or a global without initializer: a second name for `target`'s definition. W code may use either name; the object gets a global symbol at the target's (an exported target's adapter). The target may be defined before or after the alias. |
 | `@used` | Accepted for C translators. W never drops an unreferenced function or global, so it changes nothing. |
-| `@must_use`, `@must_use("why")` | Not an object-file attribute: it marks a function, prototype, `extern` function or generic function whose result a caller may not silently drop, for the `unused-result` lint rule ([unused_result.md](unused_result.md)). It emits nothing and works in every output. |
+| `@must_use`, `@must_use("why")` | Not an object-file attribute: it marks a function, prototype, `extern` function or generic function whose result a caller may not silently drop, for the always-on `unused-result` warning ([unused_result.md](unused_result.md)). It emits nothing and works in every output. |
 
 Section flags follow gcc's rules for what a section holds: functions
 give `AX`; data gives `WA`, `A` when the name contains `.rodata`, and

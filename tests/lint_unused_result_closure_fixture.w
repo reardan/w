@@ -1,5 +1,6 @@
-# --lint-closure: the lint rules run in every file the named file
-# imports too (lint_unused_result_test).
+# The always-on 'unused-result' warning fires in an imported file, and
+# --lint-closure runs the opt-in semantic rules there too
+# (lint_unused_result_test).
 import tests.lint_unused_result_closure_part
 
 

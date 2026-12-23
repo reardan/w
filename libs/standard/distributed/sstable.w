@@ -158,6 +158,7 @@ void sstable_writer_abort(sstable_writer* w):
 # file, fsyncs it and its parent directory (header), and frees the
 # writer (on failure too — the writer is consumed either way). Returns
 # 1 once the table is durable, 0 on an I/O failure.
+@must_use("0 is the only sign of the I/O failure")
 int sstable_writer_finish(sstable_writer* w):
 	int count = w.keys.length
 	bloom_filter* b = bloom_new(sstable_bloom_bits(count), sstable_bloom_probes)

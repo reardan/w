@@ -1,5 +1,5 @@
-# The 'unused-result' lint rule (docs/projects/unused_result.md): every
-# statement of reported() discards a result the rule reports. The
+# The always-on 'unused-result' warning (docs/projects/unused_result.md):
+# every statement of reported() discards a result the rule reports. The
 # expected messages, and the comparison of the two front ends, are in
 # lint_unused_result_fixture.w.wbuild; the shapes that stay quiet are in
 # lint_unused_result_clean_fixture.w.
