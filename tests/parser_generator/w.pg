@@ -265,13 +265,15 @@ rule function_decl = type_ref name_token generic_opt LPAREN param_list RPAREN ou
 # Contextual `where`; IDENT deliberately leaves ordinary names unchanged.
 rule outlives_opt = IDENT name_token GT name_token outlives_tail* |
 rule outlives_tail = COMMA name_token GT name_token
-# Operator overloading v1 (docs/projects/operator_overloading.md): the
-# compiler only accepts the arith_op spellings; EQ_EQ is parse-only so
-# the rejected-spelling fixture (tests/operator_token_error_fixture.w)
-# still parses under the repo-wide sweep (PG is syntax-only and
-# permissive, like case_stmt).
+# Operator overloading (docs/projects/operator_overloading.md): the
+# compiler accepts the arith_op spellings plus '<' and '==', the two
+# definable comparisons. The four derived ones are parse-only so the
+# rejected-spelling fixtures (tests/operator_token_error_fixture.w,
+# tests/operator_compare_derived_error_fixture.w) still parse under
+# the repo-wide sweep (PG is syntax-only and permissive, like
+# case_stmt).
 rule operator_def = type_ref KW_OPERATOR operator_token LPAREN param_list RPAREN function_body
-rule operator_token = arith_op | EQ_EQ
+rule operator_token = arith_op | EQ_EQ | LT | GT | LT_EQ | GT_EQ | BANG_EQ | AMP
 rule arith_op = PLUS | MINUS | STAR | SLASH | PERCENT
 rule global_decl = type_ref name_token decl_suffix global_suffix
 rule global_suffix = ASSIGN brace_data | ASSIGN expression | SEMI | 

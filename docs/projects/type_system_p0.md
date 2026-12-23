@@ -207,8 +207,8 @@ invalid expression cannot execute.
 |---|---|
 | a literal out of a 1- or 2-byte integer type's signed *and* unsigned range (`char c = 300`, `uint8 b = 256`, `int16 s = 70000`) in an initialization, assignment, argument or return | `... narrows constant 300 to 'char' (stored as 44); use cast() if the truncation is intended` |
 | an integer stored into an enum (`color c = 5`, `c = some_int`, an int argument for an enum parameter) | `... converts '5' to enum 'color' implicitly; use cast(color, ...)` |
-| `==`/`!=` with a struct-value operand | `'==' and '!=' on struct values compare their addresses, not their fields; ...` |
-| `<`/`<=`/`>`/`>=` with a struct-value operand (`W0440`, rust_gap_plan W0.5) | `'<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; ...` |
+| `==`/`!=` with a struct-value operand and no `operator==` for the operand types (rust_gap_plan B5 made the operator definable) | `'==' on struct values needs 'bool operator==(point a, point b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses` |
+| `<`/`<=`/`>`/`>=` with a struct-value operand and no `operator<` (`W0440`, rust_gap_plan W0.5 and B5) | `'>' on struct values needs 'bool operator<(point a, point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses` |
 | a non-void function whose body can complete normally | `function 'f' can reach the end of its body without returning a value` |
 | a `case` value equal to an earlier literal or enum constant of the same switch | `duplicate case value 2 in switch; only the first matching case runs` |
 | `return <value>` in a void function (`return f()` of a void call is fine) | `return with a value in a void function` |

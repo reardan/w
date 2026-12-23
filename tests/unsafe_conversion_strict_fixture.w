@@ -9,7 +9,7 @@
 # expect_stderr: error: return with a value in a void function
 # expect_stderr: error: initialization narrows constant 300 to 'char' (stored as 44)
 # expect_stderr: error: initialization converts '5' to enum 'color' implicitly
-# expect_stderr: error: '==' and '!=' on struct values compare their addresses
+# expect_stderr: error: '==' on struct values needs 'bool operator==(point a, point b)'
 # expect_stderr: error: duplicate case value 1 in switch
 # expect_stderr: error: function 'two' expects 2 arguments, got 1
 # expect_stderr: error: initialization type mismatch: expected 'char*', got 'int'

@@ -14,7 +14,7 @@
 # expect_stderr: error: initialization converts '5' to enum 'color' implicitly; use cast(color, ...)
 # expect_stderr: error: assignment converts 'int' to enum 'color' implicitly; use cast(color, ...)
 # expect_stderr: error: function 'take_color' argument 1 converts '1' to enum 'color' implicitly; use cast(color, ...)
-# expect_stderr: error: '==' and '!=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses
+# expect_stderr: error: '==' on struct values needs 'bool operator==(point a, point b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses
 # expect_stderr: error: function 'falls_off' can reach the end of its body without returning a value
 # expect_stderr: error: function 'if_without_else' can reach the end of its body without returning a value
 # expect_stderr: error: function 'loop_with_break' can reach the end of its body without returning a value

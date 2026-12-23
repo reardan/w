@@ -9,27 +9,32 @@
 # Pointers to structs are not struct values: the comparisons in
 # by_address stay legal, and the reject needles are their lines.
 # expect_fail
-# expect_stderr: error: '<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses
-# expect_stderr: struct_compare_error_fixture.w:69:7
-# expect_stderr:    | 	     ^
-# expect_stderr: struct_compare_error_fixture.w:70:7
-# expect_stderr:    | 	     ^^
-# expect_stderr: struct_compare_error_fixture.w:71:9
-# expect_stderr: struct_compare_error_fixture.w:71:20
-# expect_stderr: struct_compare_error_fixture.w:72:7
-# expect_stderr: struct_compare_error_fixture.w:73:21
+# expect_stderr: error: '>' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '<=' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '<' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '>=' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '<' on struct values needs 'bool operator<(compare_point a, int b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '<' on struct values needs 'bool operator<(compare_word a, compare_word b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
 # expect_stderr: struct_compare_error_fixture.w:74:7
-# expect_stderr: error: '<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses
-# expect_stderr: struct_compare_error_fixture.w:51:7
+# expect_stderr:    | 	     ^
+# expect_stderr: struct_compare_error_fixture.w:75:7
+# expect_stderr:    | 	     ^^
+# expect_stderr: struct_compare_error_fixture.w:76:9
+# expect_stderr: struct_compare_error_fixture.w:76:20
+# expect_stderr: struct_compare_error_fixture.w:77:7
+# expect_stderr: struct_compare_error_fixture.w:78:21
+# expect_stderr: struct_compare_error_fixture.w:79:7
+# expect_stderr: error: '>' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: struct_compare_error_fixture.w:56:7
 # expect_stderr:    = note:
-# expect_stderr: struct_compare_error_fixture.w:76:49: in instantiation 'compare_largest[compare_point]', first requested here
-# expect_stderr: error: '<', '<=', '>' and '>=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses
-# expect_stderr: struct_compare_error_fixture.w:82:7
-# expect_stderr: struct_compare_error_fixture.w:87:46: in instantiation 'compare_first_less[compare_point, int]', first requested here
-# reject_stderr: struct_compare_error_fixture.w:56:
-# reject_stderr: struct_compare_error_fixture.w:57:
-# reject_stderr: struct_compare_error_fixture.w:58:
-# reject_stderr: struct_compare_error_fixture.w:75:
+# expect_stderr: struct_compare_error_fixture.w:81:49: in instantiation 'compare_largest[compare_point]', first requested here
+# expect_stderr: error: '<' on struct values needs 'bool operator<(compare_point a, compare_point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses
+# expect_stderr: struct_compare_error_fixture.w:87:7
+# expect_stderr: struct_compare_error_fixture.w:92:46: in instantiation 'compare_first_less[compare_point, int]', first requested here
+# reject_stderr: struct_compare_error_fixture.w:61:
+# reject_stderr: struct_compare_error_fixture.w:62:
+# reject_stderr: struct_compare_error_fixture.w:63:
+# reject_stderr: struct_compare_error_fixture.w:80:
 # reject_stderr: in instantiation 'compare_largest[int]'
 import lib.lib
 

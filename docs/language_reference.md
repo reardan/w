@@ -172,7 +172,7 @@ inside a function body is computed at runtime and is not checked.
 | Enum | `enum color:` then `red`, `green = 4`, `blue` | Enumerator names are **global** (`red`, not `color.red`) and number upward from the previous value (`blue == 5`). `enum_name(e)` returns the name. |
 | Sum type | `enum shape:` then `circle(float r)`, `rect(float w, float h)`, `empty` | An enum with payload variants: a tagged union with an explicit layout (a tag word, then the payload). Built with `shape.circle(1.5)`, `shape.rect(w: 2, h: 3)` or `shape.empty`, taken apart with `match`. Generic forms work too: `enum option[T]:`, `option[int].some(5)` ([sum_types.md](projects/sum_types.md)). |
 | Type alias | `type size_t = uint` | Transparent. |
-| Operator overload | `vec3 operator+(vec3 a, vec3 b):` | Struct operands only ([operator_overloading.md](projects/operator_overloading.md)). |
+| Operator overload | `vec3 operator+(vec3 a, vec3 b):`, `bool operator<(point a, point b):`, `bool operator==(point a, point b):` | At least one struct (or union) value operand. The definable spellings are `+ - * / %`, `<` and `==`; a comparison definition returns `bool`. `>`, `<=` and `>=` are derived from `operator<` (`a > b` calls `operator<(b, a)`) and `!=` from `operator==`, and cannot be defined separately. `list.sort()`/`sorted()` order struct elements with their `operator<` ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
 | Wasm export | `export int f(...)` | Accepted and ignored on native targets. |
 
@@ -316,7 +316,7 @@ assignment, initialization or `return` (W0003) is still a warning.
 | Narrowing a literal store (`char c = 300`) | error; a computed value still truncates silently **(#532)** |
 | `int` → `enum` (`color c = 5`, `c = i`) | error **(#532)** |
 | `void*` → any `T*` | error; requires `cast()` **(#532)** |
-| Struct `==`, `!=`, `<`, `<=`, `>`, `>=` | error when an operand is a struct or union value; compare fields or explicitly take addresses. Pointers to structs compare as addresses. In a generic body the error is reported at the definition with a note naming the instantiation **(#532, W0440)** |
+| Struct `==`, `!=`, `<`, `<=`, `>`, `>=` | calls the user's `operator==` or `operator<` when an operand is a struct or union value (see Operator overload above); an error naming the missing definition when there is none (`'>' on struct values needs 'bool operator<(point a, point b)' ...`). Pointers to structs compare as addresses. In a generic body the error is reported at the definition with a note naming the instantiation **(#532, W0402, W0440)** |
 | Falling off the end of a non-void function | error when the body can complete normally **(#532)** |
 | `return 5` in a `void` function | error **(#532)** |
 | Calling an `int` variable (`k(1)`) | error; use a typed function pointer **(#532)** |

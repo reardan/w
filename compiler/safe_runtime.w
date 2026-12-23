@@ -102,5 +102,10 @@ char* safe_runtime_digest(char* path):
 	# the next insertion rebuilds the table, as before).
 	if (ends_with(path, c"/structures/hash_table.w")): return c"9bc166c4ae6dc4ffc6f5c51bdadeac4f96c24cb8204343cbf2a28764158afc16"
 	if (ends_with(path, c"/structures/prelude.w")): return c"f31e10b8d3101e7087b15f61307bfafd3a3ab8af534ccc91d1a1d73151786867"
-	if (ends_with(path, c"/structures/w_list.w")): return c"b875e28fb7e09e3278943aa95e6586f41973654ad903dca29369f534abd09a25"
+	# __w_list_after[T] (rust_gap_plan B5): the generic comparator
+	# list.sort() passes to the by-address sorts for a struct element
+	# type that defines operator<. It reads the two element addresses the
+	# merge sort already hands every comparator and calls the program's
+	# own operator<; no allocation, and no entry point a program calls.
+	if (ends_with(path, c"/structures/w_list.w")): return c"7935f028e8282676f02a5bd7d4b996b29af0cbf043843d9641dbea629e7ba567"
 	return 0

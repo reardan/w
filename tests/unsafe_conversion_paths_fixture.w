@@ -26,7 +26,8 @@
 # expect_stderr: error: list literal element converts '1' to enum 'color' implicitly; use cast(color, ...)
 # expect_stderr: error: list literal element converts '2' to enum 'color' implicitly; use cast(color, ...)
 # expect_stderr: error: function 'function pointer' argument 1 narrows constant 300 to 'char' (stored as 44); use cast() if the truncation is intended
-# expect_stderr: error: '==' and '!=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses
+# expect_stderr: error: '!=' on struct values needs 'bool operator==(point a, point b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses
+# expect_stderr: error: '==' on struct values needs 'bool operator==(point a, point b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses
 # reject_stderr: argument 1 narrows constant 1000
 # reject_stderr: function 'pick
 # expect_stderr: error: initialization converts 'void*' to 'int*' without cast() [void-pointer-conversion]

@@ -510,11 +510,77 @@ int ufcs_call(int type):
 	return result
 
 
+# sort() / sorted() on struct elements order them with the element
+# type's 'bool operator<(T a, T b)' (grammar/operator_overload.w). The
+# runtime's sort calls a comparator on element addresses, so the
+# comparator is the instance of structures/w_list.w's generic
+# __w_list_after[T] for the element type, which dereferences both and
+# applies '<'. Returns the generic's definition index, or -1 when the
+# element is not a struct value, defines no operator< on itself, or the
+# runtime's comparator is not in the program.
+int list_less_definition(int element_type):
+	if (operand_is_struct_value(element_type) == 0): return 0 - 1
+	if (operator_resolve('<', element_type, element_type, 1) < 0): return 0 - 1
+	free(operator_resolved_name)
+	if (generic_def_count() == 0): return 0 - 1
+	return generic_def_lookup(c"__w_list_after", 0)
+
+
+# sort() / sorted() on struct elements with no operator< to order them.
+void list_less_required(int element_type, char* what):
+	if (operand_is_struct_value(element_type) == 0): return
+	char* name = operator_mangle_type_name(element_type)
+	diag_part(c"list ")
+	diag_part(what)
+	diag_part(c" on struct elements needs 'bool operator<(")
+	diag_part(name)
+	diag_part(c" a, ")
+	diag_part(name)
+	diag_part(c" b)'; define it, or pass a comparator to ")
+	error3(what, c"_by", c"")
+
+
+# The address of __w_list_after[element_type] in eax: the compiled
+# instance when an earlier drain produced it, else a slot on the queued
+# instantiation's backpatch chain (generic_call_expr's two cases).
+void list_less_comparator(int element_type):
+	int def = list_less_definition(element_type)
+	int args = cast(int, malloc(generic_max_params * __word_size__))
+	save_ptr(cast(char*, args), type_canonical(element_type))
+	char* mangled = generic_mangle(generic_def_name(def), args, 1)
+	int t = sym_lookup(mangled)
+	if (t >= 0):
+		sym_emit_value(t, mangled)
+		free(mangled)
+		free(cast(char*, args))
+		return
+	generic_inst_emit_callee(generic_inst_intern(def, args, 1, mangled))
+
+
+# The method name has been consumed and the list is in eax (cm_call's
+# entry state); helper is the comparator-taking runtime sort.
+int list_sort_less(int type, int element_type, char* helper, int result):
+	promote(type)
+	int base_stack = stack_pos
+	int container_slot = push_slot()
+	expect(c"(")
+	expect(c")")
+	list_less_comparator(element_type)
+	int comparator_slot = push_slot()
+	int s = rt_call_begin(helper)
+	push_slot_copy(container_slot)
+	push_slot_copy(comparator_slot)
+	rt_call_end(s)
+	pop_to(base_stack)
+	return cm_result_type(result, element_type)
+
+
 # list[T] pseudo-methods; the method name is the current token.
 #   push/insert/remove/pop/clear/free   stack and deque operations
 #   sort/sorted, sort_by/sorted_by      in place / new list; int-like
 #                                       elements compare as signed words,
-#                                       char* by contents, comparators
+#                                       char* by contents, structs by
+#                                       their operator<, comparators
 #                                       return negative/zero/positive
 #   map/filter/reduce                   callbacks over scalar elements
 #   sum/min/max                         int-like aggregations
@@ -542,8 +608,12 @@ int list_method(int type):
 		# contract); use after free is caller error
 		return cm_call(type, c"__w_list_free", 0, element_type, 0, 0, 0, -1, 0)
 	if (accept(c"sort")):
+		if (list_less_definition(element_type) >= 0): return list_sort_less(type, element_type, c"__w_list_sort_by_addr", 0)
+		list_less_required(element_type, c"sort")
 		return cm_call(type, c"__w_list_sort", 0, element_type, 0, 0, 0, list_scalar_kind(element_type, c"sort"), 0)
 	if (accept(c"sorted")):
+		if (list_less_definition(element_type) >= 0): return list_sort_less(type, element_type, c"__w_list_sorted_by_addr", 2)
+		list_less_required(element_type, c"sorted")
 		return cm_call(type, c"__w_list_sorted", 0, element_type, 0, 0, 0, list_scalar_kind(element_type, c"sorted"), 2)
 	if (accept(c"sort_by")):
 		if (aggregate):

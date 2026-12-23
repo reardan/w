@@ -5609,7 +5609,12 @@ char* llvm_codec(int group, int id, retained_node* node):
 # --- operator overloads and ndarray indexing ----------------------------------
 # a + b on a record value calls the resolved 'op$+$T$U' function ('l',
 # operator_emit_binary): the two operands as its arguments, a record
-# result through a caller buffer.
+# result through a caller buffer. A derived comparison passes its
+# operands in swapped order (llvm_overload): they are still evaluated in
+# source order, last argument first (llvm_call_evaluate_reversed).
+int llvm_call_evaluate_reversed
+
+
 char* llvm_direct_call(int group, int id, int linkage, list[int] operands):
 	retained_node definition
 	retained_node_load(llvm_functions[linkage], &definition)
@@ -5618,10 +5623,17 @@ char* llvm_direct_call(int group, int id, int linkage, list[int] operands):
 	list[int] parameters = defined.parameters
 	list[char*] values = new list[char*]
 	list[int] types = new list[int]
+	int reversed = llvm_call_evaluate_reversed
+	llvm_call_evaluate_reversed = 0
 	for i in range(operands.length):
+		values.push(c"0")
+		types.push(0)
+	for k in range(operands.length):
 		if (llvm_failed): break
-		values.push(llvm_value(group, operands[i]))
-		types.push(llvm_operand_type(group, operands[i]))
+		int i = k
+		if (reversed): i = operands.length - 1 - k
+		values[i] = llvm_value(group, operands[i])
+		types[i] = llvm_operand_type(group, operands[i])
 	# A W variadic callee takes its tail as one slice parameter.
 	int count = values.length
 	int variadic = sym_w_variadic_fixed_args(defined.origin)
@@ -5668,11 +5680,19 @@ char* llvm_overload(int group, int id, retained_node* node):
 	if ((node.binding < 0) || ((retained_bindings[node.binding].linkage in llvm_functions) == 0)):
 		llvm_error(id, c"operator without a W body")
 		return c"0"
+	# node.high: a derived comparison's lowering (operator_flag_swap = 1,
+	# operator_flag_negate = 2, grammar/operator_overload.w)
 	list[int] operands = new list[int]
-	operands.push(node.left)
-	operands.push(node.right)
+	if (node.high & 1):
+		operands.push(node.right)
+		operands.push(node.left)
+		llvm_call_evaluate_reversed = 1
+	else:
+		operands.push(node.left)
+		operands.push(node.right)
 	char* result = llvm_direct_call(group, id, retained_bindings[node.binding].linkage, operands)
 	operands.free()
+	if ((node.high & 2) && (llvm_failed == 0)): result = llvm_extend(llvm_instruction(c"icmp eq", result, c"0"))
 	return result
 
 
