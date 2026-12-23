@@ -519,7 +519,11 @@ void statement_impl():
 		# position: expression() consumes this flag on entry, so nested
 		# expression parses never see it (grammar/increment.w)
 		increment_statement_context = 1
+		int discard_start = codepos
+		int discard_line = diag_token_line
+		int discard_column = diag_token_column
 		expression()
+		lint_unused_result_check(discard_start, discard_line, discard_column)
 		terminates = starts_noreturn
 		expect_or_newline(c";")
 
@@ -528,6 +532,7 @@ void statement_impl():
 	# this single decrement is reached on every normal exit.
 	stmt_nesting_depth = stmt_nesting_depth - 1
 	if (ivopt_live): ivopt_step(ivopt_offset)
+	lint_unused_result_report()
 	lint_last_stmt_jumps = jumps
 	flow_terminates = terminates || jumps
 	ast_body_statement_end(retained)

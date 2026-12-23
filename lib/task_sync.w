@@ -87,6 +87,7 @@ void task_mutex_level_drop(task_mutex* m):
 # 1 when the lock was free and is now held, 0 otherwise. Never parks.
 # A leveled mutex is recorded but its order is not checked: a try-lock
 # cannot wait, so it cannot deadlock.
+@must_use("the lock is held only when this returns 1")
 int task_mutex_try_lock(task_mutex* m):
 	if (m.locked): return 0
 	m.locked = 1
@@ -148,6 +149,7 @@ void task_semaphore_free(task_semaphore* sem):
 	free(cast(void*, sem))
 
 
+@must_use("a permit is held only when this returns 1")
 int task_semaphore_try_acquire(task_semaphore* sem):
 	if (sem.permits > 0):
 		sem.permits = sem.permits - 1

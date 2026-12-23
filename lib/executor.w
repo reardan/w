@@ -520,6 +520,7 @@ int executor_submit(executor* ex, executor_fn* func, void* arg, int cost, int ti
 	return IO_OK
 
 
+@must_use("the job is queued only when this returns IO_OK")
 int executor_try_submit(executor* ex, executor_fn* func, void* arg, int cost, executor_job** out):
 	return executor_submit(ex, func, arg, cost, 0, out)
 

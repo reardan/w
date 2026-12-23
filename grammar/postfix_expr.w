@@ -327,7 +327,6 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 			diag_part(c" arguments, got ")
 			if (callee_is_stub): error(itoa(passed_args))
 			else: type_error(itoa(passed_args))
-	if (callee_name != 0): free(callee_name)
 	# A callee that is not a function's name: a function pointer, whose
 	# target no effect set can be read from (compiler/effects.w)
 	if (callee_type != 4): effects_note_construct(effect_reason_indirect)
@@ -357,6 +356,10 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 		lea_eax_esp_plus(0)
 		type = type_value(declared_return)
 	else if (declared_return >= 0): type = type_value(declared_return)
+	# unused-result (compiler/lint.w): the callee's name outlives an
+	# inlined body's own calls, so it is freed only here
+	lint_note_call(callee_name, callee_sym, declared_return)
+	if (callee_name != 0): free(callee_name)
 	return type
 
 
@@ -520,6 +523,7 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 	free(cast(char*, c_variadic_record_types))
 	c_variadic_record_types = outer_record_types
 	pop_to(s)
+	lint_note_call(0, callee_sym, declared_return)
 	int type = 3  # call results are plain values
 	last_call_return_type = declared_return
 	last_call_end = codepos
@@ -951,6 +955,7 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 						if (has_return_buffer):
 							lea_eax_esp_plus(0)
 							type = type_value(declared_return)
+						lint_note_call_tail()
 						free(method_symbol)
 					else:
 						type_suggest_fields(member_name, type)

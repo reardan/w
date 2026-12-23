@@ -866,6 +866,7 @@ void dbus_close(dbus_conn* c):
 
 # Connect, authenticate and say Hello. The connection is non-blocking
 # afterwards. Returns 0 when any step fails.
+@must_use("0 when the connection failed")
 dbus_conn* dbus_open(char* address):
 	int fd = dbus_connect_address(address)
 	if (fd < 0): return 0

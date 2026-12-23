@@ -507,6 +507,7 @@ int ufcs_call(int type):
 	if (has_return_buffer):
 		lea_eax_esp_plus(0)
 		result = type_value(declared_return)
+	lint_note_call_tail()
 	return result
 
 

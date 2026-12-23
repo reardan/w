@@ -431,6 +431,7 @@ int task_xchan_try_recv_locked(task_xchan* ch, int* out):
 	return task_err_would_block()
 
 
+@must_use("the value is sent only when this returns 0")
 int task_xchan_try_send(task_xchan* ch, int value):
 	mutex_lock(&ch.lock)
 	int r = task_xchan_try_send_locked(ch, value)
@@ -438,6 +439,7 @@ int task_xchan_try_send(task_xchan* ch, int value):
 	return r
 
 
+@must_use("*out is set only when this returns 1")
 int task_xchan_try_recv(task_xchan* ch, int* out):
 	mutex_lock(&ch.lock)
 	int r = task_xchan_try_recv_locked(ch, out)

@@ -952,6 +952,11 @@ int generic_scanned_type
 int generic_scan_warnings
 
 
+# The definition generic_register_definition registered last, for the
+# attributes that preceded it (grammar/object_attributes.w)
+int generic_registered_def
+
+
 void generic_register_definition(int first_offset, int first_line, int first_column, generic_type_ast* result):
 	char* fname = strclone(token)
 	get_token()
@@ -960,6 +965,7 @@ void generic_register_definition(int first_offset, int first_line, int first_col
 	if (peek(c"(") == 0):
 		error3(c"'(' expected after the type parameter list of generic '", fname, c"'")
 	int def = generic_def_add(fname, 0, strclone(filename), first_offset, first_line - 1, first_column - 1, n, params)
+	generic_registered_def = def
 	generic_defs[def].signature_ast = generic_signature_ast_capture_result(result)
 	# S2.3: a header whose lexing printed nothing may be walked instead
 	# of re-parsed (a re-parse would print it again)
@@ -1660,6 +1666,7 @@ int generic_call_infer_expr(int def):
 	safe_foreign_owner_result(return_type)
 	last_call_return_type = return_type
 	last_call_end = codepos
+	lint_note_call(generic_inst_mangled(inst), -1, return_type)
 	return type_value(return_type)
 
 

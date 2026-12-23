@@ -609,6 +609,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		safe_foreign_owner_result(tree.high[id])
 		last_call_return_type = tree.high[id]
 		last_call_end = codepos
+		lint_note_call(generic_def_name(tree.value[id]), -1, tree.high[id])
 		return
 	if (op == ast_generic_reference):
 		int sym = tree.symbol[id]
@@ -677,6 +678,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			count = count + 1
 			arg = tree.next_arg[arg]
 		finish_call(4, s, count, sym, 0, result, count, has_return_buffer, -1)
+		lint_note_call(generic_def_name(tree.value[id]), sym, result)
 		return
 	if (op == 'A'):
 		emit_ast_parallel(tree, id)
@@ -1039,6 +1041,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			if ((result >= 0) && (type_num_args(result) == 0) && (type_get_pointer_level(result) == 0)):
 				drop_slots((type_get_size(type_real(receiver_type)) + word_size - 1) >> word_size_log2)
 		if (has_return_buffer): lea_eax_esp_plus(0)
+		lint_note_call_tail()
 		return
 	if ((op == 'v') || (op == 'C') || (op == 'X')):
 		char* name = table + tree.value[id]
@@ -1129,6 +1132,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 				pop_to(s)
 				last_call_return_type = declared_return
 				last_call_end = codepos
+				lint_note_call(0, sym, declared_return)
 				return
 			int has_return_buffer = emit_ast_return_buffer(declared_return)
 			int s = stack_pos
@@ -1425,6 +1429,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		be_ctrl_end(h_stub)
 		if (decay == 2): promote_eax()
 		be_ctrl_end(h_join)
+		lint_note_join()
 		return
 	if (op == 'r'): return
 	if (op == 'd'):

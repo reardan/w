@@ -1284,6 +1284,7 @@ void help_check():
 	println(c"  --lint                run the lint rules on the named files (unused locals,")
 	println(c"                        unreachable code, shadowing, whitespace, ...);")
 	println(c"                        'nolint' on a line silences it")
+	println(c"  --lint-closure        --lint, in every file the named files import too")
 	println(c"  --line-length=N       --lint's line width limit in columns, tabs")
 	println(c"                        counted as 4 (default 120; 0 turns it off)")
 	println(c"  --fix                 rewrite the named files' fixable whitespace issues in")
@@ -2305,6 +2306,7 @@ int check_main(int argc, int argv):
 	check_imports_mode = 0
 	check_bool_ops_mode = 0
 	lint_mode = 0
+	lint_closure_mode = 0
 	lint_fix_mode = 0
 	lint_line_limit = 120
 	# Type-check uninstantiated generic bodies too (grammar/generic.w,
@@ -2350,6 +2352,12 @@ int check_main(int argc, int argv):
 			# Opt-in lint rules for the command-line roots
 			# (compiler/lint.w)
 			lint_mode = 1
+			i = i + 1
+		else if (strcmp(*arg, c"--lint-closure") == 0):
+			# --lint over the whole import closure, for tree-wide sweeps
+			# (tools/unused_result_sweep.w)
+			lint_mode = 1
+			lint_closure_mode = 1
 			i = i + 1
 		else if (strcmp(*arg, c"--fix") == 0):
 			# Rewrite the roots' fixable text issues in place before
@@ -3064,6 +3072,7 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 	diag_write_json_int_field(c"column", column)
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", symbols_arch_name())
+	if (type_index < 0): must_use_write_json(name)
 	if (type_index >= 0):
 		if ((strcmp(kind, c"struct") == 0) | (strcmp(kind, c"union") == 0)):
 			diag_write_cstr(c", ")

@@ -32,6 +32,7 @@ int pty_setsid():
 	return syscall(66, 0, 0, 0)
 
 
+@must_use("a negative result is the error, and both descriptors are unset")
 int pty_open(int* master_out, int* slave_out):
 	int master = open(c"/dev/ptmx", pty_open_flags(), 0)
 	if (master < 0):

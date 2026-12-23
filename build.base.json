@@ -30,6 +30,7 @@
 			"wexec_darwin": "macOS-host executor bootstrap used by ./wbuild on a Mac",
 			"manifest": "writes bin/build.json for reading",
 			"wtest_cache": "warms bin/wtest's deps cache",
+			"unused_result_sweep_check": "checks every tracked .w file as a root with --lint-closure, about an hour; tests runs the compiler's share as unused_result_compiler_check",
 			"elf": "hand-run scratch program (tests/elf.w)",
 			"net": "hand-run network demo; needs outbound network",
 			"simple": "hand-run scratch program (tests/simple.w)",

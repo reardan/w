@@ -64,6 +64,7 @@ int __dl_page_used
 
 # dlopen with RTLD_NOW (2) | RTLD_LOCAL (0). Returns 0 when the library
 # (or one of its dependencies) is missing -- never fatal.
+@must_use("0 when the library is missing")
 char* dl_open(char* soname):
 	return dlopen(soname, 2)
 

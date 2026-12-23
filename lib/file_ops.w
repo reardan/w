@@ -90,6 +90,7 @@ struct file_ops:
 /* Dispatch. */
 
 # Opens path; on IO_OK fd_out holds the descriptor (else -1).
+@must_use("*fd_out is a descriptor only when this returns IO_OK")
 int file_ops_open(file_ops* ops, char* path, int flags, int mode, int* fd_out, io_result* r):
 	return ops.open(ops.self, path, flags, mode, fd_out, r)
 

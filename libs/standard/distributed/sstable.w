@@ -251,9 +251,10 @@ sstable* sstable_open_report(file_ops* ops, char* path, int* io_failed):
 	io_failed[0] = 0
 	io_result opened
 	int fd = -1
-	if (cast(int, ops) == 0): file_ops_real_open(0, path, 0, 0, &fd, &opened)
-	else: file_ops_open(ops, path, 0, 0, &fd, &opened)
-	if (fd < 0):
+	int status = IO_OK
+	if (cast(int, ops) == 0): status = file_ops_real_open(0, path, 0, 0, &fd, &opened)
+	else: status = file_ops_open(ops, path, 0, 0, &fd, &opened)
+	if ((status != IO_OK) || (fd < 0)):
 		if (opened.native_error != 2): io_failed[0] = 1
 		return 0
 	int size = storage_size(ops, fd)

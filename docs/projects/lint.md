@@ -11,6 +11,7 @@ behavior and the message text.
 ./bin/wv2 check --fix --quiet file.w            # repair whitespace, then check
 ./bin/wv2 check --lint --fix --json file.w      # both, NDJSON diagnostics
 ./bin/wv2 check --lint --line-length=100 file.w # tighter width limit (0 = off)
+./bin/wv2 check --lint-closure --quiet file.w   # the semantic rules, in the imports too
 ```
 
 ## Scope
@@ -19,6 +20,13 @@ behavior and the message text.
   imports: a library's findings are not something the caller can fix.
   A compiler-internal file (`w check --lint compiler/lint.w`) is linted
   while `w.w` compiles in its place.
+- `--lint-closure` is `--lint` with that limit lifted for the semantic
+  rules: they run in every file the named files import, the
+  auto-imported runtime included. It is for sweeps of a whole program
+  (`bin/unused_result_sweep`, docs/projects/unused_result.md), where a
+  library file that does not compile on its own is reached through the
+  programs that import it. The text rules and `--fix` still cover the
+  named files only.
 - Every finding is an ordinary warning: `--strict` counts it, `--json`
   emits it as an NDJSON record, and the message ends with the rule name
   in brackets (`... is never used [unused-local]`).
@@ -31,11 +39,12 @@ behavior and the message text.
 |---|---|---|
 | `unused-local` | a typed or `:=` local that nothing references (names starting with `_` and loop variables are exempt) | no |
 | `unreachable` | the first statement after `return`, `break`, `continue` or `goto` in the same block (a `label:` resets it) | no |
-| `shadow` | a typed local that hides a live local or parameter of the same name (loop variables are exempt, since they stay bound after their loop) | no |
+| `shadow` | a typed local that hides a live local or parameter of the same name (loop variables are exempt, since they stay bound after their loop, and so is the discard name `_`) | no |
 | `assign-in-condition` | `=` as the whole condition of an `if`/`while`; `((x = f()))` and `(x = f()) != 0` stay quiet | no |
 | `condition-parens` | outer parentheses around a single-line `if`/`else if`/`while` condition before `:`; compound conditions, assignments and template strings are exempt | no |
 | `self-assign` | `x = x` | no |
 | `duplicate-import` | a plain `import` of a module the same file already imported | no |
+| `unused-result` | a statement that is a call and drops its value, when the function returns a `wresult[T]` or a sum type named `result` or `option`, or is marked `@must_use`; `_ := f()` is the deliberate discard ([unused_result.md](unused_result.md)) | no |
 | `trailing-whitespace` | spaces or tabs at the end of a line (not inside a multi-line string) | yes |
 | `crlf` | CRLF line endings (reported once per file) | yes |
 | `blank-lines` | more than two consecutive blank lines | yes |
@@ -153,6 +162,12 @@ The lint rules' codes:
 | `duplicate-import` | W0096 | `bidi-control` | W0103 |
 | `trailing-whitespace` | W0097 | `mixed-script` | W0104 |
 | `condition-parens` | W0413 | `confusable` | W0105 |
+| `unused-result` | W0520, W0521, W0522 | | |
+
+`unused-result` has three codes because it has three message shapes: the
+return type (W0520), the `@must_use` mark (W0521), and a call through a
+function pointer, which has no name to show (W0522). Each record carries
+a `help` field with the `_ := ...` spelling.
 
 `ast_diagnostic_codes_test` pins the code, span and note of each row of
 the first table. The redefinition, `:=` and mismatch cases also run
@@ -184,6 +199,14 @@ parse point:
 - `self-assign`: `token_serial` (compiler/tokenizer.w) counts
   `get_token()` calls, so `expression()` knows when each side of `=` was
   a single token.
+- `unused-result`: both call emitters note the code position at the end
+  of every call they emit (`lint_note_call`). An expression statement
+  discards a call's result exactly when the last bytes it emitted are
+  that call's, which the statement checks after its expression
+  (`lint_unused_result_check`) and reports at its end. The two front
+  ends emit the same bytes, so they agree without a second
+  implementation ([unused_result.md](unused_result.md), "How it
+  decides").
 
 ## Gaps
 
@@ -194,6 +217,8 @@ parse point:
   callbacks.
 - `unused-local` counts any reference, so a local that is only ever
   assigned to still counts as used.
+- `unused-result` has no `--fix`: rewriting `f()` to `_ := f()` would
+  record a decision nobody made.
 - `--fix` covers whitespace only. The rewriting formatter is `bin/wfmt`
   (issue #716, [wfmt.md](wfmt.md)), built on the ParserGenerator's
   lossless token stream rather than the single-pass tokenizer.
