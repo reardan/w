@@ -1169,6 +1169,27 @@ covers it.
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
 
+## Soundness fuzzing findings
+
+`bin/wsafefuzz` ([safe_mode.md, "Soundness fuzzing"](safe_mode.md#soundness-fuzzing))
+generates programs in the checked subset and runs every one `--safe`
+accepts under the debug allocator and Memcheck. A program that is
+accepted and then performs an invalid memory access is a checker bug
+(or a bug in an audited runtime file, or in code generation), and it
+is recorded here with its minimised reproduction until it is fixed in
+`compiler/safe.w`.
+
+None so far. The campaigns of 2026-12-23 (seeds 1 and 2, cases 0 to
+7999 each: 16,000 programs generated, 12,595 accepted and run) ended
+without a finding. When the nightly campaign reports
+one: take the program and its `.log` from the `soundness-fuzz`
+artifact, shrink it with `bin/wsafefuzz --out bin/sf --minimize
+<file>` (add `--variant N` when the log's compile line has flags: 1 is
+`--no-regs --no-inline`, 2 is `--inline`, 3 is the `x86` target), and
+add an entry here with the minimised program, the seed and case, what
+the three runs did, and whether the fault lies in the checker, in an
+audited runtime file or in the generator.
+
 ## Porting the next module
 
 1. List the module's importers and the targets and front ends they are

@@ -2364,6 +2364,129 @@ path, exact counts under fork-join and spawned-thread contention (with
 `int` and record payloads, nested mutexes and a spawned mutex owner),
 release/acquire publication, and exactly-once cleanup with `W_DEBUG_ALLOC=1`.
 
+## Soundness fuzzing
+
+The tests above show that the checker rejects programs with ownership
+and borrowing errors. `bin/wsafefuzz` (`tools/wsafefuzz.w`, issue #934)
+tests the converse: a program that `--safe` accepts and that has no
+`unsafe:` block must never perform an invalid memory access.
+
+`tools/fuzz/safe_gen.w` generates small programs in the checked subset:
+owned integers and optional owners, shared, exclusive and optional
+borrows of them and of stack integers, fixed arrays with checked
+slices, subranges and slice iteration, the audited containers
+(`WIntBuffer`, `WByteString`, `WOwnedIntBuffer`, `WBuffer[int]`,
+`WMap[int, int]`) and views into them, records with owned, optional and
+borrowed fields, partial moves and field replacement, `if`/`else`,
+`for` and `while` loops with `break`/`continue`, early returns, and
+calls to generated functions that take and return `own`, `ref`,
+`refmut`, `optown` and slice values. The generator keeps a model of
+every binding, so most programs are valid. About a third of the
+programs are "risky": there it sometimes draws against the model (it
+reads a moved owner, replaces an owner and then reads a borrow of the
+old value, keeps a view across a `push`, returns a borrow of a local),
+and marks each such draw with a `# drawn against the model` comment.
+The compiler alone decides what is accepted.
+
+Every accepted program runs three times: on the free-list allocator,
+with `W_DEBUG_ALLOC=1`, and under `bin/wgrind` (Valgrind Memcheck). It
+may end in exactly two ways: its entry returns 0, or a checked trap
+(index out of range, pop from an empty buffer, missing key: exit status
+1 and the runtime's trap message). Anything else is a finding: a
+signal, a `memory_debug:` diagnostic, a Memcheck invalid read, write or
+free or an uninitialised read, a block still allocated after a return
+of 0, a run that prints different lines or traps differently from the
+others, any other exit status, a hang, or a compiler crash. A finding
+is saved as `<out>/findings/<sha256>.w` with a `.log` naming the seed,
+the case, the compile command and the three runs.
+
+```sh
+./wbuild wsafefuzz
+bin/wsafefuzz --out bin/sf --seed 1 --cases 2000 --jobs 4
+bin/wsafefuzz --print 4711 --seed 1            # one program again
+bin/wsafefuzz --out bin/sf --minimize bin/sf/findings/<sha256>.w
+```
+
+Case `i` of seed `s` is always the same program, and the compile flags
+are a function of the batch number (plain, `--no-regs --no-inline`,
+`--inline`, or the 32-bit `x86` target), so a run with `--cases` is
+reproducible whatever `--jobs` is. Programs are compiled eight to a
+source file (`--batch`), because a compile costs far more than a run;
+a batch the compiler rejects is compiled again without the programs
+its errors point into, and a finding is confirmed on the program
+compiled alone. `--minimize` shrinks a finding with `bin/wv2 reduce`,
+using the fuzzer's own `--check --expect <kind>` as the predicate.
+
+The summary reports the acceptance rate and, for each of the
+generator's 53 constructs, how many generated and accepted programs
+used it. A generator whose programs are mostly rejected tests nothing,
+so `--min-accept 50` fails a run that falls below that.
+
+`./wbuild wsafefuzz_smoke` (in `tests`) runs 240 programs of seed 7
+with `--fail-on-findings`, checks that two smaller runs with different
+`--jobs` give the same verdicts, and checks the oracle on four
+fixtures under `tests/safe_fuzz/`: a clean program, a checked trap,
+and, compiled without `--safe`, a dangling view and a leak that must
+be reported. `./wbuild wsafefuzz_campaign` (in no umbrella) fuzzes for
+`$WFUZZ_SECONDS` (default 300) into `bin/wsafefuzz_campaign/` and fails
+on a finding; it is the nightly job.
+
+Campaigns of 2026-12-23 on x86-64 Linux, `bin/wsafefuzz --seed <s>
+--cases 8000 --jobs 2 --min-accept 50 --fail-on-findings`, each about
+20 minutes of wall time on a shared four-core machine:
+
+| | Seed 1 | Seed 2 | Both |
+| --- | --- | --- | --- |
+| Programs generated | 8,000 | 8,000 | 16,000 |
+| Accepted by `--safe` | 6,323 (79%) | 6,272 (78%) | 12,595 |
+| Rejected | 1,677 | 1,728 | 3,405 |
+| Accepted programs that returned 0 | 6,033 | 5,991 | 12,024 |
+| Accepted programs that ended in a checked trap | 290 | 281 | 571 |
+| Memcheck processes | 1,290 | 1,281 | 2,571 |
+| Findings | 0 | 0 | 0 |
+
+Every one of the 53 constructs occurs in accepted programs of either
+seed; the rarest in seed 1 is a byte string view (245 accepted
+programs), then an index that may be out of range (259) and a mutable
+generic view (331). Of the 3,458 programs that drew against the model,
+256 were accepted (124 and 132): in the ones read by hand the model
+was stricter than the checker (a borrow nobody reads again, an optional
+the checker knows is present), and all 256 ran clean. The rejections of
+seed 1 were `use of uninitialized or moved value` (688), `conflicting
+access while a borrow is live` (355), `returned reference must borrow
+from the function's borrowed parameter` (305), `conflicting call
+arguments` (249), `optional reference requires a presence check` (75)
+and three others; seed 2 has the same eight messages in the same
+order. No checker bug, audited-runtime bug or code generation bug was
+found, so there is nothing to reproduce here.
+
+Two checks that the fuzzer can find what it looks for, each a scratch
+build of the compiler with one diagnostic of `compiler/safe.w` turned
+off (never committed), 400 programs of seed 7:
+
+| Check turned off | Findings |
+| --- | --- |
+| `safe: use of uninitialized or moved value` | 10 (SIGSEGV under the debug allocator: a moved owner read or freed again) |
+| `safe: conflicting access while a borrow is live` | 1 (SIGSEGV: an optional borrow read after its owner was replaced) |
+
+`--minimize` reduced the second one's 280-line program to 14 lines
+(`optref int* o = a`, `a = fz_box(4)`, `*o`) in 1,377 predicate runs.
+The second row is the weaker result: most programs that the borrow
+conflict check alone rejects only alias two integers and do nothing
+invalid when run, so one program in 400 showed it. The generator reads
+a retired borrow right after the statement that should have retired it
+for that reason; more shapes of that kind (a view read after `clear` or
+`pop`, a field borrow read after the field's owner moved) would raise
+the rate.
+
+What the fuzzer does not cover: threads and the synchronization API,
+arenas, foreign boundaries, callbacks and quantified function
+pointers, keyed maps with user hashing, cursors, command-line
+arguments, and every target but x86 and x64 Linux. Programs are
+straight-line integer code around the ownership operations, so a
+checker bug that needs a particular aggregate shape or a deep call
+graph is outside its reach.
+
 ## Persistent REPL and debugger sessions
 
 The REPL (`repl.w`) and wdbg (`debugger/debugger.w`) run checked code in

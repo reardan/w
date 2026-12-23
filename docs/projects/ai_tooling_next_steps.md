@@ -2076,8 +2076,9 @@ without a diagnostic and that printing the `string` sum crashes (P20).
   modified after every full run and has to be restored before a commit.
   Direction: untrack it and ignore `__pycache__/`.
 ## Infrastructure-unit friction (2026-12-23, #932)
+## Infrastructure-unit friction (2026-12-23, #932 #934)
 
-Met while adding `--debug-alloc`:
+Met while adding `--debug-alloc` and `bin/wsafefuzz`:
 
 - **An interrupted wexec run loses its import closures.**
   `bin/.wexec_deps_cache` is written when a run ends. A
@@ -2101,3 +2102,8 @@ Met while adding `--debug-alloc`:
   `./wbuild --list` shrinks from 2,386 targets to 66 with one line of
   explanation. Direction: allow `step=` on a single-arch target (its
   binary name is not ambiguous), and make the fallback fail the run.
+- **`args_get` returns 0 until `args_init` is called.** A tool whose
+  `main()` takes no parameters and calls `args_get(1)` gets a null
+  pointer and crashes in `strcmp`; `lib/args.w` says so in its header
+  but the compiler cannot. Direction: have `args_count` and `args_get`
+  trap with "args_init was not called".
