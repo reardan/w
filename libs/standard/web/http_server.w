@@ -485,25 +485,6 @@ void server_note_read_failure(ConnectionContext* c, ServerRequest* req):
 	else: req.error = server_error_bad_request
 
 
-# Stores the header field the reader just parsed: its lowercased name
-# is line[0 .. name_end), its value line[value_start .. value_end). A
-# name seen before gets the value joined on with ", ", exactly like
-# http_response.headers.
-void server_store_header(map[char*, char*] headers, char* line, int name_end, int value_start, int value_end):
-	char* name = str_copy_range(line, 0, name_end)
-	char* value = str_copy_range(line, value_start, value_end)
-	if (name in headers):
-		char* old = headers[name]
-		char* joined_head = strjoin(old, c", ")
-		char* joined = strjoin(joined_head, value)
-		free(joined_head)
-		free(old)
-		free(value)
-		headers[name] = joined
-	else: headers[name] = value
-	free(name)
-
-
 # Reads one full request off c: the request-line, headers, and (per
 # Content-Length or "Transfer-Encoding: chunked") a fully buffered body.
 # Returns 0 only for a clean idle close between requests (no bytes at
@@ -551,7 +532,7 @@ ServerRequest* server_read_request(ConnectionContext* c):
 			req.path = str_copy_range(line, s.target_start, s.path_end)
 			req.query = str_copy_range(line, s.query_start, s.target_end)
 			req.http_minor = s.minor
-		else if (event == http_event_header()): server_store_header(req.headers, line, s.name_end, s.value_start, s.value_end)
+		else if (event == http_event_header()): http_store_field_into(req.headers, line, s.name_end, s.value_start, s.value_end)
 		else if (event == http_event_body()):
 			if (body == 0): body = string_new()
 			string_append_bytes(body, r.buffer + s.span_start, s.span_end - s.span_start)

@@ -2,13 +2,17 @@
 # callers: lines, header fields, the Content-Length and chunked body
 # framings and their limits. libs/standard/web/http_server_scan.w adds
 # what only a request has (the request line, the rules that pick a
-# request's framing).
+# request's framing) and libs/standard/web/http_client_scan.w what only
+# a response has (the status line, interim responses, the rules that
+# pick a response's framing).
 #
 # Every function is generic over the sequences it touches and reaches
 # them only by indexing: `I data` is the bytes that arrived, `L line`
-# is storage for one line. libs/standard/web/http_server.w instantiates
-# them with char* (the connection's read buffer and a malloc'd line);
-# libs/standard/web/http_server_checked.w with a `ref byte[]` view and
+# is storage for one line. libs/standard/web/http_server.w and
+# libs/standard/web/http_client.w instantiate them with char* (the
+# connection's read buffer and a malloc'd line);
+# libs/standard/web/http_server_checked.w and
+# libs/standard/web/http_client_checked.w with a `ref byte[]` view and
 # a `refmut byte[]`, where every index is bounds checked. The scalars
 # live in http_scan_state, a record with no pointer in it, passed as
 # the type parameter S: http_scan_state* in one build and
@@ -108,6 +112,12 @@ int http_phase_failed():
 	return 10
 
 
+# A response's header block has ended and its caller has not said yet
+# what request it answers, which decides whether it has a body.
+int http_phase_head_done():
+	return 11
+
+
 # What a step returns. more: every byte passed was consumed and the
 # message is not complete.
 int http_event_more():
@@ -151,6 +161,11 @@ int http_event_closed():
 # passes http_scan_max_line() bytes never sees this.
 int http_event_line_room():
 	return 7
+
+
+# A response's header block has ended (http_phase_head_done()).
+int http_event_head():
+	return 8
 
 
 # Why the body reader stopped (s.fail). The start line and the header
@@ -232,6 +247,16 @@ struct http_scan_state:
 	int path_end
 	int query_start
 	int minor
+	# A response's start line and what came of it: the status code of
+	# the last status line read, how many interim (1xx) responses were
+	# skipped in front of it, 1 once the header block of the response
+	# itself has ended (the status is then its status), and how its
+	# body is delimited (a response_body_*() value of
+	# http_client_scan.w).
+	int status
+	int rounds
+	int head_complete
+	int framing
 	# What the caller's kind of message made of it: 1 when the
 	# connection may carry another message, the caller's own error
 	# code, and 1 when that error is a line over the limit.
@@ -271,6 +296,10 @@ void http_scan_begin[S](S s):
 	s.path_end = 0
 	s.query_start = 0
 	s.minor = 1
+	s.status = 0
+	s.rounds = 0
+	s.head_complete = 0
+	s.framing = 0
 	s.keep_alive = 0
 	s.error = 0
 	s.oversize = 0
@@ -290,6 +319,18 @@ int http_scan_token_char(int c):
 	if ((c == 39) || (c == '*') || (c == '+') || (c == '-') || (c == '.')): return 1
 	if ((c == '^') || (c == '_') || (c == 96) || (c == '|') || (c == '~')): return 1
 	return 0
+
+
+# Byte j of "HTTP/1.", which starts the version on a request line and
+# a status line.
+int http_scan_version_char(int j):
+	if (j == 0): return 'H'
+	if (j == 1): return 'T'
+	if (j == 2): return 'T'
+	if (j == 3): return 'P'
+	if (j == 4): return '/'
+	if (j == 5): return '1'
+	return '.'
 
 
 int http_scan_hex(int c):

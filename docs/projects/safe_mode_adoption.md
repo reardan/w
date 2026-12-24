@@ -20,7 +20,8 @@ subset got in the way. The language rules themselves are in
 | JPEG decoding | `graphics/image/jpeg_scan.w`, `graphics/image/jpeg_checked.w` | 683 + 107 | 0 | `graphics/image/jpeg.w` (70 lines): the raw-pointer API, its storage, the `fcos` computation of the inverse DCT's basis (entry 30), and `jpeg_decode_oriented_n`, whose rotation is `image.w`'s. The decoder itself, floating point included, is all in the checked source |
 | bzip2 decoding | `libs/standard/compression/bzip2_scan.w`, `libs/standard/compression/bzip2_checked.w` | 673 + 161 | 0 | `libs/standard/compression/bzip2.w` (292 lines): the raw-pointer API (one-shot and incremental) and the buffers it grows. The decoder itself is all in the checked source |
 | xz and `.lzma` decoding, SHA-256 | `libs/standard/compression/xz_scan.w`, `libs/standard/compression/xz_checked.w`, `libs/standard/crypto/sha256_scan.w` | 1282 + 86 + 218 | 0 | `libs/standard/compression/xz.w` (148 lines): the raw-pointer API and the buffers it grows. The decoder itself, with its three integrity checks, is all in the checked source. `lib/sha256.w` and `libs/standard/crypto/sha2.w` are untouched: the compiler and every other caller still use them |
-| HTTP/1.1 request reading | `libs/standard/web/http_scan.w`, `libs/standard/web/http_server_scan.w`, `libs/standard/web/http_server_checked.w` | 737 + 202 + 412 | 0 | `libs/standard/web/http_server.w` (1162 lines): the loop that feeds the reader from a connection and fills a `ServerRequest`, and everything that is not reading a request (responses, routing, the accept loops). The request reader itself is all in the checked source |
+| HTTP/1.1 request reading | `libs/standard/web/http_scan.w`, `libs/standard/web/http_server_scan.w`, `libs/standard/web/http_server_checked.w` | 778 + 191 + 412 | 0 | `libs/standard/web/http_server.w` (1149 lines): the loop that feeds the reader from a connection and fills a `ServerRequest`, and everything that is not reading a request (responses, routing, the accept loops). The request reader itself is all in the checked source |
+| HTTP/1.1 response reading | `libs/standard/web/http_client_scan.w`, `libs/standard/web/http_client_checked.w`, over the same `http_scan.w` | 294 + 532 | 0 | `libs/standard/web/http_client.w` (1383 lines): connecting, TLS, sending the request, the idle-connection cache, the loop that feeds the reader from a connection and fills an `http_response`, and following a redirect (its target is resolved by `urlparse.w`). The response reader and the decision about a redirect are in the checked source |
 
 Lines are file lines, comments included. Before the port `lib/framing.w`
 had 262 lines, `structures/json.w` 791,
@@ -28,15 +29,18 @@ had 262 lines, `structures/json.w` 791,
 `zlib.w` 142, `crc32.w` 98, `adler32.w` 38,
 `graphics/image/jpeg.w` 523,
 `libs/standard/compression/bzip2.w` 746,
-`libs/standard/compression/xz.w` 1045 and
-`libs/standard/web/http_server.w` 1283.
+`libs/standard/compression/xz.w` 1045,
+`libs/standard/web/http_server.w` 1283 and
+`libs/standard/web/http_client.w` 1462.
 
 The ports follow the same shape, described under "One source, two
 instantiations" below: the code that reads untrusted bytes is written
 once, is compiled under `--safe` for checked programs, and is the same
 code the existing unchecked API runs. No existing module changed its
-API or its results (`http_server.w` checks its deadline at other
-moments and reserves less memory; see its findings). The existing
+API or its results (`http_server.w` and `http_client.w` check a
+deadline at other moments, `http_server.w` reserves less memory, and
+`http_client.w`'s `http_read_head`, which the HTTP fuzz harness
+calls, takes other parameters; see the findings). The existing
 tests were left alone except `lib/framing_test.w`, which gained one
 test, and
 `libs/standard/archive/zip_test.w` and `tar_test.w`, whose leak checks
@@ -1037,6 +1041,280 @@ checker": memory is no longer reserved from what a request announces,
 the deadline is checked at the start of a read and at each refill, a
 one-byte leak is gone, and five internal functions are gone.
 
+### HTTP responses
+
+- `libs/standard/web/http_scan.w` gained what a response needs of
+  the shared reader: the event `head` and the phase behind it (a
+  header block has ended and the caller must say what request it
+  answers before the framing can be picked), and four fields of
+  `http_scan_state`: the status, the count of interim responses,
+  whether the header block of the response itself has ended, and the
+  framing. `http_scan_version_char` moved there from
+  `http_server_scan.w`.
+- `libs/standard/web/http_client_scan.w` holds what only a response
+  has: the status line (`HTTP/1.<digit>`, three digits, 100 or more),
+  skipping interim 1xx responses (at most four), the framing rules
+  (`response_scan_framing`: no body for an answer to HEAD and for 204
+  and 304; then `Transfer-Encoding`, which must be exactly one
+  `chunked`; then `Content-Length`, which must be one number; then a
+  body to the end of the connection), what the end of the bytes means
+  in each phase (`response_scan_end`), `response_scan_step`, the
+  reader itself, and the rules about redirects:
+  `response_redirect_decision(status, has_location, followed,
+  max_redirects)` says deliver, follow or refuse, and
+  `response_redirect_to_get` that a 303 turns the next request into a
+  GET. `response_body_fits` is the cap on a buffered body.
+- `http_client.w` keeps its public API. `http_read_head` is the loop
+  around the shared reader for the status line and header block,
+  `http_stream_set_framing` calls `response_scan_framing`, and one
+  function, `http_stream_read_body`, replaces the three body readers
+  and the trailer reader: it steps the reader over the connection's
+  buffer and copies each span of body bytes to the caller.
+  `http_open` asks `response_redirect_decision` what to do with each
+  response. The buffering of `http_request` became
+  `http_stream_collect(s, limit)`, so that a stream that was not
+  opened over a socket can be collected the same way (the
+  differential test does). Connecting, TLS, sending the request, the
+  idle-connection cache and resolving a Location against the
+  request's URL are untouched.
+- `http_client_checked.w` is the checked counterpart, in two forms.
+  `http_parse_response(ref byte[] data, int head_request, int
+  max_body)` reads one response from bytes that are all there and
+  returns an owned `http_parsed_response`: state
+  (`response_reader_ready()`, `response_reader_failed()`,
+  `response_reader_closed()`), error code, status, HTTP minor
+  version, framing, keep-alive, the number of bytes the response
+  used, the body, and accessors for each header line,
+  `http_parsed_header(response, name)` (a repeated field joined with
+  `, ` as `http_response.headers` holds it), the Set-Cookie lines one
+  by one, and the redirect: `http_parsed_has_location`,
+  `http_parsed_location`, `http_parsed_redirect(response, followed,
+  max_redirects)` and `http_parsed_redirect_to_get`.
+  `http_response_reader` is for a connection:
+  `http_response_reader_feed` takes the bytes as they arrive,
+  `http_response_reader_end` says that the peer closed,
+  `http_response_reader_take` copies out what the reader has (also
+  while the response is incomplete: the status and fields once the
+  header block has ended), `http_response_reader_drain` hands out the
+  body bytes gathered so far for a caller that consumes a body as it
+  arrives, and `http_response_reader_next` starts the response to the
+  next request on the same connection. Reading the socket stays with
+  the caller, outside the checked parser.
+- Not in the checked subset: following a redirect. The checked module
+  says whether to follow and gives the Location's bytes; resolving
+  them against the request's URL is `urlparse.w`'s `url_resolve`,
+  which is raw-pointer code (entry 38).
+
+Entry 36 decided the files a second time: `response_scan_step` and
+the status line are generics over a record that only the client
+instantiates, so they cannot be in `http_scan.w`, which
+`http_server.w` imports. The checker rejected nothing in the new
+sources; the rules that shaped them (no field of a record passed next
+to the record, entry 21; restarting the state in a function of its
+own, W0413) were known from the request reader.
+
+In the checked build every read of an arriving byte, every read and
+write of the line being gathered, and every byte copied into the
+response's header text and body is bounds checked.
+
+**Error contract.** A malformed, oversized or cut-short response is
+reported as `response_bad_response_error()` 8,
+`response_headers_too_large_error()` 9,
+`response_body_too_large_error()` 10, `response_bad_chunk_error()` 11
+or `response_truncated_body_error()` 12: the values of
+`http_client.w`'s `http_error_*` constants, and the code
+`http_client.w` reports for the same bytes. No input makes the
+checked reader trap. A response fails when its status line or a
+header line is malformed, when a fifth interim response arrives, when
+its `Transfer-Encoding` is anything but one `chunked`, or, without
+one, its `Content-Length` is not one number of at most 1 GiB (8);
+when a status, header or trailer line is longer than 8192 bytes, a
+header block has more than 100 lines or 65,536 bytes, or a trailer
+block more than 65,536 bytes (9); when a chunk-size line is malformed or too long, a chunk is
+larger than 8 MiB or does not end in CRLF (11); when the bytes end
+inside a body that a length or chunks delimit (12; between a chunk
+and its CRLF it is 11, inside the head 8); and when the body is
+larger than the cap the caller passed (10: when the header block
+ends if a `Content-Length` announces it, otherwise at the bytes that
+pass the cap). Bytes that end before the first byte of a response are
+not an error but `response_reader_closed()`: a kept connection the
+server closed. The transport's own failures (`http_error_timeout` 5,
+`http_error_recv` 7) stay in `http_client.w`.
+
+Tests under `--safe`: `safe_http_client_runtime_test` checks, compiles
+and runs `tests/safe_http_client_runtime_fixture.w` (863 lines) the
+same way as the framing fixture, and `safe_opt_diff_test` includes
+it. The fixture reads a 150-input corpus
+(`tests/safe_http_response_corpus.w`) and compares the error, the
+status, the bytes used, and the length and a digest of a canonical
+text of the response (error, status, version, framing, keep-alive,
+the header fields sorted by name with repeated ones joined, the
+Set-Cookie lines in order, the body;
+`tests/safe_http_response_text.w`) with the corpus entry, as the
+answer to a GET and to a HEAD. The entries were computed by the old
+`http_client.w`, the file at commit `e5d7767`, on x86 and x64. 68
+inputs are responses that must be read (status lines in every
+accepted shape, interim responses, fields with their trimming and
+repeats, Set-Cookie lines, NUL and control bytes where the old
+reader accepts them, each framing rule, chunked bodies with
+extensions and trailers, redirects with one, two and no Location,
+and no bytes at all) and 82 must fail (59 with 8, 13 with 11, 10
+with 12). Each input is read whole by `http_parse_response` and by a
+reader fed 1, 5 and 4096 bytes at a time. The fixture also cuts
+inputs short (one of them at every byte), flips bits of two inputs,
+and builds its own responses in checked code at each limit and one
+past it: a status line and a header line of 8191 and 8192 bytes
+ending in CRLF and 8192 and 8193 ending in LF, a header line of an
+interim response, 100 and 101 header lines and a header block of
+65,536 and 65,537 bytes (each also behind an interim response with a
+block of the same size, which is counted on its own), a chunk-size
+line, a trailer line and a trailer block, four and five interim
+responses, a Content-Length and a chunk size at the cap and one
+over, and the caller's cap on the body at the size of a body and
+one under it in each framing. It reads bodies from 0 to 300,000 bytes in the
+three framings, thirty responses on one connection fed 333 bytes at
+a time with every fifth the answer to a HEAD, a body drained from the
+reader as it arrives with and without a cap, the reader's states
+(what it has midway, bytes fed behind a complete response, a failure
+that stays, the end of the input in each place), and the accessors
+and redirect decisions on corpus inputs. It ends with the debug
+allocator's live count. `tests/safe_http_response_tool.w` (74 lines,
+no `unsafe:` block) is a checked filter from standard input to the
+canonical text of the response on standard output; its exit status is
+the response's error.
+
+`tests/safe_http_client_diff_test.w` runs in default mode, for x86
+and x64, and holds both readers: `http_client.w` reading an
+`http_stream` whose connection gets its bytes from a scripted
+in-memory transport (`lib/transport.w`), and the checked reader. For
+every input it reads the response three ways and requires one
+canonical text of each: as the answer to a GET (`http_client.w` with
+the bytes arriving all at once, one at a time and in pieces of 1 to
+23 bytes, and with the body taken 1 to 7 bytes at a time;
+`http_parse_response`; an `http_response_reader` fed one byte at a
+time and in steps of 2 to 62), as the answer to a HEAD (the same
+readers), and under a cap on the body that the input picks between
+nothing and one byte more than its body (`http_stream_collect`, at
+once and in pieces; `http_parse_response`; a reader whose body is
+drained after every step). Where `http_client.w` was given one byte
+at a time, the number of bytes it took from the transport must be
+the checked readers' `consumed`. What the two make of a redirect
+(whether there is a Location, the decision when no redirect was
+followed, when five were and when the caller follows none, whether
+the next request becomes a GET, and the Location's bytes) is
+compared as a second text, and the keep-alive flag the shared reader
+computes must be what `http_response_keep_alive` says of the stored
+fields. The unchecked reader is also run with a transport that fails
+at a byte of the input, with a timeout and with an I/O error, and
+must report 5 and 7 (or, for an I/O error before the first byte, a
+connection that gave nothing). It covers every corpus input, also
+against its entry; every prefix of every input; every single-bit
+flip of every input; every byte replaced by each of NUL, LF, CR,
+space, colon, DEL, 0x80 and 0xFF, removed, and doubled; protocol
+tokens (line endings, status lines, header lines, sizes) inserted at
+random places, 80 variants per input; every status from 000 to 999
+in three responses; every combination of five statuses, two
+versions, nine `Transfer-Encoding` values, six `Content-Length`
+values, five `Connection` values and two bodies; 30 Content-Length
+values, each in two responses against five bodies, and 31 chunk
+sizes against six tails (zero, small, at and past each cap, past 32
+and 64 bits, signed, spaced, hex, empty, cut by a NUL byte); lines
+of 8190 to 8194 bytes and longer in each place a line can be, header
+blocks of 98 to 150 lines and of 65,530 to 70,000 bytes, in the
+response and in an interim response before it, trailer blocks
+likewise, and up to seven interim responses; 1,500 random pairs of
+corpus inputs joined; 3,000 random sequences of the tokens; and
+bodies of up to 300,000 bytes in the three framings, whole, cut, and
+under caps below, at and above their size: 197,090 inputs and
+2,845,468 compared readings, all equal, on both targets. It also
+compiles the checked tool under `--safe` and pipes responses through
+it.
+
+Before any of this, the old `http_client.w` and the new one were run
+over 207,260 inputs made the same ways by a script, each read whole,
+one byte at a time, in pieces, as the answer to a HEAD, with the body
+taken five bytes at a time, and with a timeout and an I/O error
+injected at a position derived from the input. Every canonical text,
+error code, connection error, count of bytes taken from the
+transport and sequence of read sizes was the same, on x64 and on
+x86, and the two targets agreed with each other (62,248 responses
+read, 121,049 failing with 8, 7,874 with 9, 9,301 with 11, 6,788
+with 12). Neither reader crashed.
+
+Thirteen deliberate faults were tried, and the differential test
+failed with each. Six were in the checked module alone (a body span
+short by a byte, a header value starting a byte late, `consumed` one
+too high from `http_parse_response` and from the reader, drained
+bytes not counted against the cap, the Location looked up under the
+wrong name); the fixture caught all six. Five were in the shared
+reader (five interim responses allowed, a status under 100 accepted,
+a body read after a 304, two `Content-Length` lines accepted, the
+keep-alive flag left on for a body to the end of the connection); the
+fixture caught all five, and of the existing tests
+`libs/standard/web/http_client_test.w` failed with one of them (the
+status) and `http_limits_test.w` with none. Two were in
+`http_client.w`'s own loop, where only the differential test and the
+existing tests can see them (the cap of `http_stream_collect` off by
+one, a Set-Cookie field dropped): `http_client_test.w` failed with
+the second.
+
+The fixture has three `unsafe:` blocks (its string literals, entry 6,
+and the debug allocator's live count twice, entry 11) and the corpus
+three (its string literals).
+
+**Cost.** Instructions executed (valgrind) by the checked tool and by
+the same filter over `http_client.w`, each reading the response on
+standard input and printing its status and the size of its body:
+
+| Input | x64 unchecked | x64 checked | Ratio | x86 unchecked | x86 checked | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 MiB by Content-Length, 13 header lines (1,049,080 bytes) | 19.7 M | 54.8 M | 2.78 | 28.3 M | 58.0 M | 2.05 |
+| 1 MiB in chunks of 4096 bytes (1,051,136 bytes) | 20.1 M | 55.2 M | 2.75 | 28.7 M | 58.4 M | 2.04 |
+| 1 MiB to the end of the connection (1,049,050 bytes) | 19.7 M | 54.8 M | 2.78 | 28.3 M | 58.0 M | 2.05 |
+| 99 header lines, six of them Set-Cookie, and 1,200 bytes (8,701 bytes) | 1,178,403 | 1,375,618 | 1.17 | 1,362,156 | 1,446,396 | 1.06 |
+| a JSON answer of 1,200 bytes, 13 header lines (1,701 bytes) | 277,089 | 331,599 | 1.20 | 315,971 | 361,635 | 1.14 |
+| a 302 with a Location (81 bytes) | 162,753 | 190,190 | 1.17 | 177,330 | 212,530 | 1.20 |
+
+A body is where the ratio is, as for requests. The checked reader
+appends each span to its body a byte at a time (27 instructions a
+byte) and `http_response_reader_take` copies the body again (25 a
+byte; entries 24 and 35): 54.5 M of the 54.8 M. The unchecked filter
+copies each span twice with `mem_copy`-style loops at 5 instructions
+a byte (out of the connection's buffer and into the gathered body),
+and its scripted transport, which stands in for the socket, copies
+each byte once more at 8: without that stand-in the unchecked side
+would be about 11.3 M and the ratio about 4.8. A head costs little
+more checked than unchecked. Looking a field up is another matter:
+`http_parsed_header` scans the header lines, because there is no
+checked map to put them in (entry 15), so writing the canonical text
+of the 99-line response, which sorts the names and looks each one
+up, takes the checked tool 15.6 M instructions and the unchecked
+filter, which reads its map, 1.6 M.
+
+The unchecked reader got faster where it reads lines. A program that
+reads one response through `http_read_head`,
+`http_stream_set_framing` and `http_stream_read`, before and after:
+
+| Input | x64 before | x64 after | x86 before | x86 after |
+|---|---:|---:|---:|---:|
+| 1 MiB by Content-Length | 19.69 M | 19.69 M | 25.12 M | 25.10 M |
+| 1 MiB in chunks of 4096 bytes | 20.32 M | 20.01 M | 25.83 M | 25.45 M |
+| 1 MiB to the end of the connection | 19.68 M | 19.68 M | 25.11 M | 25.09 M |
+| 99 header lines and 1,200 bytes | 1,820,785 | 1,045,953 | 2,134,364 | 1,192,786 |
+| a JSON answer of 1,200 bytes | 306,235 | 254,948 | 348,861 | 285,917 |
+| a 302 with a Location | 165,565 | 154,550 | 181,399 | 168,168 |
+
+The old reader called `connection_context_read_byte` for every byte
+of a head and of a chunk-size line and appended it to a string
+builder, then copied the name and the value of each field apart; the
+shared reader scans the connection's buffer in place. A body was
+already copied span by span, and still is.
+
+What changed besides speed is listed under "Findings outside the
+checker": `http_read_head` takes the reader's state, the deadline of
+a checked transport is consulted at other moments, and five internal
+functions are gone.
+
 ## How checked and unchecked code mix
 
 These are the rules as the compiler enforces them today, each confirmed
@@ -1174,11 +1452,11 @@ prints, under a `### Checked share` heading:
 
 | Sources | Files | Code lines | `unsafe:` blocks | Per 1000 lines |
 |---|---:|---:|---:|---:|
-| Libraries and tools | 24 | 4572 | 0 | 0.0 |
-| Tests and fixtures | 44 | 6746 | 83 | 12.3 |
-| All | 68 | 11318 | 83 | 7.3 |
+| Libraries and tools | 26 | 5029 | 0 | 0.0 |
+| Tests and fixtures | 48 | 8738 | 89 | 10.2 |
+| All | 74 | 13767 | 89 | 6.5 |
 
-35 build targets compile or check 102 roots under `--safe`. Not counted,
+36 build targets compile or check 110 roots under `--safe`. Not counted,
 because the checker trusts them: 59 audited runtime files and 2 attested
 modules.
 
@@ -1208,14 +1486,15 @@ sources, and `safe_opt_diff_test` recompiles every runtime fixture),
 because those are not manifest steps; and checked types compiled
 without the flag.
 
-The row to move is "Libraries and tools". It holds twenty-four files: the
-framing, JSON, DEFLATE, zlib, PNG, JPEG, bzip2, xz and HTTP request
-sources and their checked readers described above, the shared CRC-32,
+The row to move is "Libraries and tools". It holds twenty-six files: the
+framing, JSON, DEFLATE, zlib, PNG, JPEG, bzip2, xz, HTTP request and
+HTTP response sources and their checked readers described above, the shared CRC-32,
 Adler-32 and SHA-256 loops, `graphics/image/image_codes.w` and
 `lib/safe.w`. With
 framing and JSON alone it was 5 files and 483 code lines, with DEFLATE
 7 files and 900, with PNG 14 files and 1437, with JPEG 16 files and
-2009, with bzip2 18 files and 2567, and with xz 21 files and 3727.
+2009, with bzip2 18 files and 2567, with xz 21 files and 3727, and
+with HTTP requests 24 files and 4572.
 On the
 tree before this work the same report gave
 1 file and 11 code lines for that row (`lib/safe.w` alone), and 22
@@ -1544,6 +1823,17 @@ covers it.
     the exhaustive variants to the differential test, which runs
     without the debug allocator. Owner: new (a leak count that does
     not need the guarded allocator).
+38. **A checked client cannot follow a redirect.** Wanted: the
+    checked response reader handing its caller the URL of the next
+    request. The Location is a reference to resolve against the
+    request's URL, and `libs/standard/web/urlparse.w` (`url_parse`,
+    `url_resolve`) is raw-pointer code over C strings, which a
+    program compiled under `--safe` cannot import (entry 1's
+    diagnostic). Workaround: the decision is checked code
+    (`http_parsed_redirect`, the rule `http_open` runs) and the
+    Location is handed out as bytes; resolving it stays with
+    unchecked callers. Owner: the port of `urlparse.w`, the next
+    parser of untrusted input on this path.
 
 ## Findings outside the checker
 
@@ -1699,7 +1989,8 @@ covers it.
   `server_parse_request_line`, `server_read_headers`,
   `server_consume_trailers`, `server_read_chunked_body` and
   `server_read_length_body` were replaced by `request_scan_step`;
-  `server_store_header` is new; `server_note_read_failure` only maps
+  a field is stored with `http_client.w`'s `http_store_field_into`;
+  `server_note_read_failure` only maps
   a transport failure now, because an oversized line is reported by
   the reader. Nothing outside `http_server.w` used the removed
   functions (`libs/standard/orm/rest/viewset.w` uses
@@ -1714,6 +2005,52 @@ covers it.
   eight faults of the HTTP record made it fail; it reads well-formed
   requests over a socket. The request reader's tests are now the
   corpus, the fixture and the differential test.
+- **`http_client.w`'s reading internals changed.** `http_read_head(c,
+  resp, st)` takes the reader's `http_scan_state*` where it took an
+  `int*` for the version digit, which is now `st.minor`;
+  `tools/fuzz/harness_http.w`, its one caller outside the module,
+  was changed with it. `http_stream` lost `chunk_first` and gained
+  `scan` (the reader's state) and `line` (a chunked body's line
+  storage). `http_stream_read_length`, `http_stream_read_close`,
+  `http_stream_read_chunked`, `http_stream_consume_trailers` and
+  `http_trimmed_value` are gone; nothing outside the module used
+  them. `http_stream_collect`, `http_stream_read_body`,
+  `http_store_field` and `http_store_field_into` are new.
+  `http_parse_status_line`, `http_store_header` and
+  `http_store_header_into` keep their signatures and results and are
+  now wrappers over the shared reader, so the WebSocket client's
+  handshake (`websocket.w`) runs it too; the two `store` wrappers
+  copy the line first, one allocation each, because the shared
+  reader lowercases a name where it stands.
+- **The client consults a checked transport's deadline less often.**
+  As for requests: the old reader went through
+  `connection_context_fill` for every byte of a head and of a
+  chunk-size line. The new one calls it before the first byte of a
+  head, once at the start of every `http_stream_read`, and each time
+  it has used every buffered byte. A total timeout or a cancellation
+  that arrives while buffered bytes are being parsed is noticed at
+  the next of those moments.
+- **What the response reader accepts was preserved, including what a
+  stricter one would refuse.** A NUL byte ends a line's text here
+  too: `HTTP/1.1 200 OK\0junk` is a status line, and a header value,
+  a Content-Length and a chunk size stop at a NUL byte. Any digit is
+  accepted after `HTTP/1.`. A response with both `Transfer-Encoding:
+  chunked` and a `Content-Length` is read as chunked without an
+  error. The header lines of an interim response and the lines of a
+  trailer block are counted against the size limits and otherwise
+  not looked at (a line with no colon passes), and trailer lines are
+  not counted against the 100-line limit. Header values may hold
+  control bytes. The corpus pins each of these; refusing them would
+  be a change to `http_client.w` to make on its own.
+- **The sum of a chunked response body is not capped by the reader.**
+  A chunk is at most 8 MiB, but only the caller's cap bounds the
+  body: `http_request` passes `max_body_bytes` (64 MiB by default),
+  and a stream opened with `http_open` has `max_stream_bytes`, which
+  is no cap unless the request sets one or belongs to a client. The
+  checked reader always takes a cap from its caller.
+- **`http_client_test` sees little of the reader either.** Of the
+  seven faults of the HTTP response record that reach `http_client.w`
+  it failed with two; `http_limits_test` with none.
 - Tooling friction met during the port (`wtest`'s cached import
   failures, `wtest --available` and qemu, the excerpt of entry 8) is in
   `docs/projects/ai_tooling_next_steps.md`.
@@ -1756,7 +2093,10 @@ audited runtime file or in the generator.
    continues where it stopped (`bzip2_run`, `xz_step`). A parser that
    read from a connection becomes a state machine over the bytes that
    have arrived, which returns to the caller for more
-   (`request_scan_step`); reading the socket stays in the caller.
+   (`request_scan_step`, `response_scan_step`); reading the socket
+   stays in the caller. When two modules share a scan file, a generic
+   over a record that only one of them instantiates goes in a file of
+   that module's own (entry 36).
    Rewire the existing module onto it and run
    its existing tests unchanged. Make sure the existing module uses
    every generic that takes a record, or `check` of its importers

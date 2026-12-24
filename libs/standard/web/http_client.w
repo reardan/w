@@ -32,6 +32,7 @@
 #   http_stream* http_open(http_req* req)          never returns 0
 #   http_response* http_stream_headers(http_stream* s)
 #   int http_stream_read(http_stream* s, char* buf, int cap)
+#   http_response* http_stream_collect(http_stream* s, int limit)   closes s
 #   void http_stream_close(http_stream* s)
 #   void http_client_close_idle()
 #   int http_error_*()  /  char* http_error_string(int code)
@@ -75,6 +76,7 @@ import libs.standard.net.dns
 import libs.standard.net.tls
 import lib.mem
 import lib.transport_tls
+import libs.standard.web.http_client_scan
 
 
 # Explicit clients own at most one active stream. Separate instances can run
@@ -156,7 +158,6 @@ struct http_stream:
 	http_response* resp
 	int body_mode
 	int body_remaining
-	int chunk_first
 	int body_complete
 	int reuse_ok
 	int error
@@ -167,6 +168,11 @@ struct http_stream:
 	int deadline_ms
 	int stream_limit
 	int bytes_read
+	# The response reader's state (libs/standard/web/http_client_scan.w)
+	# and, once a chunked body is read, storage for its chunk-size and
+	# trailer lines.
+	http_scan_state* scan
+	char* line
 
 
 /* Limits (fail closed when exceeded) and defaults */
@@ -661,57 +667,30 @@ int http_send_request(ConnectionContext* c, http_req* req, URL* u, char* method,
 
 /* Response head parsing */
 
+# The parsing is libs/standard/web/http_client_scan.w's
+# response_scan_step over libs/standard/web/http_scan.w, which
+# libs/standard/web/http_client_checked.w also runs. The functions here
+# hand it the bytes the connection has buffered, refill the buffer when
+# it asks for more, and copy what it reports into the response.
+
 # "HTTP/1.<d> <3 digits>[ reason]". Returns 1/0.
 int http_parse_status_line(char* line, int* out_status, int* out_minor):
-	if (starts_with(line, c"HTTP/1.") == 0): return 0
-	int d = line[7] & 255
-	if ((d < '0') || (d > '9')): return 0
-	if (line[8] != ' '): return 0
-	int status = 0
-	int digits = 0
-	int i = 9
-	while ((line[i] >= '0') && (line[i] <= '9')):
-		status = status * 10 + (line[i] - '0')
-		digits = digits + 1
-		i = i + 1
-	if (digits != 3): return 0
-	if ((line[i] != 0) && (line[i] != ' ')): return 0
-	if (status < 100): return 0
-	*out_status = status
-	*out_minor = d - '0'
+	http_scan_state state
+	http_scan_state* st = &state
+	st.line_end = strlen(line)
+	if (response_scan_status(st, line) == 0): return 0
+	*out_status = st.status
+	*out_minor = st.minor
 	return 1
 
 
-# Value bytes of a header line with surrounding spaces/tabs trimmed,
-# as a fresh allocation.
-char* http_trimmed_value(char* line, int start, int end):
-	while ((start < end) && ((line[start] == ' ') || (line[start] == 9))): start = start + 1
-	while ((end > start) && ((line[end - 1] == ' ') || (line[end - 1] == 9))): end = end - 1
-	return substring(line, start, end)
-
-
-# Parses "Name: value" into headers (name lowercased, duplicates joined
-# with ", "). Returns 1, or 0 on a malformed line (obs-fold, empty or
-# non-token name). Shared with libs/standard/web/http_server.w's request
-# header parsing (issue #235), which mirrors this response-side parser.
-int http_store_header_into(map[char*, char*] headers, char* line, int length):
-	int first = line[0] & 255
-	if ((first == ' ') || (first == 9)):
-		# Obsolete line folding: fail closed.
-		return 0
-	int colon = 0
-	while ((line[colon] != 0) && (line[colon] != ':')): colon = colon + 1
-	if ((line[colon] != ':') || (colon == 0)): return 0
-	int i = 0
-	while (i < colon):
-		if (http_is_token_char(line[i] & 255) == 0): return 0
-		i = i + 1
-	char* name = substring(line, 0, colon)
-	i = 0
-	while (name[i] != 0):
-		name[i] = http_lower_char(name[i] & 255)
-		i = i + 1
-	char* value = http_trimmed_value(line, colon + 1, length)
+# Stores a header field the shared reader parsed: its lowercased name
+# is line[0 .. name_end), its value line[value_start .. value_end). A
+# name seen before gets the value joined on with ", ". Shared with
+# libs/standard/web/http_server.w's request headers.
+void http_store_field_into(map[char*, char*] headers, char* line, int name_end, int value_start, int value_end):
+	char* name = str_copy_range(line, 0, name_end)
+	char* value = str_copy_range(line, value_start, value_end)
 	if (name in headers):
 		char* old = headers[name]
 		char* joined_head = strjoin(old, c", ")
@@ -722,97 +701,106 @@ int http_store_header_into(map[char*, char*] headers, char* line, int length):
 		headers[name] = joined
 	else: headers[name] = value
 	free(name)
-	return 1
+
+
+# The same into a response, which also keeps every Set-Cookie field on
+# its own: joining those with ", " would lose where one ends.
+void http_store_field(http_response* resp, char* line, int name_end, int value_start, int value_end):
+	http_store_field_into(resp.headers, line, name_end, value_start, value_end)
+	if (name_end != 10): return
+	char* cookie_name = c"set-cookie"
+	int i = 0
+	while (i < 10):
+		if (line[i] != cookie_name[i]): return
+		i = i + 1
+	resp.set_cookie_fields.push(str_copy_range(line, value_start, value_end))
+
+
+# Parses "Name: value" (the `length` bytes at line) into headers (name
+# lowercased, duplicates joined with ", "). Returns 1, or 0 on a
+# malformed line (obs-fold, empty or non-token name). The shared parser
+# lowercases the name where it stands, so it works on a copy and the
+# caller's line is left as it was.
+int http_store_header_into(map[char*, char*] headers, char* line, int length):
+	if (length <= 0): return 0
+	http_scan_state state
+	http_scan_state* st = &state
+	st.line_end = length
+	char* copy = str_copy_range(line, 0, length)
+	int ok = http_scan_header(st, copy)
+	if (ok != 0): http_store_field_into(headers, copy, st.name_end, st.value_start, st.value_end)
+	free(copy)
+	return ok
 
 
 int http_store_header(http_response* resp, char* line, int length):
-	if (http_store_header_into(resp.headers, line, length) == 0): return 0
-	# The shared parser has validated the name; retain only exact Set-Cookie.
-	char* cookie_name = c"set-cookie:"
-	int i = 0
-	while (i < 11):
-		if ((i >= length) || (http_lower_char(line[i] & 255) != cookie_name[i])): return 1
-		i = i + 1
-	resp.set_cookie_fields.push(http_trimmed_value(line, 11, length))
-	return 1
+	if (length <= 0): return 0
+	http_scan_state state
+	http_scan_state* st = &state
+	st.line_end = length
+	char* copy = str_copy_range(line, 0, length)
+	int ok = http_scan_header(st, copy)
+	if (ok != 0): http_store_field(resp, copy, st.name_end, st.value_start, st.value_end)
+	free(copy)
+	return ok
 
 
 # Reads the status line and header block into resp, skipping interim
-# 1xx responses. Returns 1 on success, 0 on error (resp.error set),
-# -1 when the connection yielded no bytes at all (stale keep-alive
-# candidate; resp.error left for the caller).
-int http_read_head(ConnectionContext* c, http_response* resp, int* out_minor):
-	string_builder* line = string_new()
-	int rounds = 0
-	while (1):
-		int got = connection_context_read_line(c, line, http_error_headers_too_large)
-		if (got <= 0):
-			int no_bytes = 0
-			if (c.received_any == 0):
-				if (got == 0): no_bytes = 1
-				else if (c.error == http_error_recv): no_bytes = 1
-			string_free(line)
-			if (no_bytes != 0): return (-1)
-			if (c.error != 0): http_response_set_error(resp, c.error)
-			else: http_response_set_error(resp, http_error_bad_response)
-			return 0
-		int status = 0
-		int minor = 1
-		if (http_parse_status_line(line.data, &status, &minor) == 0):
-			string_free(line)
-			http_response_set_error(resp, http_error_bad_response)
-			return 0
-		int interim = 0
-		if ((status >= 100) && (status <= 199)): interim = 1
-		int total = 0
-		int count = 0
-		int in_block = 1
-		while (in_block != 0):
-			got = connection_context_read_line(c, line, http_error_headers_too_large)
-			if (got <= 0):
-				if (c.error != 0): http_response_set_error(resp, c.error)
-				else: http_response_set_error(resp, http_error_bad_response)
-				string_free(line)
-				return 0
-			if (line.length == 0): in_block = 0
+# 1xx responses. st is the reader's state for this response: the same
+# one goes to http_stream_set_framing and the body reads, and st.minor
+# is the digit of "HTTP/1.x". Returns 1 on success, 0 on error
+# (resp.error set), -1 when the connection yielded no bytes at all
+# (stale keep-alive candidate; resp.error left for the caller).
+int http_read_head(ConnectionContext* c, http_response* resp, http_scan_state* st):
+	response_scan_begin(st)
+	int room = http_scan_max_line()
+	char* line = cast(char*, malloc(room))
+	wstream* r = c.reader
+	int result = 2
+	# The connection is consulted before the first byte, as when each
+	# byte was read through it: a deadline that has passed or a
+	# cancelled task ends the read even when bytes are buffered.
+	int filled = connection_context_fill(c)
+	while (result == 2):
+		int event = http_event_more()
+		if (filled > 0):
+			st.pos = r.position
+			event = response_scan_step(st, r.buffer, r.limit, line, room, 0)
+			r.position = st.pos
+			if (event == http_event_more()): filled = connection_context_fill(c)
+		if (event == http_event_more()):
+			if (filled < 0):
+				if ((c.received_any == 0) && (c.error == http_error_recv)): result = 0 - 1
+				else:
+					http_response_set_error(resp, c.error)
+					result = 0
+			else if (filled == 0): event = response_scan_end(st)
+		if (event == http_event_header()): http_store_field(resp, line, st.name_end, st.value_start, st.value_end)
+		else if (event == http_event_head()):
+			resp.status = st.status
+			result = 1
+		else if (event == http_event_closed()):
+			if (c.received_any == 0): result = 0 - 1
 			else:
-				total = total + line.length + 2
-				count = count + 1
-				if ((total > http_max_header_bytes) || (count > http_max_header_count)):
-					http_response_set_error(resp, http_error_headers_too_large)
-					string_free(line)
-					return 0
-				if (interim == 0):
-					if (http_store_header(resp, line.data, line.length) == 0):
-						http_response_set_error(resp, http_error_bad_response)
-						string_free(line)
-						return 0
-		if (interim == 0):
-			resp.status = status
-			*out_minor = minor
-			string_free(line)
-			return 1
-		rounds = rounds + 1
-		if (rounds > 4):
-			http_response_set_error(resp, http_error_bad_response)
-			string_free(line)
-			return 0
-	return 0
+				http_response_set_error(resp, http_error_bad_response)
+				result = 0
+		else if (event == http_event_error()):
+			# As connection_context_read_line reported an oversized line.
+			if (st.oversize != 0): c.error = st.error
+			http_response_set_error(resp, st.error)
+			result = 0
+		else if (event == http_event_line_room()):
+			# Not reachable: `line` has room for the longest line the
+			# reader accepts. Fail the response rather than loop.
+			http_response_set_error(resp, http_error_headers_too_large)
+			result = 0
+	free(line)
+	return result
 
 
 # Content-Length value: digits only, capped. Returns the length or -1.
 int http_parse_content_length(char* value):
-	if (value[0] == 0): return (-1)
-	int result = 0
-	int i = 0
-	while (value[i] != 0):
-		int d = value[i] & 255
-		if ((d < '0') || (d > '9')): return (-1)
-		if (result > 107374182): return (-1)
-		result = result * 10 + (d - '0')
-		i = i + 1
-	if (result > http_max_body_bytes): return (-1)
-	return result
+	return http_scan_length(value, 0, strlen(value))
 
 
 # Whether the response allows keeping the connection open afterwards.
@@ -834,7 +822,6 @@ http_stream* http_stream_new():
 	s.resp = http_response_new()
 	s.body_mode = http_body_none
 	s.body_remaining = 0
-	s.chunk_first = 1
 	s.body_complete = 0
 	s.reuse_ok = 0
 	s.error = 0
@@ -845,6 +832,9 @@ http_stream* http_stream_new():
 	s.deadline_ms = 0
 	s.stream_limit = 0
 	s.bytes_read = 0
+	s.scan = new http_scan_state()
+	response_scan_begin(s.scan)
+	s.line = 0
 	return s
 
 
@@ -888,155 +878,76 @@ void http_stream_release_conn(http_stream* s):
 	else: connection_context_destroy(c)
 
 
-# Decides body framing from the response (RFC 9112 6.3). Returns 1, or
-# 0 with the error set.
+# Decides body framing from the response head that http_read_head read
+# with s.scan (RFC 9112 6.3; the rules are response_scan_framing's).
+# Returns 1, or 0 with the error set.
 int http_stream_set_framing(http_stream* s, char* method):
-	http_response* resp = s.resp
-	int status = resp.status
-	int no_body = 0
-	if (strcmp(method, c"HEAD") == 0): no_body = 1
-	if ((status == 204) || (status == 304)): no_body = 1
-	if (no_body != 0):
-		s.body_mode = http_body_none
-		s.body_remaining = 0
-		return 1
-	char* te = http_response_header(resp, c"transfer-encoding")
-	if (te != 0):
-		# Only plain chunked is decodable; anything else fails closed.
-		char* trimmed = http_trimmed_value(te, 0, strlen(te))
-		int is_chunked = http_str_ieq(trimmed, c"chunked")
-		free(trimmed)
-		if (is_chunked == 0):
-			http_stream_fail(s, http_error_bad_response)
-			return 0
-		s.body_mode = http_body_chunked
-		s.body_remaining = 0
-		s.chunk_first = 1
-		return 1
-	char* cl = http_response_header(resp, c"content-length")
-	if (cl != 0):
-		int length = http_parse_content_length(cl)
-		if (length < 0):
-			http_stream_fail(s, http_error_bad_response)
-			return 0
-		s.body_mode = http_body_length
-		s.body_remaining = length
-		return 1
-	s.body_mode = http_body_close
-	s.body_remaining = 0
-	return 1
-
-
-int http_stream_read_length(http_stream* s, char* out, int cap):
-	int want = cap
-	if (want > s.body_remaining): want = s.body_remaining
-	int got = connection_context_read(s.conn, out, want)
-	if (got < 0):
-		http_stream_fail(s, s.conn.error)
-		return (-1)
-	if (got == 0):
-		http_stream_fail(s, http_error_truncated_body)
-		return (-1)
-	s.body_remaining = s.body_remaining - got
-	if (s.body_remaining == 0):
-		s.body_complete = 1
-		http_stream_release_conn(s)
-	return got
-
-
-int http_stream_read_close(http_stream* s, char* out, int cap):
-	int got = connection_context_read(s.conn, out, cap)
-	if (got < 0):
-		http_stream_fail(s, s.conn.error)
-		return (-1)
-	if (got == 0):
-		s.body_complete = 1
-		http_stream_release_conn(s)
+	http_scan_state* st = s.scan
+	int head_request = 0
+	if (strcmp(method, c"HEAD") == 0): head_request = 1
+	int failed = response_scan_framing(st, head_request)
+	if (failed != 0):
+		http_stream_fail(s, failed)
 		return 0
-	return got
+	s.body_mode = st.framing
+	s.body_remaining = 0
+	if (s.body_mode == http_body_length): s.body_remaining = st.body_remaining
+	return 1
 
 
 # Chunk-size line: hex digits, then optional spaces and an optional
 # ";extensions" tail which is ignored. Returns the size, or -1 when
 # malformed or over http_max_chunk_size().
 int http_parse_chunk_size(char* line):
-	int value = 0
-	int digits = 0
-	int i = 0
-	while (hex_decode_char(line[i] & 255) >= 0):
-		value = value * 16 + hex_decode_char(line[i] & 255)
-		digits = digits + 1
-		if (value > http_max_chunk_size): return (-1)
-		i = i + 1
-	if (digits == 0): return (-1)
-	while ((line[i] == ' ') || (line[i] == 9)): i = i + 1
-	if ((line[i] != 0) && (line[i] != ';')): return (-1)
-	return value
+	return http_scan_chunk_size(line, strlen(line))
 
 
-# Consumes trailer lines after the terminal 0-size chunk. Contents
-# are discarded but stay bounded. Returns 1, or 0 with the error set.
-int http_stream_consume_trailers(http_stream* s):
-	string_builder* line = string_new()
-	int total = 0
+# Next body bytes into out, whatever the framing: the shared reader
+# takes them out of the connection's buffer, at most cap at a time, and
+# reads the chunk sizes, the chunk endings and the trailers between
+# them. Returns the count (>= 1), 0 at the end of the body, or -1 on
+# error.
+int http_stream_read_body(http_stream* s, char* out, int cap):
+	ConnectionContext* c = s.conn
+	http_scan_state* st = s.scan
+	wstream* r = c.reader
+	int room = http_scan_max_line()
+	if ((s.line == 0) && (s.body_mode == http_body_chunked)): s.line = cast(char*, malloc(room))
+	# The connection is consulted on every call, as when each read went
+	# through it: a deadline that has passed or a cancelled task ends
+	# the read even when bytes are buffered.
+	int filled = connection_context_fill(c)
 	while (1):
-		int got = connection_context_read_line(s.conn, line, http_error_headers_too_large)
-		if (got <= 0):
-			if (s.conn.error != 0): http_stream_fail(s, s.conn.error)
-			else: http_stream_fail(s, http_error_truncated_body)
-			string_free(line)
-			return 0
-		if (line.length == 0):
-			string_free(line)
-			return 1
-		total = total + line.length + 2
-		if (total > http_max_header_bytes):
-			http_stream_fail(s, http_error_headers_too_large)
-			string_free(line)
-			return 0
-	return 0
-
-
-int http_stream_read_chunked(http_stream* s, char* out, int cap):
-	while (1):
-		if (s.body_remaining > 0):
-			int want = cap
-			if (want > s.body_remaining): want = s.body_remaining
-			int got = connection_context_read(s.conn, out, want)
-			if (got < 0):
-				http_stream_fail(s, s.conn.error)
+		int event = http_event_more()
+		if (filled > 0):
+			st.pos = r.position
+			event = response_scan_step(st, r.buffer, r.limit, s.line, room, cap)
+			r.position = st.pos
+			if (event == http_event_more()): filled = connection_context_fill(c)
+		if (event == http_event_more()):
+			if (filled < 0):
+				http_stream_fail(s, c.error)
 				return (-1)
-			if (got == 0):
-				http_stream_fail(s, http_error_truncated_body)
-				return (-1)
-			s.body_remaining = s.body_remaining - got
+			if (filled == 0): event = response_scan_end(st)
+		if (event == http_event_body()):
+			int got = st.span_end - st.span_start
+			mem_copy(out, r.buffer + st.span_start, got)
+			if (s.body_mode == http_body_length): s.body_remaining = st.body_remaining
+			if (st.phase == http_phase_done()):
+				s.body_complete = 1
+				http_stream_release_conn(s)
 			return got
-		# At a chunk boundary: read the next chunk-size line.
-		if (s.chunk_first == 0):
-			if (connection_context_expect_crlf(s.conn) == 0):
-				if (s.conn.error != 0): http_stream_fail(s, s.conn.error)
-				else: http_stream_fail(s, http_error_bad_chunk)
-				return (-1)
-		string_builder* line = string_new()
-		int got_line = connection_context_read_line(s.conn, line, http_error_bad_chunk)
-		if (got_line <= 0):
-			if (s.conn.error != 0): http_stream_fail(s, s.conn.error)
-			else: http_stream_fail(s, http_error_truncated_body)
-			string_free(line)
-			return (-1)
-		int size = http_parse_chunk_size(line.data)
-		string_free(line)
-		if (size < 0):
-			http_stream_fail(s, http_error_bad_chunk)
-			return (-1)
-		s.chunk_first = 0
-		if (size == 0):
-			if (http_stream_consume_trailers(s) == 0): return (-1)
+		if (event == http_event_done()):
 			s.body_complete = 1
 			http_stream_release_conn(s)
 			return 0
-		s.body_remaining = size
-	return 0
+		if (event != http_event_more()):
+			# As connection_context_read_line reported an oversized line.
+			if ((event == http_event_error()) && (st.oversize != 0)): c.error = st.error
+			if (event == http_event_error()): http_stream_fail(s, st.error)
+			else: http_stream_fail(s, http_error_bad_response)
+			return (-1)
+	return (-1)
 
 
 # Next body bytes into buf. Returns the count (>= 1), 0 at the end of
@@ -1047,10 +958,8 @@ int http_stream_read_raw(http_stream* s, char* buf, int cap):
 	if (s.body_complete != 0): return 0
 	if (s.conn == 0): return 0
 	if (cap <= 0): return 0
-	if (s.body_mode == http_body_length): return http_stream_read_length(s, buf, cap)
-	if (s.body_mode == http_body_chunked): return http_stream_read_chunked(s, buf, cap)
-	if (s.body_mode == http_body_close): return http_stream_read_close(s, buf, cap)
-	return 0
+	if (s.body_mode == http_body_none): return 0
+	return http_stream_read_body(s, buf, cap)
 
 
 int http_stream_read(http_stream* s, char* buf, int cap):
@@ -1077,6 +986,8 @@ void http_stream_close(http_stream* s):
 	if (s.owner != 0): s.owner.active = 0
 	if (s.resp != 0): http_response_free(s.resp)
 	if (s.cache_host != 0): free(s.cache_host)
+	if (s.line != 0): free(s.line)
+	free(s.scan)
 	free(s)
 
 
@@ -1209,8 +1120,8 @@ int http_open_attempt(http_stream* s, http_req* req, URL* u, char* method, int i
 			return 0
 		http_stream_fail(s, send_error)
 		return 0
-	int minor = 1
-	int head = http_read_head(c, s.resp, &minor)
+	http_scan_state* st = s.scan
+	int head = http_read_head(c, s.resp, st)
 	if (head < 0):
 		int head_error = c.error
 		connection_context_destroy(c)
@@ -1229,13 +1140,12 @@ int http_open_attempt(http_stream* s, http_req* req, URL* u, char* method, int i
 	s.cache_port = u.port
 	if (http_stream_set_framing(s, method) == 0): return 0
 	s.reuse_ok = 0
-	if (s.body_mode != http_body_close):
-		if (http_response_keep_alive(s.resp, minor) != 0):
-			if (http_req_allows_reuse(req) != 0): s.reuse_ok = 1
-	if (s.body_mode == http_body_none):
-		s.body_complete = 1
-		http_stream_release_conn(s)
-	else if ((s.body_mode == http_body_length) && (s.body_remaining == 0)):
+	# st.keep_alive: the head allows another response on this connection
+	# and the body does not run to its end.
+	if (st.keep_alive != 0):
+		if (http_req_allows_reuse(req) != 0): s.reuse_ok = 1
+	if (st.phase == http_phase_done()):
+		# No body, or a Content-Length of 0.
 		s.body_complete = 1
 		http_stream_release_conn(s)
 	return 1
@@ -1286,7 +1196,7 @@ void http_stream_redirect_reset(http_stream* s):
 	s.error = 0
 	s.body_mode = http_body_none
 	s.body_remaining = 0
-	s.chunk_first = 1
+	response_scan_begin(s.scan)
 	s.body_complete = 0
 	s.reuse_ok = 0
 	if (s.cache_host != 0):
@@ -1297,9 +1207,7 @@ void http_stream_redirect_reset(http_stream* s):
 
 
 int http_status_is_redirect(int status):
-	if ((status == 301) || (status == 302) || (status == 303)): return 1
-	if ((status == 307) || (status == 308)): return 1
-	return 0
+	return response_is_redirect(status)
 
 
 # Opens a streaming request: validates, connects, sends, parses the
@@ -1351,39 +1259,42 @@ http_stream* http_open(http_req* req):
 	int done = 0
 	while (done == 0):
 		if (http_open_single(s, req, u, method, include_body) == 0): done = 1
-		else if (http_status_is_redirect(s.resp.status) == 0): done = 1
-		else if (req.max_redirects <= 0): done = 1
 		else:
+			# What the status and the Location field mean is
+			# http_client_scan.w's rule, shared with checked callers;
+			# resolving the Location against the URL is urlparse.w's.
 			char* location = http_response_header(s.resp, c"location")
-			if (location == 0): done = 1
+			int has_location = 0
+			if (location != 0): has_location = 1
+			int decision = response_redirect_decision(s.resp.status, has_location, redirects, req.max_redirects)
+			if (decision == response_redirect_deliver()): done = 1
+			else if (decision == response_redirect_refuse()):
+				http_stream_fail(s, http_error_too_many_redirects)
+				done = 1
 			else:
 				redirects = redirects + 1
-				if (redirects > req.max_redirects):
-					http_stream_fail(s, http_error_too_many_redirects)
+				URL* next = http_redirect_target(u, location)
+				if (next == 0):
+					http_stream_fail(s, http_error_bad_url)
 					done = 1
 				else:
-					URL* next = http_redirect_target(u, location)
-					if (next == 0):
-						http_stream_fail(s, http_error_bad_url)
+					int next_error = http_validate_url(next)
+					if (next_error != 0):
+						url_free(next)
+						http_stream_fail(s, next_error)
+						done = 1
+					else if (cast(int, req.approve_redirect) != 0 && req.approve_redirect(req.redirect_context, u, next, s.resp.status) == 0):
+						url_free(next)
 						done = 1
 					else:
-						int next_error = http_validate_url(next)
-						if (next_error != 0):
-							url_free(next)
-							http_stream_fail(s, next_error)
-							done = 1
-						else if (cast(int, req.approve_redirect) != 0 && req.approve_redirect(req.redirect_context, u, next, s.resp.status) == 0):
-							url_free(next)
-							done = 1
-						else:
-							if (s.resp.status == 303):
-								# 303 See Other: switch to GET, drop the body.
-								method = c"GET"
-								include_body = 0
-							http_stream_redirect_reset(s)
-							url_free(u)
-							u = next
-							followed = redirects
+						if (response_redirect_to_get(s.resp.status) != 0):
+							# 303 See Other: switch to GET, drop the body.
+							method = c"GET"
+							include_body = 0
+						http_stream_redirect_reset(s)
+						url_free(u)
+						u = next
+						followed = redirects
 	s.resp.redirect_count = followed
 	s.resp.final_url = url_unparse(u)
 	url_free(u)
@@ -1392,19 +1303,15 @@ http_stream* http_open(http_req* req):
 
 /* Buffered convenience API */
 
-# Performs the request and buffers the whole body. Never returns 0;
-# check resp.error. On a mid-body failure resp.error is set and
-# resp.body holds the bytes received so far. A body longer than
-# req.max_body_bytes (http_default_max_response_bytes when 0) fails
-# with http_error_body_too_large -- before any body byte is read when
-# Content-Length already announces it. resp.body is always non-null
-# and NUL-terminated.
-http_response* http_request(http_req* req):
-	http_stream* s = http_open(req)
+# Reads the rest of an opened stream's body into its response, closes
+# the stream and returns the response. A body longer than limit fails
+# with http_error_body_too_large: before any body byte is read when
+# Content-Length already announces it, otherwise at the read that
+# would pass the limit, with the earlier reads kept. resp.body is
+# always non-null and NUL-terminated.
+http_response* http_stream_collect(http_stream* s, int limit):
 	http_response* resp = s.resp
-	int limit = http_default_max_response_bytes
-	if ((req != 0) && (req.max_body_bytes > 0)): limit = req.max_body_bytes
-	if ((s.error == 0) && (s.body_mode == http_body_length) && (s.body_remaining > limit)):
+	if ((s.error == 0) && (s.body_mode == http_body_length) && (response_body_fits(0, s.body_remaining, limit) == 0)):
 		http_stream_fail(s, http_error_body_too_large)
 	if (s.error == 0):
 		string_builder* body = string_new()
@@ -1413,7 +1320,7 @@ http_response* http_request(http_req* req):
 		while (more != 0):
 			int got = http_stream_read(s, scratch, 8192)
 			if (got <= 0): more = 0
-			else if (got > limit - body.length):
+			else if (response_body_fits(body.length, got, limit) == 0):
 				http_stream_fail(s, http_error_body_too_large)
 				more = 0
 			else: string_append_bytes(body, scratch, got)
@@ -1427,6 +1334,20 @@ http_response* http_request(http_req* req):
 	s.resp = 0
 	http_stream_close(s)
 	return resp
+
+
+# Performs the request and buffers the whole body. Never returns 0;
+# check resp.error. On a mid-body failure resp.error is set and
+# resp.body holds the bytes received so far. A body longer than
+# req.max_body_bytes (http_default_max_response_bytes when 0) fails
+# with http_error_body_too_large -- before any body byte is read when
+# Content-Length already announces it. resp.body is always non-null
+# and NUL-terminated.
+http_response* http_request(http_req* req):
+	http_stream* s = http_open(req)
+	int limit = http_default_max_response_bytes
+	if ((req != 0) && (req.max_body_bytes > 0)): limit = req.max_body_bytes
+	return http_stream_collect(s, limit)
 
 
 # GET with default timeout and redirect handling. Never returns 0.

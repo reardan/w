@@ -43,17 +43,6 @@ int request_scan_fail[S](S s, int error, int oversize):
 	return http_event_error()
 
 
-# Byte j of "HTTP/1.".
-int request_scan_version_char(int j):
-	if (j == 0): return 'H'
-	if (j == 1): return 'T'
-	if (j == 2): return 'T'
-	if (j == 3): return 'P'
-	if (j == 4): return '/'
-	if (j == 5): return '1'
-	return '.'
-
-
 # Parses the request line line[0 .. s.line_end): "METHOD SP target SP
 # HTTP/1.<0|1>", exactly one space between the parts (RFC 9112 3). The
 # method is a token; the target has no space, control byte or DEL.
@@ -88,7 +77,7 @@ int request_scan_line[S, L](S s, L line):
 	if (end - version != 8): return 0
 	int k = 0
 	while (k < 7):
-		if ((line[version + k] & 255) != request_scan_version_char(k)): return 0
+		if ((line[version + k] & 255) != http_scan_version_char(k)): return 0
 		k = k + 1
 	int digit = line[version + 7] & 255
 	if ((digit != '0') && (digit != '1')): return 0
