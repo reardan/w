@@ -883,10 +883,18 @@ void interface_satisfied_note(int iface, int type):
 	interface_satisfied_interfaces.push(iface)
 
 
+# The definition check, below.
+int interface_witness_index(int type);
+int interface_witness_bounded_by(int w, int iface);
+void interface_witness_unbounded(int w, int def, generic_bound_record* bound, char* use_file, int use_line, int use_column, char* use_token);
+
+
 # 1 when the type provides every requirement of the interface; reports
 # nothing.
 int interface_type_satisfies(int iface, int type):
 	type = type_canonical(type)
+	int witness = interface_witness_index(type)
+	if (witness >= 0): return interface_witness_bounded_by(witness, iface)
 	if (interface_satisfied(iface, type)): return 1
 	interface_requirement* requirement = interface_records[iface].first
 	while (requirement != 0):
@@ -923,6 +931,11 @@ int interface_check_bound(int def, generic_bound_record* bound, int type, char* 
 	type = type_canonical(type)
 	if (interface_satisfied(iface, type)): return 1
 	interface_record* rec = interface_records[iface]
+	int witness = interface_witness_index(type)
+	if (witness >= 0):
+		if (interface_witness_bounded_by(witness, iface)): return 1
+		interface_witness_unbounded(witness, def, bound, use_file, use_line, use_column, use_token)
+		return 0
 	int failures = 0
 	char* first_reason = 0
 	interface_requirement* first = 0
@@ -1083,3 +1096,445 @@ void interface_registry_reset_checks():
 	if (cast(int, generic_struct_instance_types) != 0): interface_struct_instances_checked = generic_struct_instance_types.length
 	if (cast(int, interface_struct_types_checked) != 0):
 		while (interface_struct_types_checked.length > 0): interface_struct_types_checked.pop()
+
+
+/*
+The definition check (unit 5): the body of a generic function whose
+every type parameter is bounded is compiled once with a witness type in
+place of each parameter. A witness is an opaque record that has exactly
+what the bounds require: a function for each requirement, declared for
+the witness and given an empty body. The ordinary expression rules then
+accept the provided operations and reject the rest; the hooks behind
+witness_active (grammar/type_check.w) reword those rejections and refuse
+what a record value would otherwise be let through with (a cast, a
+literal, a condition).
+
+The witness instantiation and the requirement functions are compiled
+like any other code and nothing refers to them, so the check runs where
+such code never reaches the output: under 'w check', which writes none,
+and in a compile that drops unreached functions (code_generator/reloc.w:
+the default for an x86 or x64 Linux executable). A generic with an
+unbounded parameter is not checked here: nothing can stand for a type
+that may be used in any way.
+*/
+struct interface_witness:
+	int type      # the witness type
+	int def       # the generic definition
+	int param     # its parameter the type stands for
+
+
+list[interface_witness] interface_witnesses
+# The witnesses of the definition whose body is being compiled: the
+# only ones a value in that body can have (first index, count).
+int interface_witness_first
+int interface_witness_count
+# Definitions the check has looked at.
+int interface_definitions_checked
+
+
+# The witness record of a value of this type, or -1.
+int interface_witness_index(int type):
+	if (cast(int, interface_witnesses) == 0): return 0 - 1
+	if ((type == 0 - 1) || (type == 3)): return 0 - 1
+	int real = type_unqualified(type_real(type))
+	if (real < 0): return 0 - 1
+	if (type_get_pointer_level(real) > 0): return 0 - 1
+	if (witness_active):
+		for i in range(interface_witness_count):
+			if (interface_witnesses[interface_witness_first + i].type == real): return interface_witness_first + i
+		return 0 - 1
+	for i in range(interface_witnesses.length):
+		if (interface_witnesses[i].type == real): return i
+	return 0 - 1
+
+
+int witness_value(int type):
+	if (witness_active == 0): return 0
+	return interface_witness_index(type) >= 0
+
+
+# 1 when the bounds of the witness's parameter include the interface.
+int interface_witness_bounded_by(int w, int iface):
+	generic_bound_record* bound = generic_def_bounds(interface_witnesses[w].def)
+	while (bound != 0):
+		if ((bound.param == interface_witnesses[w].param) && (bound.interface == iface)): return 1
+		bound = bound.next
+	return 0
+
+
+char* interface_witness_param_name(int w):
+	return generic_def_param_name(interface_witnesses[w].def, interface_witnesses[w].param)
+
+
+# 'ordered' or 'ordered + shape': the bounds of the witness's parameter
+# as its header spells them. Caller frees.
+char* interface_witness_bounds_text(int w):
+	char* text = strclone(c"")
+	generic_bound_record* bound = generic_def_bounds(interface_witnesses[w].def)
+	while (bound != 0):
+		if (bound.param == interface_witnesses[w].param):
+			if (text[0] != 0): text = interface_text_add(text, c" + ")
+			text = interface_text_add(text, bound.name)
+		bound = bound.next
+	return text
+
+
+# The note every definition check error carries: where the bound is.
+void interface_witness_note(int w, char* advice):
+	int def = interface_witnesses[w].def
+	generic_bound_record* bound = generic_def_bounds(def)
+	while ((bound != 0) && (bound.param != interface_witnesses[w].param)): bound = bound.next
+	if (bound == 0): return
+	char* bounds = interface_witness_bounds_text(w)
+	char* note = strjoin(c"'", interface_witness_param_name(w))
+	note = interface_text_add(note, c": ")
+	note = interface_text_add(note, bounds)
+	note = interface_text_add(note, c"' is declared here")
+	note = interface_text_add(note, advice)
+	diag_related_add(generic_def_file(def), bound.line, bound.column, note)
+	free(note)
+	free(bounds)
+
+
+# "'T' is bounded by 'ordered', which does not provide " as the pending
+# diagnostic text, with the note at the bound.
+void interface_witness_missing(int w):
+	char* bounds = interface_witness_bounds_text(w)
+	char* advice = strjoin(c"; add a requirement to '", bounds)
+	advice = interface_text_add(advice, c"' or another bound to '")
+	advice = interface_text_add(advice, interface_witness_param_name(w))
+	advice = interface_text_add(advice, c"'")
+	interface_witness_note(w, advice)
+	free(advice)
+	diag_part(c"'")
+	diag_part(interface_witness_param_name(w))
+	diag_part(c"' is bounded by '")
+	diag_part(bounds)
+	diag_part(c"', which does not provide ")
+	free(bounds)
+
+
+# "'T' is a bounded type parameter: " likewise.
+void interface_witness_opaque(int w):
+	interface_witness_note(w, c"; a bounded generic's body uses its values only through the bound")
+	diag_part(c"'")
+	diag_part(interface_witness_param_name(w))
+	diag_part(c"' is a bounded type parameter: ")
+
+
+# Where the operand after an operator starts: the operator's error is
+# raised once that operand has been read, by which time the current
+# token is past the expression, often on the next line. An operator
+# inside that operand notes its own operand over this one, so the place
+# is the operator's, or one further into its right operand.
+int witness_note_line_number
+int witness_note_diag_line
+int witness_note_diag_column
+char* witness_note_token
+
+
+void witness_operand_note():
+	witness_note_line_number = line_number
+	witness_note_diag_line = diag_token_line
+	witness_note_diag_column = diag_token_column
+	if (witness_note_token != 0): free(witness_note_token)
+	witness_note_token = strclone(token)
+
+
+# A type as a definition check message shows it: a witness by its
+# parameter's name ('T*', not 'largest::T*'). Caller frees.
+char* interface_witness_type_text(int type):
+	char* text = interface_type_text(type)
+	int i = 0
+	while (text[i] != 0):
+		if ((text[i] == ':') && (text[i + 1] == ':')):
+			char* short = strclone(text + i + 2)
+			free(text)
+			return short
+		i = i + 1
+	return text
+
+
+# The operator and, when its operands are not both the parameter type,
+# what they are: a requirement is between two values of the type, and a
+# loop over a 'list[T]' of records yields 'T*'.
+void interface_witness_operator_part(int left_type, int right_type, char* spelling):
+	diag_part(c"'")
+	diag_part(spelling)
+	diag_part(c"'")
+	if (interface_witness_index(left_type) == interface_witness_index(right_type)): return
+	char* left_text = interface_witness_type_text(left_type)
+	char* right_text = interface_witness_type_text(right_type)
+	diag_part(c" for '")
+	diag_part(left_text)
+	diag_part(c"' and '")
+	diag_part(right_text)
+	diag_part(c"'")
+	free(left_text)
+	free(right_text)
+
+
+# An operator the bounds do not provide, on a witness operand.
+void witness_binary(int left_type, int right_type, char* spelling):
+	int w = interface_witness_index(left_type)
+	if (w < 0): w = interface_witness_index(right_type)
+	if (w < 0): return
+	interface_witness_missing(w)
+	interface_witness_operator_part(left_type, right_type, spelling)
+	error_at(c"", witness_note_line_number, witness_note_diag_line, witness_note_diag_column, witness_note_token)
+
+
+# The same for a comparison, reported at its operator like the error it
+# replaces; 1 when it was reported.
+int witness_compare(int left_type, int right_type, char* spelling, int op_line_number, int op_diag_line, int op_diag_column):
+	int w = interface_witness_index(left_type)
+	if (w < 0): w = interface_witness_index(right_type)
+	if (w < 0): return 0
+	interface_witness_missing(w)
+	interface_witness_operator_part(left_type, right_type, spelling)
+	type_error_at(c"", op_line_number, op_diag_line, op_diag_column, spelling)
+	return 1
+
+
+void witness_method(int type, char* name):
+	int w = interface_witness_index(type)
+	if (w < 0): return
+	interface_witness_missing(w)
+	error3(c"a method '", name, c"'")
+
+
+void witness_field(int type, char* name):
+	int w = interface_witness_index(type)
+	if (w < 0): return
+	diag_clear_help()
+	interface_witness_opaque(w)
+	error3(c"it has no field '", name, c"'")
+
+
+# A use that needs to know the type: a cast, construction, a condition.
+void witness_concrete(int type, char* what):
+	int w = interface_witness_index(type)
+	if (w < 0): return
+	interface_witness_opaque(w)
+	error2(what, c" needs a concrete type")
+
+
+# A conversion between a witness value and anything else: only a value
+# of the same parameter type converts. Fatal, so the mismatch the
+# ordinary rules would report next, in the witness's own name, is not.
+void witness_conversion(int want, int got):
+	if ((want < 0) || (got < 0)): return
+	int w = interface_witness_index(want)
+	int g = interface_witness_index(got)
+	if (w == g): return
+	if (g >= 0):
+		char* want_text = interface_type_text(want)
+		interface_witness_opaque(g)
+		diag_part(c"it does not convert to '")
+		diag_part(want_text)
+		error(c"'")
+	interface_witness_opaque(w)
+	if (const_note_current()): error_at(c"a literal needs a concrete type", const_note_line_number, const_note_diag_line, const_note_diag_column, itoa(const_note_value))
+	if (got == 3): error(c"a literal needs a concrete type")
+	diag_part(c"a value of type '")
+	diag_part(interface_type_text(got))
+	error(c"' does not convert to it")
+
+
+# An empty body for a function nothing reachable calls: the definition
+# check's code is dropped or never written, so it only has to exist.
+void interface_stub_body(int symbol, char* name):
+	be_function_define(symbol, name)
+	be_function_prologue()
+	int frame_words = be_frame_words()
+	stack_pos = stack_pos + frame_words
+	be_return_bare()
+	be_function_epilogue()
+	stack_pos = stack_pos - frame_words
+
+
+# The function a requirement stands for when the type is a witness.
+void interface_witness_requirement(int iface, interface_requirement* requirement, int type):
+	interface_signature* sig = interface_requirement_signature(iface, requirement, type)
+	char* name = 0
+	if (requirement.kind == 0):
+		char* left_name = operator_mangle_type_name(interface_signature_type(sig, 0))
+		char* right_name = operator_mangle_type_name(interface_signature_type(sig, 1))
+		name = operator_build_name(requirement.op, left_name, right_name)
+		free(left_name)
+		free(right_name)
+	else:
+		char* prefix = strjoin(type_get_name(type), c"_")
+		name = strjoin(prefix, requirement.name)
+		free(prefix)
+	# two bounds of one parameter may require the same function
+	if (sym_lookup_quiet(name) < 0):
+		int symbol = sym_declare_global(name, sig.result, 2)
+		save_int(table + symbol + 22, sig.count)
+		for i in range(sig.count): sym_record_param_type(symbol, i + 1, interface_signature_type(sig, i))
+		interface_stub_body(symbol, name)
+	free(name)
+	interface_signature_free(sig)
+
+
+# The witness type of parameter param of definition def, with the
+# functions its bounds require.
+int interface_witness_make(int def, int param):
+	char* prefix = strjoin(generic_def_name(def), c"::")
+	char* name = strjoin(prefix, generic_def_param_name(def, param))
+	free(prefix)
+	int type = type_push_size(name, 0)
+	type_add_arg(type, strclone(c"$witness"), type_lookup(c"int"))
+	if (cast(int, interface_witnesses) == 0): interface_witnesses = new list[interface_witness]
+	interface_witness rec
+	rec.type = type_canonical(type)
+	rec.def = def
+	rec.param = param
+	interface_witnesses.push(rec)
+	generic_bound_record* bound = generic_def_bounds(def)
+	while (bound != 0):
+		if (bound.param == param):
+			interface_requirement* requirement = interface_records[bound.interface].first
+			while (requirement != 0):
+				interface_witness_requirement(bound.interface, requirement, type)
+				requirement = requirement.next
+		bound = bound.next
+	return type
+
+
+# 1 when definition def is a function whose every parameter has a bound
+# that names a declared interface.
+int interface_definition_checkable(int def):
+	if (generic_def_kind(def) != 0): return 0
+	if (generic_def_bounded(def) == 0): return 0
+	interface_resolve_bounds(def)
+	for i in range(generic_def_param_count(def)):
+		int bounded = 0
+		generic_bound_record* bound = generic_def_bounds(def)
+		while (bound != 0):
+			if (bound.interface < 0): return 0
+			if (bound.param == i): bounded = 1
+			bound = bound.next
+		if (bounded == 0): return 0
+	return 1
+
+
+# Called by link_impl once every file has compiled, before the drain:
+# queue the witness instantiation of each definition the check covers.
+# Under 'w check' this stands in for the [int] probe, which then finds
+# the definition used.
+void interface_definition_check_all():
+	# The check compiles code nothing calls, so it runs where that code
+	# is never written ('w check') or is dropped (reloc_dce).
+	if ((generic_check_mode == 0) && (reloc_dce == 0)): return
+	if (definition_check_disabled): return
+	while (interface_definitions_checked < generic_def_count()):
+		int def = interface_definitions_checked
+		interface_definitions_checked = interface_definitions_checked + 1
+		if (interface_definition_checkable(def) == 0): continue
+		if (import_in_auto_closure(generic_def_file(def))): continue
+		# With an instantiation of its own the body's warnings are
+		# reported there; without one, only 'w check' reads the body
+		# for warnings, as its [int] probe did.
+		int quiet = generic_def_used(def) || (generic_check_mode == 0)
+		int n = generic_def_param_count(def)
+		int args = cast(int, malloc(generic_max_params * __word_size__))
+		import_scope_hide(generic_def_file(def))
+		# The requirements are read from their file, as the body will
+		# be: a retained source serves a span from a copy of the whole
+		# file (code_generator/retained_emit.w), which is the larger
+		# cost of the two for a span this short.
+		int old_emit = ast_emit_retained_mode
+		ast_emit_retained_mode = 0
+		for i in range(n): save_ptr(args + i * __word_size__, interface_witness_make(def, i))
+		ast_emit_retained_mode = old_emit
+		import_scope_restore()
+		int inst = generic_inst_intern(def, args, n, generic_mangle(generic_def_name(def), args, n))
+		generic_insts[inst].use_line = 0
+		generic_insts[inst].witness = 1 + quiet
+
+
+# The drain's compile of a witness instantiation: the streaming grammar
+# (the hooks live there, and the tree front end hands every error to
+# it), nothing kept of the body.
+void interface_definition_compile(int inst):
+	int old_expressions = ast_expressions_mode
+	int old_retain = ast_retain_mode
+	int old_emit = ast_emit_retained_mode
+	int old_muted = warning_muted
+	ast_expressions_mode = 0
+	ast_retain_mode = 0
+	ast_emit_retained_mode = 0
+	if (generic_insts[inst].witness == 2): warning_muted = 1
+	interface_witness_first = 0
+	while (interface_witnesses[interface_witness_first].def != generic_inst_def(inst)): interface_witness_first = interface_witness_first + 1
+	interface_witness_count = generic_inst_arg_count(inst)
+	witness_note_diag_line = 0
+	witness_active = witness_active + 1
+	import_scope_hide(generic_def_file(generic_inst_def(inst)))
+	int outer = generic_inst_compiling
+	generic_inst_compiling = inst + 1
+	generic_instantiate_function(inst)
+	generic_inst_compiling = outer
+	import_scope_restore()
+	witness_active = witness_active - 1
+	warning_muted = old_muted
+	ast_expressions_mode = old_expressions
+	ast_retain_mode = old_retain
+	ast_emit_retained_mode = old_emit
+
+
+# 1 when a type argument of the instantiation is, or is built from, a
+# witness: a body the definition check asked for from inside a body.
+int interface_witness_argument(int inst):
+	if (cast(int, interface_witnesses) == 0): return 0
+	char* mangled = generic_inst_mangled(inst)
+	int i = 0
+	while (mangled[i] != 0):
+		if ((mangled[i] == ':') && (mangled[i + 1] == ':')): return 1
+		i = i + 1
+	return 0
+
+
+# Such an instantiation gets no body of its own (the callee's definition
+# check reads it); its call sites land on an empty function.
+void interface_witness_stub(int inst):
+	char* name = generic_inst_mangled(inst)
+	int symbol = sym_declare_global(name, 4, 2)
+	interface_stub_body(symbol, name)
+	int address = sym_value_at(symbol)
+	addr_chain_patch(generic_inst_chain(inst), address)
+	rel_chain_patch(generic_insts[inst].rel_chain, address)
+	generic_insts[inst].rel_chain = 0
+
+
+# A value of bounded parameter w given to parameter bound.param of
+# definition def, whose bound w's own bounds do not include.
+void interface_witness_unbounded(int w, int def, generic_bound_record* bound, char* use_file, int use_line, int use_column, char* use_token):
+	char* label = interface_generic_label(def)
+	char* note = strjoin(c"'", generic_def_param_name(def, bound.param))
+	note = interface_text_add(note, c": ")
+	note = interface_text_add(note, bound.name)
+	note = interface_text_add(note, c"' is declared here")
+	diag_related_add(generic_def_file(def), bound.line, bound.column, note)
+	free(note)
+	interface_witness_note(w, c"")
+	char* underline = use_token
+	if (underline == 0): underline = c""
+	interface_site site
+	interface_site_enter(&site, use_file, use_line, use_column, underline)
+	diag_part(c"'")
+	diag_part(interface_witness_param_name(w))
+	diag_part(c"' does not satisfy '")
+	diag_part(bound.name)
+	diag_part(c"' required by '")
+	diag_part(generic_def_param_name(def, bound.param))
+	diag_part(c"' of ")
+	diag_part(label)
+	diag_part(c"; add '")
+	diag_part(bound.name)
+	diag_part(c"' to the bound of '")
+	diag_part(interface_witness_param_name(w))
+	type_error(c"'")
+	interface_site_leave(&site)
+	free(label)

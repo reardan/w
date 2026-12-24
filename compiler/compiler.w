@@ -1220,6 +1220,12 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--no-dce") == 0):
 		if (apply): reloc_dce_disabled = 1
 		return 1
+	# Whole-program: skip the definition check of bounded generics
+	# (grammar/interface.w); their bodies are then checked only as
+	# instantiated, like an unbounded generic's.
+	if (strcmp(arg, c"--no-definition-check") == 0):
+		if (apply): definition_check_disabled = 1
+		return 1
 	# One line a function on stderr: kept (and what refers to it) or
 	# dropped, with its size.
 	if (strcmp(arg, c"--dce-report") == 0):
@@ -2262,6 +2268,12 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (generic_check_mode):
 		generic_finish_instantiations()
 		if (analysis_errors > 0): return 1
+	# The definition check of bounded generics (grammar/interface.w)
+	# queues its witness instantiations first: a definition it covers
+	# then counts as used and gets no [int] probe. Checked code keeps
+	# every body's tree for its own pass, which the witness compile does
+	# not build (docs/projects/bounded_generics.md, unit 7).
+	if (safe_mode == 0): interface_definition_check_all()
 	generic_check_instantiate_all()
 
 	# User generic instantiations drain first, outside the --bool-ops

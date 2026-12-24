@@ -392,6 +392,7 @@ int operator_overload_binary(int left_type, int right_type, int op, int left_slo
 		return 0
 	int callee = operator_resolve(op, left_type, right_type, 0)
 	if (callee < 0):
+		if (witness_active): witness_binary(left_type, right_type, operator_spelling(op))
 		char* left_name = operator_mangle_type_name(left_type)
 		char* right_name = operator_mangle_type_name(right_type)
 		diag_part(c"no operator '")
@@ -439,6 +440,8 @@ int operator_compare_operands(int left_type, int right_type):
 # The message names the one definition that would make this use
 # compile, with the operand order the derivation needs.
 void operator_compare_missing(int left_type, int right_type, int cc, int op_line_number, int op_diag_line, int op_diag_column):
+	if (witness_active):
+		if (witness_compare(left_type, right_type, operator_compare_spelling(cc), op_line_number, op_diag_line, op_diag_column)): return
 	int first = left_type
 	int second = right_type
 	if (operator_compare_flags(cc) & operator_flag_swap):

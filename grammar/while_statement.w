@@ -86,7 +86,9 @@ void statement_guard(int target, int outer_condition, int on_true):
 	cond_discard_arm()
 	int type = expression()
 	cond_discard_clear()
-	if (cond_pending == 0): promote(type)
+	if (cond_pending == 0):
+		if (witness_active): witness_concrete(type, c"a condition")
+		promote(type)
 	flow_condition_end(flow_state)
 	lint_condition_end()
 	condition_context = outer_condition

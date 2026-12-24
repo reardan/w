@@ -15,6 +15,12 @@
 # runs once the program has been read, so the satisfying function may
 # come after the use. 'w check' does not probe a bounded generic with
 # 'int' unless 'int' satisfies its bounds (bg_unused_span below).
+#
+# The body of a generic function whose every parameter is bounded is
+# also checked once, at its definition, against the bounds alone (the
+# last section; rejections in bounded_definition_*_error_fixture.w). The
+# check adds nothing to the program: the last steps build this file with
+# and without it and compare the two.
 # wbuild: x64
 # wbuild: step="bin/wv2 x86 --strict --streaming tests/bounded_generic_test.w -o bin/bounded_generic_streaming_test"
 # wbuild: step="bin/bounded_generic_streaming_test"
@@ -23,6 +29,10 @@
 # wbuild: step="bin/wv2 x86 --strict --ast-required tests/bounded_generic_test.w -o bin/bounded_generic_ast_required_test"
 # wbuild: step="bin/bounded_generic_ast_required_test"
 # wbuild: step="bin/wv2 check --json tests/bounded_generic_test.w" reject_stdout="severity"
+# wbuild: step="bin/wv2 x64 --no-definition-check tests/bounded_generic_test.w -o bin/bounded_generic_unchecked_64_test"
+# wbuild: step="cmp bin/bounded_generic_64_test bin/bounded_generic_unchecked_64_test"
+# wbuild: step="bin/wv2 x86 --no-definition-check tests/bounded_generic_test.w -o bin/bounded_generic_unchecked_test"
+# wbuild: step="cmp bin/bounded_generic_test bin/bounded_generic_unchecked_test"
 import lib.testing
 import tests.interface_module
 import tests.bounded_generic_methods_module
@@ -379,3 +389,113 @@ void test_an_interface_without_requirements_takes_any_type():
 	assert_equal(sizeof(bg_money), bg_size_in_bytes[bg_money](&money))
 	char* text = c"x"
 	assert_equal(sizeof(char*), bg_size_in_bytes[char*](&text))
+
+
+# --- the definition check ---------------------------------------------
+
+interface bg_hashable[T]:
+	int hash(T* self)
+
+
+int bg_money_hash(bg_money* self):
+	return self.cents * 31
+
+
+int bg_identity_size[U](U value):
+	return sizeof(U)
+
+
+struct bg_entry[K: bg_hashable + bg_equatable, V]:
+	K key
+	V value
+	int used
+
+
+# Everything a bounded body may do with a value of its parameter type:
+# declare, assign, copy, pass, return and store it, take its size and its
+# address, read it through a pointer, allocate one, and use what the
+# bounds require ('<' and the three comparisons derived from it).
+T bg_greatest_of[T: bg_ordered](T* values, int count):
+	T best = values[0]
+	T* cursor = &best
+	T[2] kept
+	kept[0] = best
+	list[T] seen = new list[T]
+	for i in range(count):
+		seen.push(values[i])
+		if (best < values[i]): best = values[i]
+		if (values[i] > kept[0]): kept[0] = values[i]
+		if ((values[i] <= best) && (values[i] >= *cursor)): kept[1] = values[i]
+	T* fresh = new T
+	*fresh = seen[0]
+	assert_equal(count, seen.length)
+	assert_equal(sizeof(T), bg_identity_size[T](best))
+	return best
+
+
+# A bounded body passes its parameter on: to a bounded generic when its
+# own bounds include that generic's, to an unbounded one always, and as
+# the argument of a bounded generic struct.
+int bg_find[K: bg_hashable + bg_equatable + bg_ordered, V: bg_anything](bg_entry[K, V]* entries, int count, K* key):
+	int start = key.hash() % count
+	if (start < 0): start = 0 - start
+	for i in range(count):
+		int at = (start + i) % count
+		if (entries[at].used == 0): return 0 - 1
+		if (bg_same[K](entries[at].key, *key)): return at
+		if (bg_before[K](entries[at].key, *key) && (entries[at].key == *key)): return at
+	return 0 - 1
+
+
+# The operators and conversions the check refuses on a value of the
+# parameter type keep their meaning on every other value in the body.
+int bg_mixed[T: bg_ordered](T* values, int count, int flags):
+	int bits = (flags & 12) | (count << 2)
+	bits = (bits ^ 5) >> 1
+	int negative = 0 - (~bits)
+	bool any = (count > 0) || (flags != 0)
+	bool both = any && (!(count == 3))
+	char* text = c"kept"
+	int first = text[0]
+	int wide = cast(int, first)
+	int* through = &wide
+	int picked = both ? *through : -negative
+	if (values[0] < values[count - 1]): picked = picked + 1
+	if (bits): picked = picked + 1
+	while (picked > 1000): picked = picked - 1000
+	return picked
+
+
+# Nothing instantiates this one: the definition check alone compiles its
+# body, and none of it reaches the program.
+int bg_never_called[T: bg_additive + bg_equatable](T a, T b):
+	T sum = a + b
+	if (sum == a): return bg_identity_size[int](1)
+	println(c"bg_never_called")
+	return bg_greatest_of[int](&bg_never_called_seed, 1)
+
+
+int bg_never_called_seed
+
+
+void test_definition_checked_bodies_run():
+	int[4] numbers
+	numbers[0] = 4
+	numbers[1] = 9
+	numbers[2] = 3
+	numbers[3] = 7
+	assert_equal(9, bg_greatest_of[int](&numbers[0], 4))
+	bg_money[2] purse
+	purse[0].cents = 250
+	purse[1].cents = 125
+	assert_equal(250, bg_greatest_of[bg_money](&purse[0], 2).cents)
+	bg_entry[bg_money, int][4] entries
+	for i in range(4): entries[i].used = 0
+	int slot = bg_money_hash(&purse[1]) % 4
+	entries[slot].key = purse[1]
+	entries[slot].value = 11
+	entries[slot].used = 1
+	assert_equal(slot, bg_find[bg_money, int](&entries[0], 4, &purse[1]))
+	assert_equal(0 - 1, bg_find[bg_money, int](&entries[0], 4, &purse[0]))
+	assert_equal(bg_mixed[int](&numbers[0], 4, 0), bg_mixed[int](&numbers[0], 4, 0))
+	assert1(bg_mixed[bg_money](&purse[0], 2, 5) != 0)

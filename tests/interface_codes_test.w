@@ -13,6 +13,7 @@ import lib.testing
 import lib.process
 import lib.file
 import lib.utf8
+import lib.str
 import tools.manifest_json
 
 
@@ -248,6 +249,162 @@ void test_interface_redefined_note():
 	assert_equal(11, jfield_int(note, c"column", -1))
 	assert_strings_equal(c"previous declaration of interface 'shape' is here", jfield_string(note, c"message"))
 	json_free(row)
+	free(out)
+	unlink(path)
+	free(path)
+
+
+char* interface_codes_definition_prelude = c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\ninterface shape[T]:\n\tint area(T* self)\n\n\nint area_of[S: shape](S* value):\n\treturn value.area()\n\n\nstruct framed[S: shape]:\n\tS inner\n\n\nint text_size(char* text):\n\treturn 0\n\n\n"
+
+
+char* interface_codes_body(char* statement):
+	char* source = strjoin(interface_codes_definition_prelude, c"T probe[T: ordered](T a, T b, T* p):\n\t")
+	char* with_statement = strjoin(source, statement)
+	free(source)
+	source = strjoin(with_statement, c"\n\treturn a\n")
+	free(with_statement)
+	return source
+
+
+# The statement, in the body of a generic nothing instantiates whose
+# parameter is bounded by 'ordered', reports message with code.
+void interface_codes_expect_body(char* statement, char* code, char* message):
+	char* source = interface_codes_body(statement)
+	interface_codes_expect(source, code, message)
+	free(source)
+
+
+# The definition check: what a bounded body may not do with a value of
+# its parameter type. Each use is an error although no source
+# instantiates the generic.
+void test_definition_codes():
+	char* missing = c"'T' is bounded by 'ordered', which does not provide "
+	char* opaque = c"'T' is a bounded type parameter: "
+	interface_codes_expect_body(c"T c = a + b", c"W0548", cstr(f"{missing}'+'"))
+	interface_codes_expect_body(c"T c = a % b", c"W0548", cstr(f"{missing}'%'"))
+	interface_codes_expect_body(c"int n = a & b", c"W0548", cstr(f"{missing}'&'"))
+	interface_codes_expect_body(c"int n = a | b", c"W0548", cstr(f"{missing}'|'"))
+	interface_codes_expect_body(c"int n = a ^ b", c"W0548", cstr(f"{missing}'^'"))
+	interface_codes_expect_body(c"int n = a << 2", c"W0548", cstr(f"{missing}'<<' for 'T' and 'constant'"))
+	interface_codes_expect_body(c"int n = 2 >> a", c"W0548", cstr(f"{missing}'>>' for 'constant' and 'T'"))
+	interface_codes_expect_body(c"T c = -a", c"W0548", cstr(f"{missing}'-'"))
+	interface_codes_expect_body(c"T c = ~a", c"W0548", cstr(f"{missing}'~'"))
+	interface_codes_expect_body(c"bool n = !a", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"if (!a): return b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"bool n = a || b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"bool n = (b < a) || b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"bool n = a && b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"bool n = (b < a) && b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"if (a == b): return b", c"W0548", cstr(f"{missing}'=='"))
+	interface_codes_expect_body(c"if (a != b): return b", c"W0548", cstr(f"{missing}'!='"))
+	interface_codes_expect_body(c"if (a < 1): return b", c"W0548", cstr(f"{missing}'<' for 'T' and 'constant'"))
+	interface_codes_expect_body(c"int n = a.area()", c"W0548", cstr(f"{missing}a method 'area'"))
+	interface_codes_expect_body(c"int n = p.area()", c"W0548", cstr(f"{missing}a method 'area'"))
+	interface_codes_expect_body(c"int n = a.x", c"W0549", cstr(f"{opaque}it has no field 'x'"))
+	interface_codes_expect_body(c"int n = p.x", c"W0549", cstr(f"{opaque}it has no field 'x'"))
+	interface_codes_expect_body(c"int n = cast(int, a)", c"W0549", cstr(f"{opaque}'cast' needs a concrete type"))
+	interface_codes_expect_body(c"T c = cast(T, 3)", c"W0549", cstr(f"{opaque}'cast' needs a concrete type"))
+	interface_codes_expect_body(c"T c = 0", c"W0549", cstr(f"{opaque}a literal needs a concrete type"))
+	interface_codes_expect_body(c"a = 1", c"W0549", cstr(f"{opaque}a literal needs a concrete type"))
+	interface_codes_expect_body(c"int n = a", c"W0549", cstr(f"{opaque}it does not convert to 'int'"))
+	interface_codes_expect_body(c"int n = text_size(a)", c"W0549", cstr(f"{opaque}it does not convert to 'char*'"))
+	interface_codes_expect_body(c"char* s = c\"x\"\n\ta = s", c"W0549", cstr(f"{opaque}a value of type 'char*' does not convert to it"))
+	interface_codes_expect_body(c"if (a): return b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"while (a): return b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"if ((b < a) && a): return b", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"int n = a ? 1 : 2", c"W0549", cstr(f"{opaque}a condition needs a concrete type"))
+	interface_codes_expect_body(c"int n = a[0]", c"W0549", cstr(f"{opaque}indexing needs a concrete type"))
+	interface_codes_expect_body(c"int n = a(1)", c"W0549", cstr(f"{opaque}a call needs a concrete type"))
+	interface_codes_expect_body(c"int n = *a", c"W0549", cstr(f"{opaque}'*' needs a concrete type"))
+	interface_codes_expect_body(c"int n = area_of[T](p)", c"W0457", c"'T' does not satisfy 'shape' required by 'S' of generic 'area_of'; add 'shape' to the bound of 'T'")
+	interface_codes_expect_body(c"int n = area_of(p)", c"W0457", c"'T' does not satisfy 'shape' required by 'S' of generic 'area_of'; add 'shape' to the bound of 'T'")
+	interface_codes_expect_body(c"framed[T] f", c"W0457", c"'T' does not satisfy 'shape' required by 'S' of generic struct 'framed'; add 'shape' to the bound of 'T'")
+
+
+# The record of a definition check error: at the use (for an operator,
+# the operand after it), with the bound as a related location.
+void test_definition_record():
+	char* source = interface_codes_body(c"T c = a +\n\t\tb")
+	char* path = interface_codes_write(source)
+	for m in range(2):
+		char* flag = 0
+		if (m == 0): flag = c"--streaming"
+		char* out = interface_codes_check(path, flag)
+		json_value* row = interface_codes_first(out)
+		assert1(ends_with(jfield_string(row, c"file"), path))
+		assert_equal(23, jfield_int(row, c"line", -1))
+		assert_equal(3, jfield_int(row, c"column", -1))
+		assert_strings_equal(c"b", jfield_string(row, c"token"))
+		json_value* related = jfield_array(row, c"related")
+		assert1(related != 0)
+		assert_equal(1, json_array_length(related))
+		json_value* note = json_array_get(related, 0)
+		assert1(ends_with(jfield_string(note, c"file"), path))
+		assert_equal(21, jfield_int(note, c"line", -1))
+		assert_equal(12, jfield_int(note, c"column", -1))
+		assert_strings_equal(c"'T: ordered' is declared here; add a requirement to 'ordered' or another bound to 'T'", jfield_string(note, c"message"))
+		json_free(row)
+		free(out)
+	unlink(path)
+	free(path)
+	free(source)
+
+
+# 'w check' with arguments: its exit status, and its stdout into *out
+# (the caller frees it).
+int interface_codes_run(char* path, char* flag, char** out):
+	char** args = strv_new(6)
+	strv_set(args, 0, c"bin/wv2")
+	strv_set(args, 1, c"check")
+	strv_set(args, 2, c"--json")
+	strv_set(args, 3, c"--quiet")
+	int at = 4
+	if (flag != 0):
+		strv_set(args, at, flag)
+		at = at + 1
+	strv_set(args, at, path)
+	process_result* result = process_run(args[0], args, 0, 0, 60000)
+	free(cast(void*, args))
+	assert1(result != 0)
+	int status = result.status
+	*out = strclone(result.stdout_text)
+	process_result_free(result)
+	return status
+
+
+# What the check covers and what turns it off: a generic with an
+# unbounded parameter keeps the [int] probe, under which '+' on two
+# values of the bounded parameter is fine; '--no-definition-check' gives
+# a fully bounded one the same probe back; and a body whose every use is
+# provided is clean.
+void test_definition_check_scope():
+	char* out = 0
+	char* mixed = interface_codes_write(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT total[T: ordered, U](T a, T b, U other):\n\treturn a + b\n")
+	assert_equal(0, interface_codes_run(mixed, 0, &out))
+	assert_strings_equal(c"", out)
+	free(out)
+	unlink(mixed)
+	free(mixed)
+	char* bounded = interface_codes_write(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT total[T: ordered](T a, T b):\n\treturn a + b\n")
+	assert_equal(1, interface_codes_run(bounded, 0, &out))
+	assert1(contains(out, c"W0548"))
+	free(out)
+	assert_equal(0, interface_codes_run(bounded, c"--no-definition-check", &out))
+	assert_strings_equal(c"", out)
+	free(out)
+	unlink(bounded)
+	free(bounded)
+	interface_codes_expect_clean(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT largest[T: ordered](T* values, int count):\n\tT best = values[0]\n\tfor i in range(count):\n\t\tif (best < values[i]): best = values[i]\n\treturn best\n")
+
+
+# With no instantiation to report them, 'w check' reads a bounded body's
+# warnings from the definition check, as its [int] probe did.
+void test_definition_check_warnings():
+	char* out = 0
+	char* path = interface_codes_write(c"interface ordered[T]:\n\tbool operator<(T a, T b)\n\n\nT largest[T: ordered](T a, T b):\n\tif (a < b): return b\n    return a\n")
+	interface_codes_run(path, 0, &out)
+	assert1(contains(out, c"\"severity\": \"warning\""))
+	assert1(contains(out, c"\"line\": 7"))
 	free(out)
 	unlink(path)
 	free(path)

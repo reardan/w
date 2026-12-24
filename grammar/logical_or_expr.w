@@ -30,11 +30,14 @@ int logical_or_expr():
 	# Short-circuit: a nonzero operand jumps to the booleanize step.
 	# Must stay be_br_nonzero, not the _discard twin: the taken edge
 	# carries the operand value in eax to the alu_test_set below.
+	if (witness_active): witness_concrete(type, c"a condition")
 	promote(type)
 	int h = be_ctrl_block()
 	while (accept(c"||")):
 		be_br_nonzero(h)
-		promote(logical_and_expr())
+		type = logical_and_expr()
+		if (witness_active): witness_concrete(type, c"a condition")
+		promote(type)
 
 	be_ctrl_end(h)
 	alu_test_set(0x95) /* setne */

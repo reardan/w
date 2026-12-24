@@ -86,7 +86,9 @@ int conditional_expr():
 	# instead; same counter, limit and message as the operand-level guard.
 	expr_nesting_depth = expr_nesting_depth + 1
 	if (expr_nesting_depth > 1000): error(c"expression nesting too deep")
-	if (cond_pending == 0): promote(type)
+	if (cond_pending == 0):
+		if (witness_active): witness_concrete(type, c"a condition")
+		promote(type)
 	# Three regions: h_join ends at the join point, h_stub ends where the
 	# then arm's code resumes (usually also the join, but a decay stub can
 	# be spliced in below once the else arm's type is known), h_else ends

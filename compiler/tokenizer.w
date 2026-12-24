@@ -439,10 +439,14 @@ void diag_human(char* severity, char* s):
 
 int analysis_probe_depth
 int analysis_probe_error_status
+# 1 while the definition check compiles a bounded generic's body for a
+# program that also instantiates it: the instantiations report the
+# body's warnings (grammar/interface.w).
+int warning_muted
 
 
 void warning(char* s):
-	if (analysis_probe_depth):
+	if (analysis_probe_depth || warning_muted):
 		diag_clear()
 		diag_clear_help()
 		return

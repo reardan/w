@@ -1232,3 +1232,8 @@ void diag_code_table():
 	diag_code_row(c"W0545", c"type '@' does not satisfy '@': '@' is private to @")
 	diag_code_row(c"W0546", c"type '@' does not satisfy '@': no built-in '@' on '@'@")
 	diag_code_row(c"W0547", c"type '@' does not satisfy '@': '<' on '@' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator@")
+	# the definition check (grammar/interface.w, the witness_ hooks):
+	# a bounded generic's body using a value beyond its bound.
+	diag_code_row(c"W0457", c"'@' does not satisfy '@' required by '@' of @; add '@' to the bound of '@'")
+	diag_code_row(c"W0548", c"'@' is bounded by '@', which does not provide @")
+	diag_code_row(c"W0549", c"'@' is a bounded type parameter: @")

@@ -276,6 +276,7 @@ struct generic_inst_record:
 	int use_column    # no source asked for it (generic_check_instantiate_all)
 	int use_inst      # the instantiation whose body asked for it, plus 1; 0: none
 	char* use_token   # the token at the use site, kept for a bounded definition's check; else 0
+	int witness       # the definition check's own instantiation (grammar/interface.w): 1, or 2 with its warnings muted; else 0
 
 
 list[generic_inst_record] generic_insts
@@ -353,6 +354,7 @@ int generic_inst_intern(int def, int args, int arg_count, char* mangled):
 	rec.use_column = diag_token_column
 	rec.use_inst = generic_inst_compiling
 	rec.use_token = 0
+	rec.witness = 0
 	if (generic_defs[def].bounds != 0): rec.use_token = strclone(token)
 	generic_insts.push(rec)
 	return generic_insts.length - 1
@@ -2133,6 +2135,9 @@ void interface_resolve_bounds(int def);
 int interface_check_instantiation(int inst);
 void interface_check_struct_instances();
 int interface_arguments_satisfy(int def, int args);
+void interface_definition_compile(int inst);
+int interface_witness_argument(int inst);
+void interface_witness_stub(int inst);
 
 
 # Drain cursors: global so repeated drains (the REPL drains once per
@@ -2166,15 +2171,21 @@ void generic_finish_instantiations():
 		while (generic_insts_compiled < generic_inst_count()):
 			if (generic_inst_done(generic_insts_compiled) == 0):
 				generic_inst_set_done(generic_insts_compiled)
-				# A type argument that does not satisfy its bound is
-				# reported at the use; the body is not compiled for it.
-				if (interface_check_instantiation(generic_insts_compiled)):
-					import_scope_hide(generic_def_file(generic_inst_def(generic_insts_compiled)))
-					int outer = generic_inst_compiling
-					generic_inst_compiling = generic_insts_compiled + 1
-					generic_instantiate_function(generic_insts_compiled)
-					generic_inst_compiling = outer
-					import_scope_restore()
+				# The definition check's own instantiation compiles
+				# under its witness types. A type argument that does not
+				# satisfy its bound is reported at the use; the body is
+				# not compiled for it. Nor is it compiled for a witness:
+				# the callee's own definition check covers its body.
+				if (generic_insts[generic_insts_compiled].witness): interface_definition_compile(generic_insts_compiled)
+				else if (interface_check_instantiation(generic_insts_compiled)):
+					if (interface_witness_argument(generic_insts_compiled)): interface_witness_stub(generic_insts_compiled)
+					else:
+						import_scope_hide(generic_def_file(generic_inst_def(generic_insts_compiled)))
+						int outer = generic_inst_compiling
+						generic_inst_compiling = generic_insts_compiled + 1
+						generic_instantiate_function(generic_insts_compiled)
+						generic_inst_compiling = outer
+						import_scope_restore()
 				progress = 1
 			generic_insts_compiled = generic_insts_compiled + 1
 		interface_check_struct_instances()

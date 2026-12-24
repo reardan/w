@@ -640,7 +640,7 @@ checkpoint outside the REPL).
 | 2. Bounds in headers | Implemented (`generic_parse_bounds` in `grammar/generic.w`, `interface_resolve_bounds` in `grammar/interface.w`) |
 | 3. The instantiation check | Implemented (`interface_check_bound` in `grammar/interface.w`), without lookup rule 3 (a generic free function), see below |
 | 4. Methods on built-in receivers | Not implemented |
-| 5. The definition check | Not implemented |
+| 5. The definition check | Implemented (`interface_definition_check_all` and the `witness_` hooks in `grammar/interface.w`) for functions whose every parameter is bounded; runs under `w check` and in compiles that drop unreached functions, see below |
 | 6. Adoption | Not implemented |
 | 7 to 9 | Not implemented |
 
@@ -866,6 +866,118 @@ Tests: `bounded_generic_test` ("satisfying a bound"), the fixtures above
 in `interface_error_test`, `interface_codes_test` (codes, the related
 notes of a record, the `w check` probe), `repl_interface_test`.
 
+### Unit 5: the definition check
+
+The body of a generic function whose every type parameter is bounded is
+compiled once with a witness type in place of each parameter
+(`largest::T`: an opaque record with one hidden field). For each
+requirement of the parameter's bounds a function is declared for the
+witness (`op$<$largest::T$largest::T`, `largest::T_area`) and given an
+empty body, so the ordinary expression rules accept what the bounds
+provide. Everything else is refused by hooks at the places a record
+value would otherwise be rejected under another message, or let through:
+all of them sit behind one global (`witness_active`,
+`grammar/type_check.w`), which is 0 outside a witness compile.
+
+| Message | Code | Fixtures |
+|---|---|---|
+| `'T' is bounded by 'ordered', which does not provide '+'` (any binary or unary operator; `... '<' for 'T*' and 'T'` when the operands are not both of the parameter type) | W0548 | `bounded_definition_operator_error_fixture.w`, `_compare_`, `_unary_`, `_two_bounds_`, `_loop_pointer_` |
+| `'T' is bounded by 'ordered', which does not provide a method 'area'` | W0548 | `bounded_definition_method_error_fixture.w` |
+| `'T' is a bounded type parameter: it has no field 'x'` | W0549 | `bounded_definition_field_error_fixture.w` |
+| `'T' is a bounded type parameter: 'cast' needs a concrete type` (also `a literal`, `a condition`, `indexing`, `a call`, `'*'`) | W0549 | `bounded_definition_cast_error_fixture.w`, `_cast_to_`, `_literal_`, `_condition_`, `_index_`, `_deref_` |
+| `'T' is a bounded type parameter: it does not convert to 'int'` / `a value of type 'int' does not convert to it` | W0549 | `bounded_definition_convert_out_error_fixture.w`, `_convert_in_` |
+| `'T' does not satisfy 'hashable' required by 'K' of generic 'lookup'; add 'hashable' to the bound of 'T'` (`of generic struct 'framed'`) | W0457 | `bounded_definition_callee_error_fixture.w`, `_callee_struct_` |
+
+Each carries a note at the bound (`'T: ordered' is declared here; add a
+requirement to 'ordered' or another bound to 'T'`). `interface_codes_test`
+pins every form under both front ends, the position of the record, the
+scope of the check and its warnings; `bounded_generic_test` ("the
+definition check") runs bodies that pass it and compares the program
+built with and without it.
+
+**Where it runs, and what it costs.** The witness instantiation and the
+requirement functions are compiled like any other code and nothing calls
+them. The check therefore runs where such code never reaches the output:
+
+- under `w check`, on every target, where it replaces the `[int]` probe
+  for the generics it covers (and reports the body's warnings when no
+  instantiation does);
+- in a compile that drops unreached functions
+  (`docs/projects/dead_functions.md`): an x86 or x64 Linux executable,
+  the default, without `--no-dce`, `-O0` or profiling instrumentation.
+  The output is byte-identical with and without the check
+  (`bounded_generic_test` compares both word sizes); `--dce-report`
+  lists the witness functions among the dropped ones
+  (`largest$largest::T`, `op$<$largest::T$largest::T`).
+
+It does not run in other compiles (arm64, Mach-O, PE, wasm, libraries
+and objects, `-O0`), in the REPL, or under `--safe` (unit 7).
+`--no-definition-check` turns it off everywhere.
+
+Measured with `bin/wv2` on x64 (user + system time, best of 7), check on
+against `--no-definition-check`:
+
+| Program | Off | On |
+|---|---|---|
+| `tests/hello.w`-sized program with 4 bounded generics, each instantiated once | 0.100 s | 0.104 s |
+| 40 bounded generics of 26 lines each (8 loops, 24 operator and method calls), each instantiated once, 1,300 lines | 0.163 s | 0.199 s |
+| 400 of the same, each instantiated once, 13,000 lines | 1.232 s | 1.989 s |
+| 400 of the same, none instantiated | 0.111 s | 0.764 s |
+| 400 bounded generics with one-line bodies, none instantiated | 0.103 s | 0.144 s |
+| the compiler itself (no bounded generics) | 2.117 s | 2.142 s, within noise |
+
+So the cost is one more compile of each covered generic's body, about
+what one more instantiation costs, paid also for a generic nothing
+instantiates. `wbench_budget_test` passes; its corpus has no bounded
+generics, so it measures the hooks, which cost one load each. On that
+basis the check is on wherever it can run without changing the output,
+rather than only under `w check` and `--strict`.
+
+**Departures from the plan, and limits.**
+
+- *No checkpoint.* The plan discards the witness compile by restoring a
+  checkpoint lifted from the REPL. That restore assumes the REPL's image
+  (no relocation records, no line tables, no register state across
+  functions), so the unit uses what batch compiles already have instead:
+  the function-level dead code pass, and `w check`'s unwritten image.
+  The price is that a real compile on a target without that pass does
+  not run the check. Lifting the checkpoint, or running the witness
+  compile after the image is written, would remove the difference.
+- *Functions whose every parameter is bounded.* The plan says "at least
+  one bounded parameter". A witness for an unbounded parameter would
+  have to accept every use, which a type cannot, so a generic with an
+  unbounded parameter keeps the per-instantiation behaviour and the
+  `[int]` probe. Generic structs and sum types hold no expressions; the
+  bounds their fields pass on are checked when a checked body names
+  them.
+- *The witness is a record.* Where W treats a record value differently
+  from a scalar, the check follows the record rule, which can refuse a
+  body that would compile for scalar arguments only: a `for x in xs`
+  over a `list[T]` yields `T*` for a record, so `x < low` is refused
+  (`... '<' for 'T*' and 'T'`) and `xs[i] < low` is the form that works
+  for every type; `a += b` is refused although `a = a + b` is accepted.
+  Both bodies already fail for a struct argument without the check.
+- *The streaming grammar compiles the witness body.* The hooks live
+  there, and the tree front end hands every error to it anyway; the
+  three mode flags are saved and restored around the compile.
+- *An instantiation with a witness argument is not compiled*
+  (`helper[T]` inside `largest[T: ordered]`): its bounds are checked
+  against the bounds of `T` by name, and the callee's own definition
+  check reads its body. An unbounded callee is accepted and not read.
+  The bounds must include the callee's interface itself; an interface
+  that requires a superset does not count (unit 9, interfaces that
+  include others).
+- *Positions.* An operator error is reported at the operand after the
+  operator (or inside that operand when it holds an operator of its
+  own), a comparison at its operator, a literal at the literal, a
+  conversion or a condition at the token after the expression, like the
+  errors they replace.
+- *Other errors name the witness.* A use the hooks do not cover and the
+  record rules already refuse (`println(x)`, `x in xs`) is reported
+  under its existing message, where the type reads `'largest::T'`.
+- *`T(...)`* is `Cannot find symbol: 'T'`, as it is for an unbounded
+  parameter: construction through a type parameter does not exist.
+
 ## Dynamic dispatch (unit 8)
 
 A bounded generic is compiled once per type. The same interface can
@@ -955,7 +1067,9 @@ already have, applied to the pair as a unit:
   which `string` satisfies `ordered` honestly and only `char*` stays
   excluded.
 - **Definition check always, or only under `w check` and `--strict`.**
-  Decided by the measurement in unit 5.
+  Unit 5 measured it and runs it wherever it does not change the output
+  (`w check`, and compiles that drop unreached functions); see "Unit 5"
+  above for the numbers and for the targets that are left out.
 - **Zero-requirement interfaces** as a way to opt a generic into the
   definition check: kept, because it is free, but a dedicated spelling
   (`[T: any]`) may read better.

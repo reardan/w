@@ -680,11 +680,14 @@ current state:
 		interface declarations: 'interface ordered[T]:' with operator and method requirement prototypes (docs/projects/bounded_generics.md, unit 1)
 		bounds in generic headers: '[T: ordered]', '[K: hashable + equatable, V]' on function, struct and sum type headers (docs/projects/bounded_generics.md, unit 2)
 		bounded generics, the instantiation check: a type argument must provide every requirement of its parameter's bounds, reported at the use (docs/projects/bounded_generics.md, unit 3)
+		bounded generics, the definition check: the body of a generic whose every parameter is bounded is checked once against its bounds, under 'w check' and in compiles that drop unreached functions; --no-definition-check (docs/projects/bounded_generics.md, unit 5)
 		asm function bodies: `asm x86:`/`x64:`/`arm64:` string-line blocks with a portable W body (docs/projects/asm_functions.md)
 
 	future language features:
 		method sugar on a generic function ('x.name()' resolving 'name[U]'), so a generic free function can satisfy a method requirement (docs/projects/bounded_generics.md, unit 3 departures)
 		operator definitions at the REPL prompt (an entry 'bool operator<(point a, point b):' is a syntax error there)
+		the definition check of bounded generics on targets without the dead-function pass (arm64, Mach-O, PE, wasm, -O0), in the REPL and under --safe; and for generics with an unbounded parameter (docs/projects/bounded_generics.md, unit 5 departures)
+		f-strings in a generic function's body ('unterminated string literal' at instantiation)
 		generic inference for forward calls, struct constructors and container shapes (pair[T]*, list[T])
 		asm function bodies, stage 2: stdlib bodies (strlen/strcpy/strcmp, SipHash, list addr, sha256) once SEEDS carries the syntax
 		asm blocks naming W symbols (calls, globals); A64 immediate shifts/rotates for an arm64 sha256 body
