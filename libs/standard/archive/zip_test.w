@@ -26,25 +26,11 @@ char* zip_fx_z64limits_hex():
 
 
 # The compression modules build process-lifetime tables lazily (crc32,
-# inflate, deflate). Released at the end of each test so the per-test
+# deflate; inflate keeps none). Released at the end of each test so the per-test
 # leak check sees only what the zip code itself allocated.
 void zip_test_release_caches():
 	free(crc32_table_cache)
 	crc32_table_cache = 0
-	free(inf_length_base_cache)
-	inf_length_base_cache = 0
-	free(inf_length_extra_cache)
-	inf_length_extra_cache = 0
-	free(inf_dist_base_cache)
-	inf_dist_base_cache = 0
-	free(inf_dist_extra_cache)
-	inf_dist_extra_cache = 0
-	free(inf_clc_order_cache)
-	inf_clc_order_cache = 0
-	if (inf_fixed_litlen_cache != 0): wh_free(inf_fixed_litlen_cache)
-	inf_fixed_litlen_cache = 0
-	if (inf_fixed_dist_cache != 0): wh_free(inf_fixed_dist_cache)
-	inf_fixed_dist_cache = 0
 	free(dfl_fixed_litlen_lengths_cache)
 	dfl_fixed_litlen_lengths_cache = 0
 	free(dfl_fixed_litlen_codes_cache)

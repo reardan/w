@@ -63,6 +63,7 @@ int gpu_qualifier_ahead();   /* grammar/type_name.w */
 int seg_qualifier_ahead();   /* grammar/type_name.w */
 int type_name_array_suffix(int type);
 void function_definition(int current_symbol);
+int import_in_auto_closure(char* file_path);
 int* function_lifetime_order_types(int* parameters, int result, int count);
 int* function_lifetime_identity(int* parameters, int result, int count);
 char* function_lifetime_label(int* parameters, int result, int count, int slot);
@@ -179,14 +180,13 @@ int generic_def_lookup(char* name, int kind):
 int generic_def_add(char* name, int kind, char* file_path, int offset, int line, int column, int param_count, int param_names):
 	int previous = generic_def_lookup(name, kind)
 	if (previous >= 0):
-		# --json related note (C3.2): the first definition; the record's
+		# related note (C3.2): the first definition; the record's
 		# line/column are 0-based
-		if (diag_json):
-			char* lead = strjoin(c"previous definition of generic '", name)
-			char* note = strjoin(lead, c"' is here")
-			diag_related_add(generic_defs[previous].file, generic_defs[previous].line + 1, generic_defs[previous].column + 1, note)
-			free(lead)
-			free(note)
+		char* lead = strjoin(c"previous definition of generic '", name)
+		char* note = strjoin(lead, c"' is here")
+		diag_related_add(generic_defs[previous].file, generic_defs[previous].line + 1, generic_defs[previous].column + 1, note)
+		free(lead)
+		free(note)
 		error3(c"generic '", name, c"' redefined")
 	if (cast(int, generic_defs) == 0): generic_defs = new list[generic_def_record]
 	generic_def_record rec
@@ -222,6 +222,9 @@ struct generic_inst_record:
 	int rel_chain     # head of the direct-call rel32 chain (unit A4), 0 none
 	int signature     # function-signature type index, -1 until parsed
 	int done          # 1 once the body has been compiled
+	char* use_file    # where the instantiation was first requested, for
+	int use_line      # the note its body's diagnostics carry; line 0:
+	int use_column    # no source asked for it (generic_check_instantiate_all)
 
 
 list[generic_inst_record] generic_insts
@@ -292,8 +295,43 @@ int generic_inst_intern(int def, int args, int arg_count, char* mangled):
 	rec.rel_chain = 0
 	rec.signature = -1
 	rec.done = 0
+	rec.use_file = strclone(filename)
+	rec.use_line = diag_token_line
+	rec.use_column = diag_token_column
 	generic_insts.push(rec)
 	return generic_insts.length - 1
+
+
+# 'name[arg, ...]' as the source spells the instantiation. Caller frees.
+char* generic_inst_display_name(int inst):
+	char* text = strjoin(generic_def_name(generic_insts[inst].def), c"[")
+	for i in range(generic_insts[inst].arg_count):
+		char* separated = text
+		if (i > 0):
+			separated = strjoin(text, c", ")
+			free(text)
+		text = strjoin(separated, type_get_name(load_ptr(generic_insts[inst].args + i * __word_size__)))
+		free(separated)
+	char* closed = strjoin(text, c"]")
+	free(text)
+	return closed
+
+
+# The note every diagnostic in instantiation inst's body carries (the
+# ambient note of compiler/diagnostics.w): the instantiation's name, at
+# the place that first asked for it. 0 when no source did.
+diag_ambient_note* generic_inst_note(int inst):
+	if (generic_insts[inst].use_line < 1): return 0
+	diag_ambient_note* note = new diag_ambient_note
+	note.file = generic_insts[inst].use_file
+	note.line = generic_insts[inst].use_line
+	note.column = generic_insts[inst].use_column
+	char* name = generic_inst_display_name(inst)
+	char* lead = strjoin(c"in instantiation '", name)
+	note.message = strjoin(lead, c"', first requested here")
+	free(name)
+	free(lead)
+	return note
 
 
 /*
@@ -1544,14 +1582,14 @@ generic_type_ast* generic_signature_parameter(int def, int index):
 # A concrete (non-generic) parameter shape: the same check and coercion
 # an ordinary call argument gets (check_call_argument's message).
 void generic_infer_check_concrete(int def, int param_type, int arg_index, int arg_type):
-	if (types_compatible_with_expression(param_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(param_type, arg_type) == 0)):
 		gpu_domain_check_argument(generic_def_name(def), arg_index, param_type, arg_type)
-		diag_part(c"warning: function '")
+		diag_part(c"function '")
 		diag_part(generic_def_name(def))
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", param_type, arg_type)
-		warning(c"'")
+		type_error(c"'")
 	coerce_call_argument(param_type, arg_type)
 
 
@@ -1729,6 +1767,9 @@ void generic_instantiate_function(int inst):
 	int def = generic_inst_def(inst)
 	char* save = generic_reparse_save()
 	char* old_subst = generic_subst_swap(generic_subst_make(def, generic_inst_args(inst), generic_inst_arg_count(inst)))
+	diag_ambient_note* old_note = diag_ambient
+	diag_ambient_note* note = generic_inst_note(inst)
+	diag_ambient = note
 	generic_reparse_open(def, generic_defs[def].follow)
 	int decl_type = type_name()
 	int current_symbol = sym_declare_global(generic_inst_mangled(inst), decl_type, 1)
@@ -1744,6 +1785,10 @@ void generic_instantiate_function(int inst):
 	int address = sym_value_at(current_symbol)
 	retained_source_reparse_close(file)
 	free(generic_subst_swap(old_subst))
+	diag_ambient = old_note
+	if (note != 0):
+		free(note.message)
+		free(cast(char*, note))
 	generic_reparse_restore(save)
 	# patch the pre-definition call sites (json_codec chain encoding)
 	addr_chain_patch(generic_inst_chain(inst), address)
@@ -2046,7 +2091,10 @@ void generic_check_instantiate_all():
 	int int_type = type_lookup(c"int")
 	int d = 0
 	while (d < generic_def_count()):
-		if ((generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0)):
+		# A generic of the auto-imported runtime (structures/w_list.w's
+		# __w_list_after) is in every program: probing it would charge
+		# each check for a body the checked file's author cannot change.
+		if ((generic_def_used(d) == 0) && (generic_check_needs_record(d) == 0) && (import_in_auto_closure(generic_def_file(d)) == 0)):
 			int n = generic_def_param_count(d)
 			int args = cast(int, malloc(generic_max_params * __word_size__))
 			for i in range(n): save_ptr(args + i * __word_size__, int_type)
@@ -2058,6 +2106,9 @@ void generic_check_instantiate_all():
 				else: free(mangled)
 				free(cast(char*, args))
 			else:
-				# function: intern a record; the drain compiles the body
-				generic_inst_intern(d, args, n, mangled)
+				# function: intern a record; the drain compiles the body.
+				# No source asked for it, so its diagnostics name no
+				# instantiation site.
+				int checked = generic_inst_intern(d, args, n, mangled)
+				generic_insts[checked].use_line = 0
 		d = d + 1

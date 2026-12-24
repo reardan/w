@@ -151,7 +151,7 @@ and address reuse, transitive invalidation, deletion/reordering/reintroduction,
 recursive calls, signature changes, atomic failed updates, missing dependencies
 and changed compiler options.
 
-## Per-definition relocation (design; not implemented)
+## Per-definition relocation (design; first step implemented)
 
 The original checkpoint strategy reuses a *prefix*: an edit to one definition
 throws away every definition after it. The independent strategy preserves
@@ -159,9 +159,18 @@ unrelated definitions at their original addresses, at the cost of keeping old
 code allocated. Compacting those definitions or linking them into a fresh image
 requires relocation: copying their bytes to a new address and fixing every
 place where those bytes encode an address. This
-section records what such a definition record must hold. It is a design
-only: nothing below exists yet, and `wbuildd`'s module-graph invalidation
-(above) does not depend on it.
+section records what such a definition record must hold. `wbuildd`'s
+module-graph invalidation (above) does not depend on it.
+
+Step 1 of the list at the end of this section exists for x86 and x64
+Linux executables: [dead_functions.md](dead_functions.md) describes the
+records (`code_generator/reloc.w`) and the pass that lays functions out
+again inside one compile (`compiler/relocate.w`). Those records are
+positional: a site holds where an address-dependent field is, and its
+target is read back from the finished bytes. That is enough to move or
+drop a function within a compile. Reusing a function *across* compiles
+still needs what is described below and does not exist: a stable target
+identity per site, the snapshot id, and data records.
 
 ### Why the bytes are not relocatable today
 
@@ -256,7 +265,8 @@ instruction stream as it goes:
 
 1. Record patch lists alongside today's emission (no behavior change).
    Gate: a "two bases, diff only at listed offsets" check over the
-   compiler.
+   compiler. Done for x86/x64 Linux executables, with positions only
+   (`--reloc-selfcheck`, `./wbuild reloc_selfcheck_test`).
 2. Compute snapshot ids from the per-definition binding/type edges.
    Gate: an edit to a struct layout invalidates exactly the definitions
    that read it.

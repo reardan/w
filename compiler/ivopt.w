@@ -56,6 +56,7 @@ tests/ivopt_test.w exercises the shapes.
 
 # --- analysis tables (per function; ivopt_reset) ---------------------------
 list[char*] iv_names       # interned identifier text
+list[int] iv_name_keyword  # iv_keyword_kind of each interned name
 # expression nodes: kind 1 a name (a = name index), 2 an integer (a =
 # value), '+', '-', '*' (a, b = children)
 list[int] iv_nk
@@ -134,6 +135,7 @@ int iv_range_fired
 void iv_tables_ensure():
 	if (iv_names != 0): return;
 	iv_names = new list[char*]
+	iv_name_keyword = new list[int]
 	iv_nk = new list[int]
 	iv_na = new list[int]
 	iv_nb = new list[int]
@@ -200,6 +202,7 @@ void ivopt_reset():
 	ivopt_active_reset()
 	for i in range(iv_names.length): free(iv_names[i])
 	iv_names.clear()
+	iv_name_keyword.clear()
 	iv_nk.clear()
 	iv_na.clear()
 	iv_nb.clear()
@@ -236,6 +239,9 @@ int iv_node(int kind, int a, int b):
 	return iv_nk.length - 1
 
 
+int iv_keyword_kind(char* s);
+
+
 # The name index of text[off..off+len), interned.
 int iv_intern(char* text, int off, int len):
 	for i in range(iv_names.length):
@@ -247,6 +253,9 @@ int iv_intern(char* text, int off, int len):
 	for j in range(len): copy[j] = text[off + j]
 	copy[len] = 0
 	iv_names.push(copy)
+	# Classified once per name: a token asked through forty-odd strcmp()
+	# calls each time, 4.8 million times in a self-compile.
+	iv_name_keyword.push(iv_keyword_kind(copy))
 	return iv_names.length - 1
 
 
@@ -434,7 +443,7 @@ int iv_keyword_kind(char* s):
 
 int iv_tok_keyword(int t):
 	if (iv_tk_kind[t] != 1): return 0
-	return iv_keyword_kind(iv_names[iv_tk_val[t]])
+	return iv_name_keyword[iv_tk_val[t]]
 
 
 # A token after which an operator is binary: an operand's end.

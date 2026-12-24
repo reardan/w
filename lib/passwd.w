@@ -9,10 +9,15 @@ Path-taking `*_at` helpers accept a fixture file for tests. The
 convenience wrappers use the live system paths.
 
 Design notes: docs/projects/unix_primitives.md.
+
+The file is 'module private' (docs/projects/namespaces.md, "Module
+privacy"): the lookups marked 'export' are its interface, and the path
+constants and the line/field helpers are visible only here.
 */
 import lib.lib
 import lib.file
 import lib.str
+module private
 
 
 char* PASSWD_PATH():
@@ -80,33 +85,33 @@ int passwd_name_id_at(char* path, char* name, int id_field):
 	return found
 
 
-char* passwd_uid_name_at(char* path, int uid):
+export char* passwd_uid_name_at(char* path, int uid):
 	return passwd_id_name_at(path, uid, 2)
 
 
-char* passwd_gid_name_at(char* path, int gid):
+export char* passwd_gid_name_at(char* path, int gid):
 	return passwd_id_name_at(path, gid, 2)
 
 
-int passwd_name_uid_at(char* path, char* name):
+export int passwd_name_uid_at(char* path, char* name):
 	return passwd_name_id_at(path, name, 2)
 
 
-int passwd_name_gid_at(char* path, char* name):
+export int passwd_name_gid_at(char* path, char* name):
 	return passwd_name_id_at(path, name, 2)
 
 
-char* passwd_uid_name(int uid):
+export char* passwd_uid_name(int uid):
 	return passwd_uid_name_at(PASSWD_PATH(), uid)
 
 
-char* passwd_gid_name(int gid):
+export char* passwd_gid_name(int gid):
 	return passwd_gid_name_at(GROUP_PATH(), gid)
 
 
-int passwd_name_uid(char* name):
+export int passwd_name_uid(char* name):
 	return passwd_name_uid_at(PASSWD_PATH(), name)
 
 
-int passwd_name_gid(char* name):
+export int passwd_name_gid(char* name):
 	return passwd_name_gid_at(GROUP_PATH(), name)

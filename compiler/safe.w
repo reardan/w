@@ -2345,6 +2345,33 @@ int safe_contract_matches(retained_binding* left, retained_binding* right):
 	return safe_contract_matches_at(left, right, 0, &remaining)
 
 
+int safe_signature_checked(retained_binding* binding):
+	if (safe_contains_checked(binding.return_type)): return 1
+	for p in range(binding.parameters.length):
+		if (safe_contains_checked(binding.parameters[p])): return 1
+	return 0
+
+
+# An audited source can declare a function that the program defines, and
+# call it through that declaration: lib/safe_args.w declares safe_main.
+# The audited caller is compiled against the declaration, so a definition
+# outside the audited sources must carry exactly the declared contract.
+# Otherwise the caller would lend a value the definition takes ownership
+# of, or pass an integer where the definition expects a checked pointer.
+# main is excluded: the startup code's declaration is not always retained
+# next to the program's definition, so safe_check_finish holds main to its
+# own rule by name.
+void safe_audited_declaration_check(int b):
+	retained_binding* binding = retained_bindings[b]
+	int function = safe_function_for_binding[b]
+	if (function < 0): return
+	retained_binding* definition = retained_bindings[retained_record_at(function).binding]
+	if (safe_trusted(definition.source) || (strcmp(binding.name, c"main") == 0)): return
+	if ((safe_mode == 0) && (safe_signature_checked(binding) == 0) && (safe_signature_checked(definition) == 0)): return
+	if (safe_contract_matches(binding, definition) == 0):
+		safe_error(function, c"safe: definition disagrees with its audited declaration", -1)
+
+
 int safe_same_contract_type(int a, int b):
 	int remaining = 256
 	return safe_same_contract_type_at(a, b, 0, &remaining)
@@ -3466,7 +3493,17 @@ void safe_check_finish():
 	# its result relationship and compare every completed forward signature.
 	for b in range(bindings):
 		retained_binding* binding = retained_bindings[b]
-		if ((binding.return_type < 0) || safe_trusted(binding.source)): continue
+		if (binding.return_type < 0): continue
+		if (safe_trusted(binding.source)):
+			safe_audited_declaration_check(b)
+			continue
+		# The startup code calls main with two integers (argc and the address
+		# of argv) and uses its integer result. A checked parameter would be
+		# an owner or borrow that nothing created.
+		if ((strcmp(binding.name, c"main") == 0) && safe_signature_checked(binding)):
+			int entry = safe_function_for_binding[b]
+			if (entry < 0): entry = retained_sources[binding.source].root
+			safe_error(entry, c"safe: main cannot take or return checked pointers", -1)
 		int checked = safe_mode || safe_contains_checked(binding.return_type)
 		for p in range(binding.parameters.length):
 			if (safe_contains_checked(binding.parameters[p])): checked = 1

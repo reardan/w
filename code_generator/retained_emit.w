@@ -363,6 +363,57 @@ void retained_walk_release():
 		retained_walks_used = retained_walks_used - 1
 
 
+# Statements the dispatcher entered among the nodes [first, limit).
+int retained_statements_between(int first, int limit):
+	int count = 0
+	for i in range(first, limit):
+		if (retained_node_kind(i) != retained_statement): continue
+		retained_record* node = retained_record_at(i)
+		# Semantic exit/clause groups are not dispatcher-entered statements
+		# and have no independent lowering to count as immediate emission.
+		if (strcmp(node.name, c"deferred exit") == 0): continue
+		if ((strcmp(node.name, c"case") == 0) || (strcmp(node.name, c"default") == 0)):
+			if ((node.parent >= 0) && (strcmp(retained_record_at(node.parent).name, c"switch") == 0)): continue
+		count = count + 1
+	return count
+
+
+# D2: the body of the function node `function` starts here. Returns the walk
+# pool's depth for retained_body_end, -1 for a nested body (released with the
+# outermost one) or -2 when bodies are not being released.
+int retained_body_begin(retained_checkpoint* mark):
+	if (retained_release_mode == 0): return -2
+	retained_release_depth = retained_release_depth + 1
+	if (retained_release_depth > 1): return -1
+	retained_walk_release()
+	retained_capture(mark)
+	return retained_walks_used
+
+
+# D2: the body that began at mark is lowered and its function node closed.
+# Retract everything it added (nodes, arena bytes) unless something outlives
+# it: a source opened inside the body (an on-demand runtime import) or a walk
+# that has not run. The function node itself stays, for its declaration.
+void retained_body_end(retained_checkpoint* mark, int walks, int function):
+	if (walks == -2): return
+	retained_release_depth = retained_release_depth - 1
+	if ((walks < 0) || (retained_release_mode == 0)): return
+	if (retained_node_total > retained_node_peak): retained_node_peak = retained_node_total
+	if (retained_sources.length != mark.sources): return
+	retained_walk_release()
+	if (retained_walks_used != walks): return
+	if (function >= 0):
+		retained_record* record = retained_record_at(function)
+		record.tile_payload = 0
+		record.function_payload = 0
+		record.iteration = 0
+	mark.parent = retained_parent
+	mark.pending_import = retained_pending_import
+	if (retained_release_counts): retained_released_statements = retained_released_statements + retained_statements_between(mark.nodes, retained_node_total)
+	retained_rollback(mark)
+	retained_released_bodies = retained_released_bodies + 1
+
+
 # Start a walk record for the statement being parsed, attached to its
 # retained statement node. Returns -1 when the statement must be emitted
 # during its parse: the mode is off, or there is no retained statement node
@@ -550,20 +601,10 @@ void retained_emit_statement(int node):
 	retained_walk_release()
 
 
-# --stats: statements the dispatcher entered, from the retained forest.
+# --stats: statements the dispatcher entered, from the retained forest and
+# from the bodies already released from it.
 int retained_statement_count():
-	int total = retained_node_count()
-	int count = 0
-	for i in range(total):
-		if (retained_node_kind(i) != retained_statement): continue
-		retained_record* node = retained_record_at(i)
-		# Semantic exit/clause groups are not dispatcher-entered statements
-		# and have no independent lowering to count as immediate emission.
-		if (strcmp(node.name, c"deferred exit") == 0): continue
-		if ((strcmp(node.name, c"case") == 0) || (strcmp(node.name, c"default") == 0)):
-			if ((node.parent >= 0) && (strcmp(retained_record_at(node.parent).name, c"switch") == 0)): continue
-		count = count + 1
-	return count
+	return retained_released_statements + retained_statements_between(0, retained_node_count())
 
 # ---------------------------------------------------------------------------
 # S2.3: generic instantiation and deferred statements from the retained

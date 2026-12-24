@@ -29,7 +29,7 @@ int struct_declaration():
 		# 'generic_struct', wave plan C task 4f) over that same span, so
 		# this branch does not call defhash_note itself.
 		if (nextc == '['):
-			if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
+			ns_generic_check()
 			generic_register_struct()
 			return 1
 		if (verbosity >= 1):

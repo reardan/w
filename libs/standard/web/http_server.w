@@ -29,13 +29,17 @@
 # http_max_header_bytes, http_max_header_count lines and
 # connection_max_line_bytes per line (431).
 #
-# Request parsing mirrors http_client.w's response parser (issue #200)
-# wherever the shapes line up: header lines share http_store_header_into,
-# Content-Length parsing reuses http_parse_content_length, chunked
-# bodies reuse http_parse_chunk_size, and the http_header struct backs
-# ServerResponse's header list. Requests are read here as one already-
-# parsed value (method, target, path, query, headers, a fully buffered
-# body) -- there is no streaming request body reader in this phase.
+# Request parsing is libs/standard/web/http_server_scan.w (the request
+# line and the framing rules) over libs/standard/web/http_scan.w (lines,
+# header fields, Content-Length and chunked bodies, the limits): one
+# source that this module runs over raw pointers and
+# libs/standard/web/http_server_checked.w runs, for programs compiled
+# under --safe, over checked slices (docs/projects/safe_mode_adoption.md).
+# It follows http_client.w's response parser (issue #200) wherever the
+# shapes line up, and the http_header struct backs ServerResponse's
+# header list. Requests are read here as one already-parsed value
+# (method, target, path, query, headers, a fully buffered body) -- there
+# is no streaming request body reader in this phase.
 #
 # Phase 3-5 (issue #235): RequestContext -- a higher-level handler seam
 # layered ON TOP of the phase 1-2 pieces above, not a replacement for
@@ -136,6 +140,7 @@ import lib.task
 import lib.task_io
 import libs.standard.web.connection
 import libs.standard.web.http_client
+import libs.standard.web.http_server_scan
 import libs.standard.web.urlparse
 import libs.standard.net.tls
 import lib.mem
@@ -259,11 +264,12 @@ const int server_default_backlog = 16
 
 
 /* Error codes. Deliberately disjoint from connection.w's
-   connection_error_* range (0-3): server_read_request/server_read_headers
-   translate a ConnectionContext failure into one of these, and also pass
-   headers_too_large/bad_chunk straight through to
-   connection_context_read_line's oversize_error parameter, so the two
-   small enums must never collide on a shared value. */
+   connection_error_* range (0-3): server_read_request translates a
+   ConnectionContext failure into one of these, and also leaves
+   headers_too_large/bad_chunk in c.error for an oversized line (as
+   connection_context_read_line's oversize_error parameter did), so the
+   two small enums must never collide on a shared value. The values
+   102 to 106 are also http_server_scan.w's request_*_error(). */
 
 const int server_error_none = 0
 const int server_error_bind = 100
@@ -454,42 +460,6 @@ void server_response_free(ServerResponse* resp):
 
 /* Request-line + header + body parsing */
 
-# "METHOD SP target SP HTTP/1.<0|1>", one space exactly between each
-# part (RFC 9112 3). Fills req.method/target/http_minor. Returns 1/0.
-int server_parse_request_line(char* line, ServerRequest* req):
-	int i = 0
-	while ((line[i] != 0) && (line[i] != ' ')): i = i + 1
-	if ((line[i] != ' ') || (i == 0)): return 0
-	char* method = substring(line, 0, i)
-	int target_start = i + 1
-	i = target_start
-	while ((line[i] != 0) && (line[i] != ' ')): i = i + 1
-	if ((line[i] != ' ') || (i == target_start)):
-		free(method)
-		return 0
-	char* target = substring(line, target_start, i)
-	char* version = line + i + 1
-	if (http_is_token(method) == 0):
-		free(method)
-		free(target)
-		return 0
-	if (http_url_part_clean(target) == 0):
-		free(method)
-		free(target)
-		return 0
-	int minor = 0
-	if (strcmp(version, c"HTTP/1.1") == 0): minor = 1
-	else if (strcmp(version, c"HTTP/1.0") == 0): minor = 0
-	else:
-		free(method)
-		free(target)
-		return 0
-	req.method = method
-	req.target = target
-	req.http_minor = minor
-	return 1
-
-
 # Splits req.target into req.path/req.query at the first '?', for
 # origin-form targets ("/path?query"); a target that does not start
 # with '/' (asterisk-form "*", or an absolute-form proxy target) is
@@ -507,123 +477,12 @@ void server_split_target(ServerRequest* req):
 	else: req.query = strclone(c"")
 
 
-# Translates a ConnectionContext-level read failure (from
-# connection_context_read_line/read/read_exact) into a server_error_*
-# code and stores it on req. Handles the three connection_error_* values
-# read/fill can set, plus a server_error_* value already passed straight
-# through via read_line's oversize_error parameter (headers_too_large,
-# bad_chunk), and a clean mid-line EOF (c.error == 0).
+# Translates a transport failure (connection_context_fill returned -1)
+# into a server_error_* code on req: a timeout is 408, anything else a
+# malformed request.
 void server_note_read_failure(ConnectionContext* c, ServerRequest* req):
 	if (c.error == connection_error_timeout): req.error = server_error_timeout
-	else if (c.error == server_error_headers_too_large): req.error = server_error_headers_too_large
-	else if (c.error == server_error_bad_chunk): req.error = server_error_bad_chunk
 	else: req.error = server_error_bad_request
-
-
-# Reads header lines up to the blank terminator line into req.headers,
-# bounded by http_max_header_bytes total and http_max_header_count lines
-# (mirrors http_client.w's http_read_head inner loop; one line is capped
-# at connection_max_line_bytes by the reader). Any of the three fails
-# with server_error_headers_too_large (431). Returns 1, or 0 with
-# req.error set.
-int server_read_headers(ConnectionContext* c, ServerRequest* req):
-	string_builder* line = string_new()
-	int total = 0
-	int count = 0
-	int in_block = 1
-	int ok = 1
-	while (in_block != 0):
-		int got = connection_context_read_line(c, line, server_error_headers_too_large)
-		if (got <= 0):
-			server_note_read_failure(c, req)
-			ok = 0
-			in_block = 0
-		else if (line.length == 0): in_block = 0
-		else:
-			total = total + line.length + 2
-			count = count + 1
-			if ((total > http_max_header_bytes) || (count > http_max_header_count)):
-				req.error = server_error_headers_too_large
-				ok = 0
-				in_block = 0
-			else if (http_store_header_into(req.headers, line.data, line.length) == 0):
-				req.error = server_error_bad_request
-				ok = 0
-				in_block = 0
-	string_free(line)
-	return ok
-
-
-# Consumes trailer lines after a chunked body's terminal 0-size chunk.
-# Contents are discarded but stay bounded. Returns 1, or 0 on failure.
-int server_consume_trailers(ConnectionContext* c, ServerRequest* req):
-	string_builder* line = string_new()
-	int total = 0
-	while (1):
-		int got = connection_context_read_line(c, line, server_error_headers_too_large)
-		if (got <= 0):
-			server_note_read_failure(c, req)
-			string_free(line)
-			return 0
-		if (line.length == 0):
-			string_free(line)
-			return 1
-		total = total + line.length + 2
-		if (total > http_max_header_bytes):
-			req.error = server_error_headers_too_large
-			string_free(line)
-			return 0
-	return 0
-
-
-# Reads a chunked request body (RFC 9112 7.1) into out, bounded by
-# http_max_body_bytes() total. Chunk-size parsing reuses http_client.w's
-# http_parse_chunk_size. Returns 1, or 0 with req.error set.
-int server_read_chunked_body(ConnectionContext* c, ServerRequest* req, string_builder* out):
-	int chunk_first = 1
-	int total = 0
-	while (1):
-		if (chunk_first == 0):
-			if (connection_context_expect_crlf(c) == 0):
-				if (c.error != 0): server_note_read_failure(c, req)
-				else: req.error = server_error_bad_chunk
-				return 0
-		chunk_first = 0
-		string_builder* line = string_new()
-		int got = connection_context_read_line(c, line, server_error_bad_chunk)
-		if (got <= 0):
-			server_note_read_failure(c, req)
-			string_free(line)
-			return 0
-		int size = http_parse_chunk_size(line.data)
-		string_free(line)
-		if (size < 0):
-			req.error = server_error_bad_chunk
-			return 0
-		if (size == 0): return server_consume_trailers(c, req)
-		total = total + size
-		if (total > http_max_body_bytes):
-			req.error = server_error_body_too_large
-			return 0
-		char* buf = cast(char*, malloc(size))
-		int ok = connection_context_read_exact(c, buf, size)
-		if (ok != 0): string_append_bytes(out, buf, size)
-		free(buf)
-		if (ok == 0):
-			server_note_read_failure(c, req)
-			return 0
-	return 0
-
-
-# Reads exactly length bytes of a Content-Length-delimited body into out.
-# Returns 1, or 0 with req.error set.
-int server_read_length_body(ConnectionContext* c, ServerRequest* req, string_builder* out, int length):
-	char* buf = cast(char*, malloc(length))
-	int ok = connection_context_read_exact(c, buf, length)
-	if (ok != 0): string_append_bytes(out, buf, length)
-	free(buf)
-	if (ok == 0): server_note_read_failure(c, req)
-	return ok
 
 
 # Reads one full request off c: the request-line, headers, and (per
@@ -632,68 +491,75 @@ int server_read_length_body(ConnectionContext* c, ServerRequest* req, string_bui
 # all for a new request-line -- the normal end of a keep-alive
 # connection); otherwise always returns a ServerRequest, with .error set
 # to a server_error_* code on any parse/transport failure.
+#
+# The parsing is libs/standard/web/http_server_scan.w's
+# request_scan_step, which libs/standard/web/http_server_checked.w
+# also runs: this function hands it the bytes the connection has
+# buffered, refills the buffer when it asks for more, and copies what
+# it reports into the ServerRequest. The bytes of a following
+# (pipelined) request stay in the connection's buffer.
 ServerRequest* server_read_request(ConnectionContext* c):
-	string_builder* line = string_new()
-	int got = connection_context_read_line(c, line, server_error_headers_too_large)
-	if (got == 0):
-		string_free(line)
-		return 0
-	ServerRequest* req = server_request_new()
-	if (got < 0):
-		server_note_read_failure(c, req)
-		string_free(line)
-		return req
-	if (server_parse_request_line(line.data, req) == 0):
-		string_free(line)
-		req.error = server_error_bad_request
-		return req
-	string_free(line)
-	server_split_target(req)
-	if (server_read_headers(c, req) == 0):
-		return req
-	if (req.http_minor >= 1):
-		# RFC 9112 3.2: an HTTP/1.1 request must carry exactly one Host
-		# header; http_store_header_into already joins duplicates with
-		# ", " so a duplicate Host still fails downstream (as an invalid
-		# authority) rather than silently picking one.
-		if (server_request_header(req, c"host") == 0):
-			req.error = server_error_bad_request
-			return req
-	char* te = server_request_header(req, c"transfer-encoding")
-	char* cl = server_request_header(req, c"content-length")
-	if ((te != 0) && (cl != 0)):
-		# Ambiguous framing (RFC 9112 6.3 request smuggling hardening):
-		# fail closed rather than guess which header the peer meant.
-		req.error = server_error_bad_request
-		return req
-	if (te != 0):
-		char* trimmed = http_trimmed_value(te, 0, strlen(te))
-		int is_chunked = http_str_ieq(trimmed, c"chunked")
-		free(trimmed)
-		if (is_chunked == 0):
-			req.error = server_error_not_implemented
-			return req
-		string_builder* body = string_new()
-		if (server_read_chunked_body(c, req, body) == 0):
-			string_free(body)
-			return req
-		req.body = body.data
-		req.body_len = body.length
-		free(body)
-	else if (cl != 0):
-		int length = http_parse_content_length(cl)
-		if (length < 0):
-			req.error = server_error_bad_request
-			return req
-		if (length > 0):
-			string_builder* body = string_new()
-			if (server_read_length_body(c, req, body, length) == 0):
-				string_free(body)
-				return req
-			req.body = body.data
-			req.body_len = body.length
-			free(body)
-	c.keep_alive = server_request_wants_keep_alive(req)
+	http_scan_state state
+	http_scan_state* s = &state
+	request_scan_begin(s)
+	int room = http_scan_max_line()
+	char* line = cast(char*, malloc(room))
+	wstream* r = c.reader
+	ServerRequest* req = 0
+	string_builder* body = 0
+	int reading = 1
+	# The connection is consulted before the first byte, as it was when
+	# every byte was read through it: a deadline that has passed or a
+	# cancelled task ends the read even when bytes are buffered.
+	int filled = connection_context_fill(c)
+	while (reading != 0):
+		int event = http_event_more()
+		if (filled > 0):
+			s.pos = r.position
+			event = request_scan_step(s, r.buffer, r.limit, line, room)
+			r.position = s.pos
+			if (event == http_event_more()): filled = connection_context_fill(c)
+		if (event == http_event_more()):
+			if (filled < 0):
+				if (req == 0): req = server_request_new()
+				server_note_read_failure(c, req)
+				reading = 0
+			else if (filled == 0): event = request_scan_end(s)
+		if (event == http_event_start()):
+			req = server_request_new()
+			req.method = str_copy_range(line, 0, s.method_end)
+			req.target = str_copy_range(line, s.target_start, s.target_end)
+			req.path = str_copy_range(line, s.target_start, s.path_end)
+			req.query = str_copy_range(line, s.query_start, s.target_end)
+			req.http_minor = s.minor
+		else if (event == http_event_header()): http_store_field_into(req.headers, line, s.name_end, s.value_start, s.value_end)
+		else if (event == http_event_body()):
+			if (body == 0): body = string_new()
+			string_append_bytes(body, r.buffer + s.span_start, s.span_end - s.span_start)
+		else if (event == http_event_done()):
+			if (body != 0):
+				free(req.body)
+				req.body = body.data
+				req.body_len = body.length
+				free(body)
+				body = 0
+			c.keep_alive = s.keep_alive
+			reading = 0
+		else if (event == http_event_error()):
+			if (req == 0): req = server_request_new()
+			req.error = s.error
+			# As connection_context_read_line reported an oversized line.
+			if (s.oversize != 0): c.error = s.error
+			reading = 0
+		else if (event == http_event_closed()): reading = 0
+		else if (event == http_event_line_room()):
+			# Not reachable: `line` has room for the longest line the
+			# reader accepts. Refuse the request rather than loop.
+			if (req == 0): req = server_request_new()
+			req.error = server_error_headers_too_large
+			reading = 0
+	if (body != 0): string_free(body)
+	free(line)
 	return req
 
 

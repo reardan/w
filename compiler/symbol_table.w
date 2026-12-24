@@ -303,8 +303,11 @@ int sym_probe(char* name):
 
 int sym_probe_exact(char* name):
 	if (sym_name_index == 0): return -1
-	if ((name in sym_name_index) == 0): return -1
-	int p = sym_name_index[name]
+	# One hashed probe: an absent name reads as the end of a chain. The
+	# 'in' test and the read after it hashed the name twice, 0.8 G of a
+	# 20 G self-compile between this and sym_lookup_quiet
+	# (docs/projects/compiler_performance.md §15).
+	int p = sym_name_index.get(name, -1)
 	while (p >= 0):
 		int off = sym_index_offset(p)
 		if (off < table_pos): return off
@@ -320,8 +323,7 @@ int sym_probe_exact(char* name):
 int sym_record_live(char* name, int t):
 	if ((t < 0) || (t >= table_pos)): return 0
 	if (sym_name_index == 0): return 0
-	if ((name in sym_name_index) == 0): return 0
-	int p = sym_name_index[name]
+	int p = sym_name_index.get(name, -1)
 	while (p >= 0):
 		if (sym_index_offset(p) == t): return 1
 		p = load_int(sym_index_prev + p * 4)
@@ -359,12 +361,11 @@ int sym_lookup_quiet(char* s):
 	sym_lookup_calls = sym_lookup_calls + 1
 	int found = -1
 	if (sym_name_index != 0):
-		if (s in sym_name_index):
-			int p = sym_name_index[s]
-			if (p >= 0):
-				sym_lookup_steps = sym_lookup_steps + 1
-				found = sym_index_offset(p)
-				if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
+		int p = sym_name_index.get(s, -1)
+		if (p >= 0):
+			sym_lookup_steps = sym_lookup_steps + 1
+			found = sym_index_offset(p)
+			if (sym_index_lint[p] == 1): sym_index_lint[p] = 2
 	if (sym_index_selfcheck):
 		if (found != sym_index_scan(s)): error(c"symbol index: name index and scan disagree")
 	return found
@@ -433,15 +434,14 @@ int sym_decl_column(int t):
 
 # A ':=' local is declared after its initializer, so its record carries
 # the position of the token after the initializer (which is also where
-# 'w check --lint' reports it unused). Under --json only, the name's own
-# position is kept here for related notes (C3.2), keyed by record
-# offset; sym_declare zeroes a reused offset's entry.
+# 'w check --lint' reports it unused). The name's own position is kept
+# here for related notes (C3.2), keyed by record offset; sym_declare
+# zeroes a reused offset's entry.
 map[int, int] sym_inferred_lines
 map[int, int] sym_inferred_columns
 
 
 void sym_note_inferred_location(int t, int line, int column):
-	if (diag_json == 0): return
 	if (sym_inferred_lines == 0):
 		sym_inferred_lines = new map[int, int]
 		sym_inferred_columns = new map[int, int]
@@ -453,7 +453,7 @@ void sym_note_inferred_location(int t, int line, int column):
 # to the next --json diagnostic (compiler/diagnostics.w, C3.2). Symbols
 # with no source location (runtime stubs, c_import) attach nothing.
 void sym_note_related(int t, char* lead, char* name, char* tail):
-	if ((diag_json == 0) || (t < 0)): return
+	if (t < 0): return
 	int file_index = sym_decl_file_index(t)
 	if ((file_index < 0) || (sym_decl_line(t) < 1)): return
 	int line = sym_decl_line(t)
@@ -1032,12 +1032,11 @@ void sym_not_found_error(char* s):
 	diag_part(token)
 	if (repl_recovery == 0):
 		if (sym_defined_later_in_file(s)):
-			if (diag_json):
-				char* later = strjoin(c"'", s)
-				char* note = strjoin(later, c"' is defined here")
-				diag_related_add(filename, sym_later_line, sym_later_column, note)
-				free(later)
-				free(note)
+			char* later = strjoin(c"'", s)
+			char* note = strjoin(later, c"' is defined here")
+			diag_related_add(filename, sym_later_line, sym_later_column, note)
+			free(later)
+			free(note)
 			error3(c"': declared later in this file -- forward-declare it with a prototype ('type ", s, c"(params);') before this point")
 	error(c"'")
 
@@ -1306,6 +1305,17 @@ void print_symbol_table(int t):
 		symbol = symbol + 1
 
 
+# 1 when the symbol at table offset t (past its name) has no entry in
+# .symtab. 'X' is a function or a global the layout pass dropped
+# (compiler/relocate.w). An image laid out by that pass also leaves out
+# the names nothing defined (a record's or a namespace's name, a
+# prototype with no body): they have no address, and were written as
+# local objects at the image base (unit C3c).
+int sym_symtab_omitted(int t):
+	if (table[t + 1] == 'X'): return 1
+	return reloc_dce && (table[t + 1] != 'D')
+
+
 int emit_string_table():
 	if (verbosity >= 1): print_error(c"dumping string table\x0a")
 	int t = 0
@@ -1316,9 +1326,10 @@ int emit_string_table():
 		char* sym = table + t
 		n = strlen(table + t)
 		t = t + n
-		emit(n + 1, sym)
+		if (sym_symtab_omitted(t) == 0):
+			emit(n + 1, sym)
+			count = count + 1
 		t = next_token(t)
-		count = count + 1
 
 	return count
 
@@ -1336,6 +1347,10 @@ int emit_symbol_table():
 		t = t + n
 
 		int visibility = table[t + 1]
+		if (sym_symtab_omitted(t)):
+			# emit_string_table left its name out
+			t = next_token(t)
+			continue
 		int binding = 1  /* global by default */
 		if (visibility != 'D'): binding = 0
 		int symtype = table[t + 10]

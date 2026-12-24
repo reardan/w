@@ -407,6 +407,7 @@ int* function_lifetime_identity(int* parameters, int result, int count):
 
 int* function_lifetime_order_types(int* parameters, int result, int count):
 	if (accept(c"where") == 0): return 0
+	type_safe_trees_note()
 	if ((ast_retain_mode == 0) || (retained_semantic_mode == 0) || (type_safe_entrypoint == 0)):
 		error(c"outlives clauses require the retained checked frontend")
 	if (count > sym_max_param_slots): error(c"outlives clauses support at most 10 parameters")
@@ -452,6 +453,7 @@ void function_definition(int current_symbol):
 	int param_count = 0
 	int saw_default = 0
 	int is_w_variadic = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos /* keep track of start for length comp */
 	dwarf_params_begin(current_symbol) /* DWARF: parameters precede the prologue */
 	# Inlining (unit A5, compiler/inline_table.w): a record of this
@@ -564,7 +566,10 @@ void function_definition(int current_symbol):
 			rg_asm_body = asm_body != 0
 			regalloc_function_scan(current_symbol, is_w_variadic)
 			rg_asm_body = 0
-		if (asm_body == 1): save_int(table + current_symbol + 14, codepos - function_start)
+		if (asm_body == 1):
+			save_int(table + current_symbol + 14, codepos - function_start)
+			# an asm block that is the whole function has no epilogue
+			if (reloc_mode): reloc_function_end()
 		else if (ast_expressions_mode >= 2): ast_function_body(current_symbol, function_start, ast_function_native, written_return_type, retained_line, retained_column, lifetime_order)
 		else:
 			be_function_define(current_symbol, last_global_declaration)
@@ -666,7 +671,8 @@ void incomplete_global_note(int t, int type):
 void incomplete_global_move(int t, int type, int old):
 	int bytes = global_storage_size(type)
 	if (bytes <= word_size): return;
-	int moved = emit_data_zeros(bytes)
+	# The word reserved first is left with nothing referring to it
+	int moved = reloc_data_reserve(bytes, t)
 	emit_data_global_storage(type, moved)
 	sym_set_value_at(t, moved)
 	for i in range(incomplete_global_slots.length):
@@ -714,7 +720,7 @@ void define_global_variable(int current_symbol, int decl_type):
 	# Reserve the whole record up front so the symbol's address is the data
 	# segment vaddr of its first byte, then fill in the fields.
 	int bytes = global_storage_size(decl_type)
-	int base_vaddr = emit_data_zeros(bytes)
+	int base_vaddr = reloc_data_reserve(bytes, current_symbol)
 	sym_define_global_at(current_symbol, base_vaddr)
 	emit_data_global_storage(decl_type, base_vaddr)
 
@@ -836,6 +842,7 @@ void global_address_finish():
 					error3(c"'&' in a global initializer needs a global variable, got '", name, c"'")
 				global_address_note_extern(global_address_cells[i], t)
 				global_address_store(global_address_cells[i], global_address_of(t) + global_address_offsets[i] - 1)
+				if (reloc_mode && (global_address_offsets[i] != 1)): reloc_note_cell_addend(global_address_cells[i], global_address_offsets[i] - 1)
 				continue
 			if ((t < 0) || (load_int(table + t + 10) != 2)):
 				error3(c"function '", name, c"' used in a global initializer is never defined")
@@ -912,6 +919,8 @@ void global_address_form(char* name, int cell):
 		free(target)
 		global_address_note_extern(cell, t)
 		value = value + offset
+		# The cell refers to the global, wherever the sum points (reloc.w)
+		if (reloc_mode && (offset != 0)): reloc_note_cell_addend(cell, offset)
 	else if ((token[0] == 'c') && (token[1] == '"')):
 		int length = process_prefixed_string_literal()
 		retained_initializer_note(name, retained_initializer_string, 0, -1, token, length)
@@ -1208,6 +1217,7 @@ void script_main():
 	int current_symbol = sym_declare_global(c"main", int_type, 2)
 	int n = table_pos
 	number_of_args = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos
 	save_int(table + current_symbol + 22, 0) /* param_count */
 	sym_set_w_variadic(current_symbol, -1)
@@ -1316,6 +1326,8 @@ void program_global(int current_symbol, int decl_type, char* init_name, char* na
 
 void program_item():
 	attribute_count = 0
+	ns_private_pending = 0
+	ns_export_pending = 0
 	if (peek(c"@")): object_attributes_parse()
 	program_declaration()
 	object_attributes_unconsumed()
@@ -1326,6 +1338,9 @@ void program_declaration():
 	if (analysis_mode && peek(c"}")): error(c"unmatched '}' at module scope")
 	if (import_statement()): return
 	if (c_import_statement()): return
+	if (module_directive()): return
+	if (private_declaration()): return
+	if (module_export_declaration()): return
 	if (namespace_declaration()): return
 	if (using_statement()): return
 	if (type_alias_declaration()): return
@@ -1368,6 +1383,7 @@ void program_declaration():
 	# Script mode: a token that cannot start a declaration begins
 	# the implicit main; it consumes the rest of the file
 	if (script_statement_starts_here()):
+		if (ns_in_module()): error3(c"a 'module private' file cannot hold statements (found '", token, c"')")
 		if (ns_current != 0): error3(c"statements are not allowed inside a namespace (found '", token, c"')")
 		script_main()
 		return;
@@ -1415,7 +1431,7 @@ void program_declaration():
 	# scanned tokens are rebuilt into generic_scanned_type and the
 	# declared name is the current token (see grammar/generic.w).
 	if (generic_declaration_scan()):
-		if (ns_current != 0): error(c"generic declarations are not supported inside a namespace")
+		ns_generic_check()
 		if (export_pending): error(c"'export' is not supported on generic functions")
 		if (static_pending): error(c"'static' is not supported on generic functions")
 		return;
@@ -1441,6 +1457,7 @@ void program_declaration():
 		defhash_column = diag_token_column
 		get_token()
 		if (operator_definition_starts_here()):
+			if (ns_private_pending): error(c"'private' is not supported on 'operator'")
 			if (export_pending): error(c"'export' is not supported on operator overloads")
 			if (static_pending): error(c"'static' is not supported on operator overloads")
 			char* defhash_op_name = operator_definition(decl_type)
@@ -1474,6 +1491,8 @@ void program_declaration():
 		if (c_abi_mode): c_abi_definition_note(current_symbol, defhash_name, export_pending, static_pending)
 		else if (export_pending):
 			export_function_note(current_symbol, defhash_name, decl_type)
+			# an exported function is kept whoever refers to it
+			if (reloc_mode): reloc_note_root(current_symbol)
 		if (static_pending): object_note_static(current_symbol)
 		if (defhash_name != 0):
 			defhash_note(defhash_name, c"function", decl_file_index(), defhash_line, defhash_column, defhash_start, token_start_offset)

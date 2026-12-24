@@ -140,7 +140,10 @@ working in this repo.
   the program under test with the env var rather than a full-suite sweep of
   every `*_test` binary — large tests under debug alloc can peg the CPU for
   minutes. In the REPL and wdbg it selects the session's allocator only;
-  their compiler stays on the free list.
+  their compiler stays on the free list. `./wbuild --debug-alloc <target>`
+  sets the variable for that target's test binaries and nothing else, and
+  `./wbuild --debug-alloc-only --keep-going tests` is the nightly sweep
+  (docs/testing.md, "The suite under the debug allocator").
 - There is **no separate linter binary**. The compiler's own type/style warnings are
   always on and asserted by the `warning_test` target; `w check --lint` adds opt-in
   lint rules for the named files and `w check --fix` rewrites their whitespace

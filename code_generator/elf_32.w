@@ -3,6 +3,7 @@ import code_generator.elf_all
 
 
 int sym_address(char* s);  /* from symbol_table.w */
+int sym_defined_address(char* s);
 void elf_emit_dynamic();   /* from elf_dynamic.w */
 
 
@@ -88,6 +89,27 @@ int elf_emit_tls_entry_thunk(int main_addr):
 	return thunk
 
 
+# The default crash report (lib/crash_default.w): when the compile
+# imported it, the entry stub calls this thunk instead of _main:
+#	push [esp+word] ; call __w_crash_install ; add esp,word ; jmp _main
+# The pushed word is the entry stub's argv pointer (_main's second
+# argument), from which the handler finds the environment; the jmp
+# leaves _main the frame it would have had without the thunk.
+int elf_emit_crash_entry_thunk(int main_addr):
+	int install = sym_defined_address(c"__w_crash_install")
+	if ((install == 0) || (crash_handler_mode == 0)): return main_addr
+	int thunk = code_offset + codepos
+	if (word_size == 8): emit(4, c"\xff\x74\x24\x08")  /* push qword [rsp+8] */
+	else: emit(4, c"\xff\x74\x24\x04")  /* push dword [esp+4] */
+	emit(1, c"\xe8")  /* call __w_crash_install */
+	emit_int32(install - code_offset - codepos - 4)
+	if (word_size == 8): emit(4, c"\x48\x83\xc4\x08")  /* add rsp,8 */
+	else: emit(3, c"\x83\xc4\x04")  /* add esp,4 */
+	emit(1, c"\xe9")  /* jmp _main */
+	emit_int32(main_addr - code_offset - codepos - 4)
+	return thunk
+
+
 # Shared elf_finish head for the 32- and 64-bit writers: the codepos
 # trace, the dynamic-section append, and the entry-point call patch
 # (rel32 to _main, falling back to main). The width-specific PT_LOAD
@@ -106,6 +128,7 @@ void elf_finish_entry_patch():
 	int t = entry_symbol(0)
 	if (t == 0): return
 	if (tls_size > 0): t = elf_emit_tls_entry_thunk(t)
+	t = elf_emit_crash_entry_thunk(t)
 	# rel32 = target - address of the instruction after the 5-byte call
 	t = t - code_offset - entry_call_disp_pos - 4
 

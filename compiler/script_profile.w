@@ -194,8 +194,9 @@ char** script_profile_lib_hidden
 # ...). A profiled source may not name what these files declare: the
 # Linux syscall wrapper modules and the per-architecture ones, the
 # Windows stubs, the allocator's internals (only malloc, free and
-# realloc stay), stack walking, valgrind requests, and lib/lib.w's
-# file-descriptor I/O, startup and exit paths. Everything else in the
+# realloc stay), stack walking, valgrind requests, the default crash
+# report (lib/crash_default.w), and lib/lib.w's file-descriptor I/O,
+# startup and exit paths. Everything else in the
 # runtime (strings, printing to stdout/stderr, lists, maps, f-strings,
 # json) stays visible.
 int script_profile_system_symbol(char* path, char* name):
@@ -203,7 +204,7 @@ int script_profile_system_symbol(char* path, char* name):
 	if (script_profile_is_file(path, c"lib/linux.w") || script_profile_is_file(path, c"lib/syscalls_linux_x86.w") || script_profile_is_file(path, c"lib/win32_stubs.w")): return 1
 	if (script_profile_is_file(path, c"lib/not_android.w") || script_profile_is_file(path, c"lib/context_x86_64.w") || script_profile_is_file(path, c"lib/stack_trace.w")): return 1
 	if (script_profile_is_file(path, c"lib/memory_freelist.w") || script_profile_is_file(path, c"lib/memory_debug.w") || script_profile_is_file(path, c"lib/memory_provenance.w")): return 1
-	if (script_profile_is_file(path, c"lib/valgrind.w")): return 1
+	if (script_profile_is_file(path, c"lib/valgrind.w") || script_profile_is_file(path, c"lib/crash_default.w")): return 1
 	if (script_profile_is_file(path, c"lib/memory.w")):
 		return (strcmp(name, c"malloc") != 0) && (strcmp(name, c"free") != 0) && (strcmp(name, c"realloc") != 0)
 	if (script_profile_is_file(path, c"lib/lib.w")):

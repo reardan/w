@@ -15,9 +15,16 @@
 # frame_error_too_large instead of buffering without bound; any other
 # malformed header sets frame_error_malformed. Both are non-zero, so
 # callers that only test r.error keep working.
+#
+# This file is the raw-pointer API for unchecked callers. The header
+# parsers live in lib/framing_scan.w, written once and instantiated here
+# with the reader's char* buffer; lib/framing_checked.w instantiates the
+# same parsers with checked slices and adds frame_stream, the reader for
+# programs compiled under --safe (docs/projects/safe_mode_adoption.md).
 import lib.lib
 import lib.memory
 import lib.mem
+import lib.framing_scan
 
 
 # Writes all n bytes, retrying on short writes.
@@ -48,6 +55,9 @@ int read_exact(int fd, char* buf, int n):
 	return total
 
 
+# The same numbers as frame_malformed_error(), frame_too_large_error(),
+# frame_default_body_limit() and frame_default_header_limit() in
+# lib/framing_scan.w, which cannot declare constants.
 const int frame_error_malformed = 1
 const int frame_error_too_large = 2
 
@@ -115,17 +125,7 @@ int frame_reader_fill(frame_reader* r):
 # Index just past "\r\n\r\n" in the buffered bytes, or -1 if the header
 # block is not complete yet.
 int frame_find_header_end(frame_reader* r):
-	int i = r.offset
-	while (i + 3 < r.length):
-		if ((r.buffer[i] == 13) && (r.buffer[i + 1] == 10) && (r.buffer[i + 2] == 13) && (r.buffer[i + 3] == 10)):
-			return i + 4
-		i = i + 1
-	return 0 - 1
-
-
-int frame_char_lower(int c):
-	if ((c >= 'A') && (c <= 'Z')): return c + 32
-	return c
+	return frame_header_end(r.buffer, r.length, r.offset)
 
 
 # Case-insensitively matches name at buffer index i, staying below limit.
@@ -147,33 +147,12 @@ int frame_match_header_name(frame_reader* r, int i, int limit, char* name):
 # multiply, so a long run of digits can never wrap around.
 int frame_parse_content_length_checked(frame_reader* r, int header_end, int* too_large):
 	*too_large = 0
-	int limit = r.max_body_bytes
-	if (limit <= 0): limit = frame_default_max_body_bytes
-	int i = r.offset
-	while (i < header_end):
-		int after_name = frame_match_header_name(r, i, header_end, c"content-length:")
-		if (after_name >= 0):
-			while ((after_name < header_end) && (r.buffer[after_name] == ' ')):
-				after_name = after_name + 1
-			int value = 0
-			int digits = 0
-			while ((after_name < header_end) && (r.buffer[after_name] >= '0') && (r.buffer[after_name] <= '9')):
-				int d = r.buffer[after_name] - '0'
-				if (value > (limit - d) / 10):
-					*too_large = 1
-					return 0 - 1
-				value = value * 10 + d
-				digits = digits + 1
-				after_name = after_name + 1
-			if (digits == 0): return 0 - 1
-			return value
-		# Skip to the start of the next header line.
-		while (i < header_end):
-			if (r.buffer[i] == 10):
-				i = i + 1
-				break
-			i = i + 1
-	return 0 - 1
+	int value = frame_content_length(r.buffer, r.offset, header_end, r.max_body_bytes)
+	if (value == frame_scan_too_large()):
+		*too_large = 1
+		return 0 - 1
+	if (value < 0): return 0 - 1
+	return value
 
 
 # frame_parse_content_length_checked without the too-large flag.
@@ -189,29 +168,18 @@ int frame_parse_content_length(frame_reader* r, int header_end):
 # header also sets r.error to 1.
 char* frame_take_buffered_message(frame_reader* r, int* length_out):
 	*length_out = 0
-	int header_end = frame_find_header_end(r)
-	int header_cap = r.max_header_bytes
-	if (header_cap <= 0): header_cap = frame_default_max_header_bytes
-	if (header_end < 0):
-		# Still waiting for the blank line: stop buffering a header
-		# block that has already outgrown the cap.
-		if (r.length - r.offset > header_cap): r.error = frame_error_too_large
-		return 0
-	if (header_end - r.offset > header_cap):
+	int body_start = frame_body_start(r.buffer, r.length, r.offset, r.max_header_bytes, r.max_body_bytes)
+	if (body_start == frame_scan_too_large()):
 		r.error = frame_error_too_large
 		return 0
-
-	int too_large = 0
-	int body_length = frame_parse_content_length_checked(r, header_end, &too_large)
-	if (body_length < 0):
-		if (too_large): r.error = frame_error_too_large
-		else: r.error = frame_error_malformed
+	if (body_start == frame_scan_malformed()):
+		r.error = frame_error_malformed
 		return 0
+	if (body_start < 0): return 0
 
-	if (r.length - header_end < body_length): return 0
-
-	char* body = mem_dup(r.buffer + header_end, body_length)
-	r.offset = header_end + body_length
+	int body_length = frame_content_length(r.buffer, r.offset, body_start, r.max_body_bytes)
+	char* body = mem_dup(r.buffer + body_start, body_length)
+	r.offset = body_start + body_length
 	*length_out = body_length
 	return body
 

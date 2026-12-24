@@ -193,6 +193,15 @@ int framing_test_read_error(char* wire, int wire_len, int max_body):
 	return error
 
 
+# lib/framing_scan.w cannot declare constants (it is also compiled as
+# checked code), so the limits and error codes exist twice.
+void test_constants_match_the_shared_parsers():
+	assert_equal(frame_error_malformed, frame_malformed_error())
+	assert_equal(frame_error_too_large, frame_too_large_error())
+	assert_equal(frame_default_max_body_bytes, frame_default_body_limit())
+	assert_equal(frame_default_max_header_bytes, frame_default_header_limit())
+
+
 void test_content_length_over_cap_is_rejected():
 	char* wire = c"Content-Length: 101\x0d\x0a\x0d\x0a"
 	assert_equal(frame_error_too_large, framing_test_read_error(wire, strlen(wire), 100))

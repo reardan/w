@@ -12,7 +12,12 @@ simply "the low 32 bits are what matter" like every other checksum in
 this package (docs/projects/compress.md §6.1): compare it, XOR it, or
 byte-extract it, but never decimal-format it, since that would print
 differently on a 32- vs 64-bit host.
+
+The loop itself is adler32_scan.w's adler32_run, written once for this
+file's `char*` callers and for checked ones
+(docs/projects/safe_mode_adoption.md).
 */
+import libs.extras.compress.adler32_scan
 
 
 const int adler32_mod = 65521
@@ -25,13 +30,7 @@ const int adler32_mod = 65521
 # treated as zero, matching libs/standard/crypto/base64.w's convention.
 int adler32_update(int adler, char* data, int length):
 	if (length < 0): length = 0
-	int mod = adler32_mod
-	int s1 = adler & 65535
-	int s2 = shr(adler, 16) & 65535
-	for i in range(length):
-		s1 = (s1 + (data[i] & 255)) % mod
-		s2 = (s2 + s1) % mod
-	return (s2 << 16) | s1
+	return adler32_run(adler, data, 0, length)
 
 
 int adler32_of(char* data, int length):

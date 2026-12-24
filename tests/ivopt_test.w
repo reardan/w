@@ -215,7 +215,8 @@ int named_coef_expr(int* a, int rows, int cols):
 
 
 void test_named():
-	char* p = cast(char*, make_ints(64, 6))
+	# 100 ints are 400 bytes on x86: the loops below read bytes up to 395.
+	char* p = cast(char*, make_ints(100, 6))
 	int s = 0
 	int j = 1
 	while (j < 200):

@@ -3,6 +3,7 @@
 # wbuild: step="bin/repl" stdin="int word = 0\natomic_store(&word, 42)\natomic_fence()\natomic_load(&word)\natomic_store_relaxed(&word, -17)\natomic_load_relaxed(&word)\n:quit\n" expect_stdout="42" expect_stdout="-17" reject_stderr="error:"
 # wbuild: step="bin/repl" stdin="print(c\"hello from the repl\\x0a\")\n:quit\n" expect_stdout="hello from the repl"
 # wbuild: step="bin/repl" stdin="namespace rgeo:\n\tint f(int x):\n\t\treturn x * 2\n\tint k = 21\n\nrgeo.f(rgeo.k)\nusing rgeo\nf(k) + 1\n:quit\n" expect_stdout="42" expect_stdout="43" reject_stderr="error:"
+# wbuild: step="bin/repl" stdin="namespace rp:\n\tprivate int hidden = 20\n\tint shown():\n\t\treturn hidden + 1\n\nrp.shown()\nrp.hidden\nmodule private\nprivate int q = 1\nrp.shown() + 1\n:quit\n" expect_stdout="21" expect_stdout="22" expect_stderr="'hidden' is private to namespace 'rp'" expect_stderr="'module private' is a file-level directive; the REPL has no file to make private" expect_stderr="'private' is only allowed on a declaration inside a namespace block"
 # wbuild: step="bin/repl" stdin="this is not valid w\nprint(c\"recovered\\x0a\")\n:quit\n" expect_stdout="recovered"
 # wbuild: step="bin/repl" stdin="int x = = 3\nqq + 1\nprint(c\"second recovery\\x0a\")\n:quit\n" expect_stdout="second recovery"
 # wbuild: step="bin/wv2 tools/repl_giant_entry_e2e.w -o bin/repl_giant_entry_e2e"

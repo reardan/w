@@ -568,6 +568,20 @@ void __w_list_sort_by(__w_list* list, int comparator):
 	__w_list_merge_sort(list, list, __w_sort_by_value, comparator)
 
 
+# list.sort() / list.sorted() on struct elements whose type defines
+# 'bool operator<(T a, T b)' (grammar/list_builtin.w, list_sort_less):
+# the compiler passes this generic's instance for the element type to
+# the by-address sorts below. It answers the one question the stable
+# merge asks of a comparator (__w_list_merge_sort takes the left run's
+# element unless the result is positive): must a come after b? So the
+# result is 1 when b < a and 0 otherwise, one operator< call per
+# comparison. The body is only compiled for element types that define
+# operator<; nothing in the compiler's own build instantiates it.
+int __w_list_after[T](T* a, T* b):
+	if (*b < *a): return 1
+	return 0
+
+
 # Aggregate variant: the comparator receives element ADDRESSES.
 void __w_list_sort_by_addr(__w_list* list, int comparator):
 	__w_list_merge_sort(list, list, __w_sort_by_addr, comparator)

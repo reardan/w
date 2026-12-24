@@ -46,8 +46,9 @@ Fixed in #526:
 
 What W^X still does not cover: the in-process REPL and wdbg (single RWX
 JIT buffer, below), `lib/dlcall.w`'s call trampolines (written R+W, then
-flipped R+X, which is fine), and default fixed-address output. x64 Linux supports opt-in
-PIE/ASLR with `--pie`; all Linux dynamic output has GNU RELRO
+flipped R+X, which is fine), and the fixed-address output of the 32-bit
+x86 and arm64 Linux targets. x64 Linux executables are PIE/ASLR by
+default (`--no-pie` opts out); all Linux dynamic output has GNU RELRO
 (see docs/projects/pie_aslr.md).
 
 Stage B/C implementation notes (choices made where the plan left room):

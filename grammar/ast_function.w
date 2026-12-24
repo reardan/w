@@ -10,6 +10,8 @@ void ast_function_body(int binding, int code_start, int kind, int written_return
 	node.argument_words = number_of_args
 	node.name = strclone(last_global_declaration)
 	int retained = retained_enter(retained_function, filename, node.start_offset, diag_token_line, diag_token_column, node.name)
+	retained_checkpoint body_mark
+	int body_walks = retained_body_begin(&body_mark)
 	emit_function_begin_ast(&node)
 	ast_body_layout_begin(retained, stack_pos)
 	retained_function_parameters(binding, lifetime_order)
@@ -36,6 +38,7 @@ void ast_function_body(int binding, int code_start, int kind, int written_return
 	if (kind == ast_function_native): defer_reset()
 	emit_function_end_ast(&node)
 	retained_leave(retained, node.end_offset)
+	retained_body_end(&body_mark, body_walks, retained)
 	free(node.name)
 
 
@@ -49,6 +52,7 @@ void ast_script_main():
 	node.binding = binding
 	node.source_file = file
 	node.start_offset = token_start_offset
+	if (reloc_mode): reloc_function_start()
 	node.code_start = codepos
 	node.argument_words = 0
 	node.name = c"main"

@@ -432,12 +432,15 @@ int ci_apply_binary_op(char* op, int left, int right):
 
 # The grammar parses binary expressions as a flat operand/operator list, so
 # precedence is applied here with an operand/operator stack. Operator texts
-# are stored word-sized because they are heap pointers.
+# are heap pointers of the compiler itself, so they are stored at the host's
+# word size (__word_size__): the target's word_size is 4 when an x64-hosted
+# compiler builds for x86, which truncated them once the compiler's heap sat
+# above 4 GB (a position-independent host).
 int ci_eval_binary(pg_ast_node* node):
 	int count = pg_ast_child_count(node)
 	char* values = cast(char*, malloc((count + 1) << 2))
 	char* precedences = cast(char*, malloc((count + 1) << 2))
-	char* ops = cast(char*, malloc((count + 1) * word_size))
+	char* ops = cast(char*, malloc((count + 1) * __word_size__))
 	int value_top = 0
 	int op_top = 0
 	save_int(values, ci_eval_const(pg_ast_child(node, 0)))
@@ -453,10 +456,10 @@ int ci_eval_binary(pg_ast_node* node):
 			int right = load_int(values + ((value_top - 1) << 2))
 			int left = load_int(values + ((value_top - 2) << 2))
 			value_top = value_top - 2
-			save_int(values + (value_top << 2), ci_apply_binary_op(cast(char*, load_i(ops + (op_top - 1) * word_size, word_size)), left, right))
+			save_int(values + (value_top << 2), ci_apply_binary_op(cast(char*, load_i(ops + (op_top - 1) * __word_size__, __word_size__)), left, right))
 			value_top = value_top + 1
 			op_top = op_top - 1
-		save_i(ops + op_top * word_size, cast(int, op), word_size)
+		save_i(ops + op_top * __word_size__, cast(int, op), __word_size__)
 		save_int(precedences + (op_top << 2), precedence)
 		op_top = op_top + 1
 		int operand = ci_eval_const(ci_child_ast(tail, clang_ast_unary_expression))
@@ -466,7 +469,7 @@ int ci_eval_binary(pg_ast_node* node):
 		int right = load_int(values + ((value_top - 1) << 2))
 		int left = load_int(values + ((value_top - 2) << 2))
 		value_top = value_top - 2
-		save_int(values + (value_top << 2), ci_apply_binary_op(cast(char*, load_i(ops + (op_top - 1) * word_size, word_size)), left, right))
+		save_int(values + (value_top << 2), ci_apply_binary_op(cast(char*, load_i(ops + (op_top - 1) * __word_size__, __word_size__)), left, right))
 		value_top = value_top + 1
 		op_top = op_top - 1
 	int result = load_int(values)

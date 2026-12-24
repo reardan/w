@@ -34,6 +34,7 @@ syntax. Emission is gated on target_isa (0 = x86 family, 1 = arm64) which
 the x86.w helpers branch on, so x86/x64 output stays byte-identical.
 */
 import code_generator.code_emitter
+import code_generator.reloc
 
 
 void error(char* s);       /* from diagnostics.w */
@@ -489,6 +490,8 @@ void be_addr_slot_emit():
 		a64(op(0x91, 0x000000))   # add x0, x0, #0 (pageoff patched)
 	elif (word_size == 8): emit(7, c"\x48\x8d\x05....")   # lea rax,[rip+disp32]
 	else: emit(5, c"\xb8....")   # mov $imm32,%eax
+	# The slot's bytes depend on where its target lives (code_generator/reloc.w)
+	if (reloc_mode): reloc_note_slot(codepos - 4)
 
 
 # Store value v (a vaddr or a backpatch-chain link) into
@@ -646,6 +649,8 @@ void be_function_define(int current_symbol, char* name):
 	if (asm_entry_pending && (asm_entry_symbol == current_symbol)):
 		asm_entry_pending = 0
 		return
+	# The function's bytes start here (code_generator/reloc.w)
+	if (reloc_mode): reloc_function_begin(current_symbol)
 	# --c-abi: the System V entry stub sits right before the W entry
 	if (c_abi_mode): c_abi_function_entry(current_symbol)
 	dwarf_function_define(current_symbol, name)
@@ -697,6 +702,7 @@ void be_function_epilogue():
 	be_frame_active = 0
 	regalloc_function_end()
 	if (target_isa == 2): wasm_function_end()
+	if (reloc_mode): reloc_function_end()
 
 
 void be_function_prologue():

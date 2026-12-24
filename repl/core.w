@@ -110,9 +110,9 @@ int repl_entry_file
 int repl_item_kind
 int repl_item_symbol
 int repl_item_name_at
-# 1 while the checked-session transcript compiles: its function
-# definitions are analysis-only, never late-bound or recorded as items.
-int repl_transcript_active
+# repl_transcript_active (compiler/tokenizer.w) is 1 while the
+# checked-session transcript compiles: its function definitions are
+# analysis-only, never late-bound or recorded as items.
 # Nesting depth of repl_eval: a 'debugger' stop inside an executing entry
 # evaluates further entries before the outer one finishes.
 int repl_eval_depth
@@ -788,6 +788,12 @@ void repl_entry_item(int entry_symbol):
 	repl_result_type = -1
 	repl_item_kind = 0
 	repl_item_name_at = token_start_offset
+
+	# Privacy words that have no meaning for an entry: 'module private'
+	# scopes a source file, and 'private' marks a member inside a
+	# namespace block (which namespace_declaration parses itself)
+	if (namespace_word_ahead(c"module")): error(c"'module private' is a file-level directive; the REPL has no file to make private")
+	if (namespace_word_ahead(c"private")): error(c"'private' is only allowed on a declaration inside a namespace block")
 
 	# Pure declarations: none of this executes now, but imports and extern
 	# shims emit code, so the entry function jumps over the region
@@ -1466,13 +1472,14 @@ void repl_fault_thunk_init():
 
 # Emit an x64 thunk calling handler(sig, &uc_mcontext) with the W stack
 # convention (first argument at the highest address). The handler
-# address fits an imm32: the repl image loads in the low 2GB.
+# address is a full-width immediate: a position-independent repl image
+# (the x64 default) loads above 4GB, as lib/signal.w's thunk allows for.
 int repl_fault_emit_handler_thunk(int handler):
 	int addr = repl_fault_thunk_page + repl_fault_thunk_pos
-	/* push rdi ; lea rax,[rdx+40] ; push rax ; mov eax,imm32 */
-	repl_fault_thunk_emit(7, c"\x57\x48\x8d\x42\x28\x50\xb8")
-	save_int32(cast(char*, repl_fault_thunk_page + repl_fault_thunk_pos), handler)
-	repl_fault_thunk_pos = repl_fault_thunk_pos + 4
+	/* push rdi ; lea rax,[rdx+40] ; push rax ; movabs rax,imm64 */
+	repl_fault_thunk_emit(8, c"\x57\x48\x8d\x42\x28\x50\x48\xb8")
+	save_i(cast(char*, repl_fault_thunk_page + repl_fault_thunk_pos), handler, 8)
+	repl_fault_thunk_pos = repl_fault_thunk_pos + 8
 	/* call rax ; add rsp,16 ; ret  (returns into the restorer) */
 	repl_fault_thunk_emit(7, c"\xff\xd0\x48\x83\xc4\x10\xc3")
 	return addr

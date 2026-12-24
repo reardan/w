@@ -37,7 +37,8 @@ void test_fixture_ast_mode_preserves_diagnostics():
 void test_fixture_ast_mode_preserves_selector():
 	process_result* result = fixture_ast_run(1, c"tests/atomic_host_operand_error_fixture.w", 0, 0)
 	assert_equal(0, result.status)
-	assert_contains(result.stdout_text, c"--ast-required x64 tests/atomic_host_operand_error_fixture.w")
+	# an expected failure, so the permissive AST mode; the selector stays
+	assert_contains(result.stdout_text, c"--ast-full-expressions x64 tests/atomic_host_operand_error_fixture.w")
 	process_result_free(result)
 
 

@@ -1,0 +1,4 @@
+# word_size is listed, exit_status and spins are not, and address
+# compares equal although it is listed.
+word_size differs prints sizeof(int): 8 and 4
+address differs was expected to differ

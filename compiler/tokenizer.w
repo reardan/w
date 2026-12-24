@@ -402,6 +402,26 @@ void diag_human(char* severity, char* s):
 		diag_out(itoa(diag_token_column))
 	put_error(10)
 	diag_context_print(severity, width)
+	# The related locations the --json record carries (compiler/
+	# diagnostics.w, "Related notes"), one compact line each.
+	diag_ambient_attach()
+	for i in range(diag_related_count):
+		diag_style(c"1;34")
+		diag_spaces(width + 1)
+		put_error('=')
+		diag_reset()
+		diag_style(c"1")
+		diag_out(c" note")
+		diag_reset()
+		diag_out(c": ")
+		diag_out(diag_related_files[i])
+		put_error(':')
+		diag_out(itoa(diag_related_lines[i]))
+		put_error(':')
+		diag_out(itoa(diag_related_columns[i]))
+		diag_out(c": ")
+		diag_out(diag_related_messages[i])
+		put_error(10)
 	if (diag_help_text != 0):
 		diag_style(c"1;34")
 		diag_spaces(width + 1)
@@ -445,6 +465,15 @@ void warning(char* s):
 int repl_recovery
 int repl_jump_buffer
 int repl_error_jump
+# 1 while a checked session replays its transcript (repl/core.w,
+# compiler/safe_session.w). The entry behind the transcript has already
+# passed the type check against the real locals; the transcript spells
+# checked locals as read-only views (a shared twin template for a record
+# with exclusive fields), so a call-argument mismatch there is an artifact
+# of the view, and the ownership checker that runs next reports the real
+# reason. grammar/postfix_expr.w and grammar/generic.w skip the argument
+# check while it is set.
+int repl_transcript_active
 
 type __repl_error_jump_callback = fn(int, int) -> void
 
@@ -460,6 +489,9 @@ char* partial_output_path
 
 
 void error(char* s):
+	# A restarted compile never fails before its restart point; if it does,
+	# the failure must still be seen.
+	diag_mute_end()
 	if (partial_output_path != 0):
 		unlink(partial_output_path)
 		partial_output_path = 0

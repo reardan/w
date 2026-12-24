@@ -114,11 +114,6 @@ void tt_drop_codec_caches():
 	tt_free_cache(&dfl_fixed_litlen_codes_cache)
 	tt_free_cache(&dfl_fixed_dist_lengths_cache)
 	tt_free_cache(&dfl_fixed_dist_codes_cache)
-	tt_free_cache(&inf_length_base_cache)
-	tt_free_cache(&inf_length_extra_cache)
-	tt_free_cache(&inf_dist_base_cache)
-	tt_free_cache(&inf_dist_extra_cache)
-	tt_free_cache(&inf_clc_order_cache)
 
 
 # Recomputes a hand-patched header's checksum.

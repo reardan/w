@@ -171,7 +171,7 @@ void if_statement_tail():
 # (C3.2). Only when the warning is certain to follow, so the note can
 # never attach to some later diagnostic instead.
 void return_mismatch_note(int declared_type, int return_type):
-	if ((diag_json == 0) || (current_function_symbol < 0)): return
+	if (current_function_symbol < 0): return
 	if (types_compatible_with_expression(declared_type, return_type)): return
 	char* name = sym_record_name(current_function_symbol)
 	if (name == 0): return

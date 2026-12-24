@@ -21,10 +21,10 @@ map_ops x86 185764 5002886 818
 #   top: __w_map_insert_slot 19.92%, __w_hash_sip 7.38%, __w_hash_table_find 5.66%
 map_ops x64 219976 4437525 767
 #   top: __w_map_insert_slot 19.37%, __w_hash_sip 7.31%, __w_hash_table_find 6.83%
-inflate_corpus x86 235072 2983984 183
-#   top: inf_get_bit 27.59%, wh_decode 24.18%, string_append_char 12.31%
-inflate_corpus x64 277632 2415666 158
-#   top: wh_decode 24.86%, inf_get_bit 23.01%, string_append_char 9.23%
+inflate_corpus x86 243240 1873578 216
+#   top: inflate_bit$inflate_state*$char* 32.34%, inflate_fixed_literal$inflate_state*$char* 21.16%, main 9.30%
+inflate_corpus x64 285824 1666283 158
+#   top: inflate_bit$inflate_state*$char* 26.01%, inflate_fixed_literal$inflate_state*$char* 23.41%, main 9.07%
 regex_backtrack x86 189860 3780813 213
 #   top: rx_here 45.85%, rx_element_matches 15.78%, regex_match_length 14.53%
 regex_backtrack x64 228168 3752178 220

@@ -727,7 +727,8 @@ function that uses them.
   (the syscall wrappers: `open`, `write`, `unlink`, `mmap`, `kill`,
   `exit`, sockets, ...), `lib/linux.w`, `lib/syscalls_linux_x86.w`,
   `lib/win32_stubs.w`, `lib/not_android.w`, `lib/context_x86_64.w`,
-  `lib/stack_trace.w`, `lib/valgrind.w` and the allocator internals
+  `lib/stack_trace.w`, `lib/valgrind.w`, `lib/crash_default.w` and the
+  allocator internals
   (`lib/memory_freelist.w`, `lib/memory_debug.w`,
   `lib/memory_provenance.w`, and every `lib/memory.w` name except
   `malloc`, `free` and `realloc`), plus `lib/lib.w`'s file-descriptor

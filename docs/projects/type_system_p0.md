@@ -199,20 +199,27 @@ Issue #532 (`grammar/type_check.w`). These checks are errors in both
 ordinary compilation and `check`, with or without `--strict`. Independent
 findings are collected before the compiler rejects the build, and no
 output image is written. JSON diagnostics retain their existing codes
-(W0400–W0407) with severity `error`. The REPL unwinds immediately so an
+(W0400–W0407, and W0440 for the ordered struct comparison added later)
+with severity `error`. The REPL unwinds immediately so an
 invalid expression cannot execute.
 
 | Construct | Diagnostic |
 |---|---|
 | a literal out of a 1- or 2-byte integer type's signed *and* unsigned range (`char c = 300`, `uint8 b = 256`, `int16 s = 70000`) in an initialization, assignment, argument or return | `... narrows constant 300 to 'char' (stored as 44); use cast() if the truncation is intended` |
 | an integer stored into an enum (`color c = 5`, `c = some_int`, an int argument for an enum parameter) | `... converts '5' to enum 'color' implicitly; use cast(color, ...)` |
-| `==`/`!=` with a struct-value operand | `'==' and '!=' on struct values compare their addresses, not their fields; ...` |
+| `==`/`!=` with a struct-value operand and no `operator==` for the operand types (rust_gap_plan B5 made the operator definable) | `'==' on struct values needs 'bool operator==(point a, point b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses` |
+| `<`/`<=`/`>`/`>=` with a struct-value operand and no `operator<` (`W0440`, rust_gap_plan W0.5 and B5) | `'>' on struct values needs 'bool operator<(point a, point b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses` |
 | a non-void function whose body can complete normally | `function 'f' can reach the end of its body without returning a value` |
 | a `case` value equal to an earlier literal or enum constant of the same switch | `duplicate case value 2 in switch; only the first matching case runs` |
 | `return <value>` in a void function (`return f()` of a void call is fine) | `return with a value in a void function` |
 
 Wrong argument counts (including generic, generator and variadic calls)
-and integer-to-pointer mismatches are errors too. Calling an integer
+and integer-to-pointer mismatches are errors too. Since rust_gap_plan
+W0.6 so is every call-argument type mismatch (`W0004`: a pointer passed
+as an integer, a pointer to another type, a function for a function
+pointer of another signature), in ordinary calls, variadic elements,
+inferred generic calls and the limb intrinsics; `cast()` spells an
+intended conversion. Calling an integer
 (`W0407`, formerly the `call-int` lint) and recovering a typed pointer
 from `void*` (`W0406`, formerly `void-pointer-conversion`) are checked in
 imports as well as command-line roots. Lint suppression cannot disable
@@ -220,8 +227,9 @@ them. Spell erased-pointer recovery as `cast(T*, raw)` and give callbacks
 a function-pointer type (`type callback = fn(int) -> int`, `callback* f`).
 Allocators retain their `void*` return types; consumers explicitly cast.
 
-Other compatibility warnings, such as unrelated typed pointers and
-function-pointer signature mismatches, still require `--strict` to fail.
+Other compatibility warnings outside call arguments (`W0003`: unrelated
+typed pointers and function-pointer signature mismatches in an
+assignment, initialization or `return`) still require `--strict` to fail.
 
 Limits of the single-pass design (no AST, so each check sees only what
 the streaming parser knows when it emits code):

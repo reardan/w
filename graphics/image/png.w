@@ -10,252 +10,57 @@ import libs.extras.compress.crc32
 
 
 import graphics.image.image
-
-
-int png_chunk_is(char* chunk, char* name):
-	return chunk[0] == name[0] && chunk[1] == name[1] && chunk[2] == name[2] && chunk[3] == name[3]
-
-
-int png_paeth(int a, int b, int c):
-	int p = a + b - c
-	int pa = p - a
-	int pb = p - b
-	int pc = p - c
-	if (pa < 0): pa = -pa
-	if (pb < 0): pb = -pb
-	if (pc < 0): pc = -pc
-	if (pa <= pb && pa <= pc): return a
-	if (pb <= pc): return b
-	return c
-
-
-# Adam7 pass origins and steps (PNG spec 8.2), columns or rows.
-int png_adam7_start(int pass, int vertical):
-	if (vertical): return c"\x00\x00\x04\x00\x02\x00\x01"[pass]
-	return c"\x00\x04\x00\x02\x00\x01\x00"[pass]
-
-
-int png_adam7_step(int pass, int vertical):
-	if (vertical): return c"\x08\x08\x08\x04\x04\x02\x02"[pass]
-	return c"\x08\x08\x04\x04\x02\x02\x01"[pass]
-
-
-# Pixels (vertical = 0) or rows (vertical = 1) of `size` in Adam7 pass
-# `pass`; the single pass of a non-interlaced image covers everything.
-int png_pass_size(int size, int pass, int interlace, int vertical):
-	if (!interlace): return size
-	int start = png_adam7_start(pass, vertical)
-	int step = png_adam7_step(pass, vertical)
-	if (size <= start): return 0
-	return (size - start + step - 1) / step
-
-
-# Undo one scanline's filter in place. The prior row, when present,
-# directly precedes this row's filter byte.
-void png_unfilter(char* row, int row_bytes, int pixel_bytes, int filter, int has_prior):
-	for x in range(row_bytes):
-		int left = 0
-		int up = 0
-		int upper_left = 0
-		if (x >= pixel_bytes): left = row[x - pixel_bytes] & 255
-		if (has_prior):
-			up = row[x - row_bytes - 1] & 255
-			if (x >= pixel_bytes): upper_left = row[x - row_bytes - 1 - pixel_bytes] & 255
-		int value = row[x] & 255
-		if (filter == 1): value = value + left
-		if (filter == 2): value = value + up
-		if (filter == 3): value = value + (left + up) / 2
-		if (filter == 4): value = value + png_paeth(left, up, upper_left)
-		row[x] = value & 255
-
-
-# Sample `index` of an unfiltered row: packed big-endian bit fields for
-# depths below 8, big-endian 16-bit words for depth 16.
-int png_sample(char* row, int index, int depth):
-	if (depth == 8): return row[index] & 255
-	if (depth == 16): return ((row[index * 2] & 255) << 8) | (row[index * 2 + 1] & 255)
-	int bit = index * depth
-	return ((row[bit >> 3] & 255) >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)
-
-
-# Scale a gray/color/alpha sample to 8 bits: replicate packed samples,
-# keep the most significant byte of 16-bit samples.
-int png_sample_to_8(int sample, int depth):
-	if (depth == 16): return sample >> 8
-	if (depth == 4): return sample * 17
-	if (depth == 2): return sample * 85
-	if (depth == 1): return sample * 255
-	return sample
+import graphics.image.png_scan
 
 
 # Internal borrowed limits, public wrapper installs defaults. A PNG owns
 # no global state except compress.crc32's documented once-initialized table.
+#
+# The chunk walk, the size arithmetic, the scanline filters and the
+# conversion to RGBA are png_scan.w's, the source png_checked.w compiles
+# under --safe; this function supplies the raw-pointer storage.
 wresult[rgba_image*]* png_decode_impl(char* data, int length, image_limits* limits):
 	if (length < 0 || (data == 0 && length != 0)): return result_new_error[rgba_image*](IMAGE_BAD_FORMAT)
-	if (limits.input_bytes < 1 || limits.width < 1 || limits.height < 1 || limits.rgba_bytes < 4 || length > limits.input_bytes): return result_new_error[rgba_image*](IMAGE_LIMIT)
-	if (length < 8): return result_new_error[rgba_image*](IMAGE_TRUNCATED)
-	if ((data[0] & 255) != 137 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G' || data[4] != 13 || data[5] != 10 || data[6] != 26 || data[7] != 10): return result_new_error[rgba_image*](IMAGE_BAD_FORMAT)
-	int pos = 8
-	int width = 0
-	int height = 0
-	int channels = 0
-	int color = 0
-	int depth = 0
-	int interlace = 0
-	int seen_header = 0
-	int seen_data = 0
-	int ended_data = 0
-	int seen_end = 0
-	int palette_count = 0
-	int transparent_gray = -1
-	int transparent_r = -1
-	int transparent_g = -1
-	int transparent_b = -1
-	int seen_transparency = 0
-	char[768] palette
-	char[256] alpha
-	for i in range(256): alpha[i] = 255
+	png_info* info = new png_info
 	string_builder* compressed = string_new()
-	int error = 0
-	while (pos < length && error == 0):
-		if (length - pos < 12):
-			error = IMAGE_TRUNCATED
-			break
-		# PNG lengths must fit signed 31-bit; check before additions.
-		if ((data[pos] & 128) != 0):
-			error = IMAGE_LIMIT
-			break
-		int size = load_be32(data + pos)
-		if (size > length - pos - 12):
-			error = IMAGE_TRUNCATED
-			break
-		char* type = data + pos + 4
-		char* body = data + pos + 8
-		for i in range(4):
-			int ch = type[i] & 255
-			if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))): error = IMAGE_BAD_FORMAT
-		if ((type[2] & 32) != 0): error = IMAGE_BAD_FORMAT
-		if (error != 0): break
-		int crc = load_be32(body + size)
-		if (crc32_of(type, size + 4) != crc):
-			error = IMAGE_CHECKSUM
-			break
-		if (seen_header == 0 && !png_chunk_is(type, c"IHDR")):
-			error = IMAGE_BAD_FORMAT
-			break
-		if (png_chunk_is(type, c"IHDR")):
-			if (seen_header || size != 13):
-				error = IMAGE_BAD_FORMAT
-				break
-			seen_header = 1
-			if ((body[0] & 128) != 0 || (body[4] & 128) != 0):
-				error = IMAGE_LIMIT
-				break
-			width = load_be32(body)
-			height = load_be32(body + 4)
-			if (width < 1 || height < 1 || width > limits.width || height > limits.height || width > limits.rgba_bytes / 4 || height > limits.rgba_bytes / 4 / width):
-				error = IMAGE_LIMIT
-				break
-			depth = body[8] & 255
-			color = body[9] & 255
-			interlace = body[12] & 255
-			if (body[10] != 0 || body[11] != 0 || interlace > 1):
-				error = IMAGE_UNSUPPORTED
-				break
-			if (color == 0 || color == 3): channels = 1
-			else if (color == 2): channels = 3
-			else if (color == 4): channels = 2
-			else if (color == 6): channels = 4
-			else:
-				error = IMAGE_UNSUPPORTED
-				break
-			# Allowed depths (PNG spec table 11.1): packed depths only for
-			# gray/indexed, 16 for every type except indexed.
-			int packed = depth == 1 || depth == 2 || depth == 4
-			if (!(depth == 8 || (depth == 16 && color != 3) || (packed && (color == 0 || color == 3)))):
-				error = IMAGE_UNSUPPORTED
-				break
-		else if (png_chunk_is(type, c"PLTE")):
-			if (seen_data || palette_count != 0 || size == 0 || size > 768 || size % 3 != 0 || color == 0 || color == 4):
-				error = IMAGE_BAD_FORMAT
-				break
-			palette_count = size / 3
-			for i in range(size): palette[i] = body[i]
-		else if (png_chunk_is(type, c"tRNS")):
-			if (seen_data || seen_transparency):
-				error = IMAGE_BAD_FORMAT
-				break
-			seen_transparency = 1
-			if (color == 3 && palette_count > 0 && size > 0 && size <= palette_count):
-				for i in range(size): alpha[i] = body[i]
-			else if (color == 0 && size == 2): transparent_gray = (body[0] & 255) * 256 + (body[1] & 255)
-			else if (color == 2 && size == 6):
-				transparent_r = (body[0] & 255) * 256 + (body[1] & 255)
-				transparent_g = (body[2] & 255) * 256 + (body[3] & 255)
-				transparent_b = (body[4] & 255) * 256 + (body[5] & 255)
-			else:
-				error = IMAGE_BAD_FORMAT
-				break
-		else if (png_chunk_is(type, c"IDAT")):
-			if (ended_data || (color == 3 && palette_count == 0)):
-				error = IMAGE_BAD_FORMAT
-				break
-			seen_data = 1
-			string_append_bytes(compressed, body, size)
-		else if (png_chunk_is(type, c"IEND")):
-			if (size != 0 || seen_data == 0): error = IMAGE_BAD_FORMAT
-			seen_end = 1
-			pos = pos + size + 12
-			break
-		else:
-			if (seen_data): ended_data = 1
-			# An unknown critical chunk cannot be safely ignored.
-			if ((type[0] & 32) == 0): error = IMAGE_UNSUPPORTED
-		pos = pos + size + 12
-	if (error == 0 && seen_end == 0): error = IMAGE_TRUNCATED
-	if (error == 0 && pos != length): error = IMAGE_BAD_FORMAT
-	if (error != 0):
+	if (png_begin(info, data, length, limits.input_bytes, limits.width, limits.height, limits.rgba_bytes) == 0):
+		int* crc_table = crc32_table()
+		while (png_next_chunk(info, crc_table, data, length)): string_append_bytes(compressed, data + info.body, info.size)
+	int expected = -1
+	if (info.error == 0): expected = png_raw_size(info)
+	if (info.error != 0):
+		int failed = info.error
 		string_free(compressed)
-		return result_new_error[rgba_image*](error)
-	int bits_per_pixel = channels * depth
-	# Filters compare bytes one whole pixel back (at least one byte).
-	int pixel_bytes = (bits_per_pixel + 7) / 8
-	int passes = 1
-	if (interlace): passes = 7
-	if (width > 2147483647 / bits_per_pixel - 7):
-		string_free(compressed)
-		return result_new_error[rgba_image*](IMAGE_LIMIT)
-	# Extra filter bytes are included in the expanded allocation budget.
-	int expected = 0
-	for pass in range(passes):
-		int pass_width = png_pass_size(width, pass, interlace, 0)
-		int pass_height = png_pass_size(height, pass, interlace, 1)
-		if (pass_width == 0 || pass_height == 0): continue
-		int pass_row = (pass_width * bits_per_pixel + 7) / 8 + 1
-		if (pass_height > (2147483647 - expected) / pass_row):
-			string_free(compressed)
-			return result_new_error[rgba_image*](IMAGE_LIMIT)
-		expected = expected + pass_height * pass_row
+		free(info)
+		return result_new_error[rgba_image*](failed)
 	int stream_consumed = 0
 	int compressed_length = compressed.length
 	wresult[zlib_result*]* decoded = zlib_decompress_ex(compressed.data, compressed.length, expected, &stream_consumed)
 	string_free(compressed)
 	if (result_is_error[zlib_result*](decoded)):
 		result_free[zlib_result*](decoded)
+		free(info)
 		return result_new_error[rgba_image*](IMAGE_COMPRESSED_DATA)
 	zlib_result* raw = result_value[zlib_result*](decoded)
 	result_free[zlib_result*](decoded)
 	if (raw.length != expected || stream_consumed != compressed_length):
 		zlib_result_free(raw)
+		free(info)
 		return result_new_error[rgba_image*](IMAGE_COMPRESSED_DATA)
+	int width = info.width
+	int height = info.height
+	int interlace = info.interlace
+	int pixel_bytes = png_pixel_bytes(info)
 	rgba_image* image = new rgba_image(width, height, width * height * 4, 0)
 	image.pixels = cast(char*, malloc(image.length))
+	char* lines = raw.data
+	int error = 0
 	int offset = 0
-	for pass in range(passes):
+	for pass in range(png_pass_count(info)):
 		int pass_width = png_pass_size(width, pass, interlace, 0)
 		int pass_height = png_pass_size(height, pass, interlace, 1)
 		if (pass_width == 0 || pass_height == 0): continue
-		int row_bytes = (pass_width * bits_per_pixel + 7) / 8
+		int row_bytes = png_row_bytes(info, pass_width)
 		int start_x = 0
 		int start_y = 0
 		int step_x = 1
@@ -266,48 +71,21 @@ wresult[rgba_image*]* png_decode_impl(char* data, int length, image_limits* limi
 			step_x = png_adam7_step(pass, 0)
 			step_y = png_adam7_step(pass, 1)
 		for y in range(pass_height):
-			char* line = raw.data + offset + y * (row_bytes + 1)
-			int filter = line[0] & 255
+			int line = offset + y * (row_bytes + 1)
+			int filter = lines[line] & 255
 			if (filter > 4):
 				error = IMAGE_BAD_FORMAT
 				break
-			char* row = line + 1
-			# The first row of each pass has an all-zero prior row.
-			png_unfilter(row, row_bytes, pixel_bytes, filter, y > 0)
-			int out_row = (start_y + y * step_y) * width
-			for x in range(pass_width):
-				int index = x * channels
-				int sample = png_sample(row, index, depth)
-				int r = png_sample_to_8(sample, depth)
-				int g = r
-				int b = r
-				int a = 255
-				if (color == 2 || color == 6):
-					int sample_g = png_sample(row, index + 1, depth)
-					int sample_b = png_sample(row, index + 2, depth)
-					g = png_sample_to_8(sample_g, depth)
-					b = png_sample_to_8(sample_b, depth)
-					if (color == 6): a = png_sample_to_8(png_sample(row, index + 3, depth), depth)
-					else if (sample == transparent_r && sample_g == transparent_g && sample_b == transparent_b): a = 0
-				else if (color == 4): a = png_sample_to_8(png_sample(row, index + 1, depth), depth)
-				else if (color == 0 && sample == transparent_gray): a = 0
-				else if (color == 3):
-					if (sample >= palette_count):
-						error = IMAGE_BAD_FORMAT
-						break
-					a = alpha[sample] & 255
-					r = palette[sample * 3] & 255
-					g = palette[sample * 3 + 1] & 255
-					b = palette[sample * 3 + 2] & 255
-				char* out = image.pixels + (out_row + start_x + x * step_x) * 4
-				out[0] = r
-				out[1] = g
-				out[2] = b
-				out[3] = a
+			# Reconstructed in place: the prior row, when present,
+			# directly precedes this row's filter byte. The first row of
+			# each pass has an all-zero prior row.
+			png_unfilter(lines, line + 1, lines, line + 1, lines, line - row_bytes, row_bytes, pixel_bytes, filter, y > 0)
+			error = png_convert_row(info, lines, line + 1, pass_width, image.pixels, ((start_y + y * step_y) * width + start_x) * 4, step_x * 4)
 			if (error != 0): break
 		if (error != 0): break
 		offset = offset + pass_height * (row_bytes + 1)
 	zlib_result_free(raw)
+	free(info)
 	if (error != 0):
 		rgba_image_free(image)
 		return result_new_error[rgba_image*](error)

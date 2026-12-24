@@ -418,8 +418,10 @@ int orm_state_create_table(orm_state* st, orm_op* op):
 	orm_sj_set_bool(m, c"history", 0)
 	char* table = orm_sj_str(m, c"table")
 	if (orm_state_model_index(st, table) >= 0):
+		# The message copies 'table', which m owns: report before freeing.
+		orm_state_fail(st, c"CREATE_TABLE: table exists: ", table, 0)
 		json_free(m)
-		return orm_state_fail(st, c"CREATE_TABLE: table exists: ", table, 0)
+		return 0
 	json_array_push(orm_state_models(st), m)
 	return 1
 

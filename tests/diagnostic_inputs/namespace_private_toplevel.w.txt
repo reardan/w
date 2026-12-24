@@ -1,0 +1,8 @@
+# 'private' marks a namespace member; a global declaration has no
+# namespace to be private to (a file opts in with 'module private').
+private int helper(int x):
+	return x * 2
+
+
+int main():
+	return helper(1)

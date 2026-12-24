@@ -150,6 +150,17 @@ void type_error_at(char* message, int at_line_number, int at_diag_line, int at_d
 	token = saved_token
 
 
+# error() at a recorded position. error() does not return outside the
+# REPL and check --all-errors recoveries, which both re-establish the
+# tokenizer state themselves.
+void error_at(char* message, int at_line_number, int at_diag_line, int at_diag_column, char* at_token):
+	line_number = at_line_number
+	diag_token_line = at_diag_line
+	diag_token_column = at_diag_column
+	token = at_token
+	error(message)
+
+
 # 1 when the expression that just finished parsing ended with the noted
 # literal and nothing was emitted after it: the literal's own token was
 # the last one consumed. Integer operators type their result as the

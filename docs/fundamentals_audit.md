@@ -223,12 +223,12 @@ their thread-local block exactly where a deep recursion overwrites it first.
 | Overflow-checked size arithmetic and allocation failure | Missing. List capacity doubling, string-builder growth and hash-table slot sizing multiply unchecked, and a negative result becomes a tiny block. `new`, list and map creation never test for a null allocation: `new int[64M]` under a memory limit prints the out-of-memory notice and then segfaults at address 0. | structures/w_list.w:105-110; structures/string.w:34-37; structures/hash_table.w:226-227; grammar/unary_expression.w:398-402 |
 | Stack overflow diagnosis | Missing. Infinite recursion dies with a bare "Segmentation fault" even with the crash handler installed, because handlers run on the overflowing stack (no sigaltstack on Linux). | lib/crash.w:88-93; lib/signal.w:65-81; probe run during the audit |
 | Guard pages on thread stacks | Missing. Worker stacks are a plain 4 MB mapping and the thread_local block sits at its bottom, so a deep recursion silently overwrites the per-thread heap pointer before any fault. Generator stacks, by contrast, have a 16 KB guard. | code_generator/x86_asm.w:128; lib/thread.w:191-200; lib/generator.w:53-74 |
-| Debug allocator correctness | Two defects: under W_DEBUG_ALLOC=1, `malloc(13)` returns a pointer that is 3 mod 8, and a shrinking realloc copies the old length into the smaller block and segfaults on its own guard page. Block lookup is a linear scan. | lib/memory_debug.w:140-146,217,243-256 |
+| Debug allocator correctness | Two defects: under W_DEBUG_ALLOC=1, `malloc(13)` returns a pointer that is 3 mod 8, and a shrinking realloc copies the old length into the smaller block and segfaults on its own guard page. Block lookup is a linear scan. Update 2026-12-23: all three are fixed and tested; see [below](#the-suite-under-the-debug-allocator-2026-12-23). | lib/memory_debug.w:140-146,217,243-256 |
 | Close-on-exec for spawned processes | Missing. Children inherit every parent descriptor; there is no O_CLOEXEC, pipe2 or close_range anywhere in lib. `process_free` closes and frees without reaping, so a caller who skips `process_wait` leaves a zombie. | lib/process.w:423-456,649-653; probe run during the audit |
 | Atomics and a memory model | Partial. Only `atomic_add` and `atomic_cas`, on x86 and x64; no atomic load or store, no fences. Flag handoffs rest on x86 total store order plus the observation that the single-pass compiler never caches values in registers, which the docs say is not a language guarantee. Threads exist on Linux x86 and x64 only. | grammar/atomic_builtin.w:5-9,74; docs/projects/threads.md:247-254,298-307 |
 | Thread API completeness | Partial. No recursive or timed locks, cancellation, detach or deadlock detection; only the main thread may spawn, join or run `parallel_for`; `println` is two raw writes so lines from threads interleave; `getchar` uses global buffers. | lib/thread.w; lib/lib.w:351-357,523-525 |
 | Deterministic resource cleanup | Weak. No destructors; an abandoned generator leaks its whole mapping (500 abandoned generators grew the process from 8 to 1,008 mappings); `return` or `?` out of a for-over-generator skips the free; cancelled timers stay in the heap until their deadline. | grammar/for_statement.w:700-705; lib/event_loop.w:470-477; probe run during the audit |
-| Leak checks in the suite | Weak. Only 4 of 230 tests under tests/ call the leak report and no manifest step sets W_DEBUG_ALLOC. | `tests/*_test.w` grep |
+| Leak checks in the suite | Weak. Only 4 of 230 tests under tests/ call the leak report and no manifest step sets W_DEBUG_ALLOC. Update 2026-12-23: `./wbuild --debug-alloc-only tests` runs every test program under the debug allocator; see [below](#the-suite-under-the-debug-allocator-2026-12-23). | `tests/*_test.w` grep |
 | Error reporting at the edges | Partial. `print` discards the result of `write`: with SIGPIPE ignored, every write to a closed pipe fails yet the program prints "finished all writes" and exits 0. There is no documented exit-code convention for W programs. Division by zero and null dereference exit by signal with a report; container traps exit 1. | lib/lib.w:317-318,472-473; probe run during the audit |
 | Ownership documentation | Partial: 33 of 135 lib functions returning `char*` or `string` say who frees the result. | `lib/*.w` sample |
 
@@ -242,6 +242,84 @@ chatty child cannot deadlock; a genuinely async-signal-safe crash handler
 printing registers, build-id and an exact frame-pointer trace; W-generated
 core dumps readable by gdb; bounds traps on by default; and the new checked
 I/O layer in lib/io.w, which latches write failures on streams.
+
+### The suite under the debug allocator (2026-12-23)
+
+Follow-up to the two rows above on the debug allocator (issue #932).
+
+The audited defects are gone. Probes on x86 and x64 with
+`W_DEBUG_ALLOC=1`: `malloc(13)` returns an address that is 0 mod 8, and
+a `realloc` from 4,096 bytes to 16 keeps the first 16 bytes and returns
+normally. `tests/alloc_safety_test.w` (its `debug` run) asserts both.
+Block lookup is an
+open-addressed hash table (`debug_tbl_bucket`, lib/memory_debug.w), no
+longer a scan.
+
+`./wbuild --debug-alloc-only --keep-going tests` now runs the suite's
+programs under that allocator (docs/testing.md, "The suite under the
+debug allocator"). A full uncached run on x86-64 Linux at 8a2564e plus
+the fixes below:
+
+| | Count |
+| --- | --- |
+| Targets in the `tests` closure | 2,082 |
+| Targets that run a program under the debug allocator, with what they depend on | 1,422 |
+| Steps given `W_DEBUG_ALLOC=1` | 1,831 in 1,396 targets |
+| Programs left on the ordinary allocator because they start other programs | 408 |
+| Targets excluded by `tools/debug_alloc_exclude.txt` | 25 |
+| Targets that passed | 1,410 |
+| Targets that failed for a cause outside the allocator | 11, with 1 more skipped behind one of them |
+| Memory errors still reported | 0 |
+
+The 11 are the development container, not the allocator: ten programs
+need the 32-bit loader `/lib/ld-linux.so.2`, which it lacks, and
+`wgrind_compiler_test` exceeds its 120 s step limit there in an
+ordinary run too. The CI runner has the loader.
+
+Getting to that state took three kinds of change. Four failures were
+real memory errors and were fixed (below). Sixteen were tests of the
+free-list allocator itself, which cannot pass under another allocator,
+and nine were the compiler compiling itself; those 25 are excluded,
+each with its reason. None was a defect of the debug allocator.
+
+The four memory errors:
+
+1. `orm_state_create_table` (libs/standard/orm/migrate/state.w) freed
+   the parsed operation and then built its "table exists" error from a
+   name that pointed into it: a use after free on every duplicate
+   `CREATE_TABLE`. `orm_migrate_state_test` died with SIGSEGV. The
+   error is now built before the free.
+2. `st_free` (lib/safetensors.w) passed `free` the data pointer of a
+   `new float[n]` array, which is 8 bytes (x86) or 16 bytes (x64) past
+   the start of its block. The free-list allocator does not notice an
+   interior pointer; under the debug allocator `safetensors_test` and
+   `safetensors_64_test` stopped on "free() called on a pointer the
+   debug allocator never returned". It now calls `ndf_free`.
+3. `tests/for_container_test.w` allocated 4 bytes for an 8-byte struct
+   on x64 (`malloc(4)` for a `countdown`), a 4-byte heap overflow the
+   canary caught at `free`. It now allocates `sizeof(countdown)`.
+4. `tests/ivopt_test.w` built a 64-element array (256 bytes on x86)
+   and read bytes of it at offsets up to 395, as far as 140 bytes past
+   the block; the read faulted on the guard page. The array now has
+   100 elements.
+
+The first two are library bugs any caller could reach; the other two
+are bugs in tests. None was visible in an ordinary run.
+
+A test is excluded only when its failure is not a bug: the debug
+allocator never hands a freed block out again, so a test that asserts
+reuse, bounds how far the address space grows, or asserts the free-list
+allocator's own error text cannot pass under it; and a self-compile
+keeps every allocation until exit, which at one mapping per allocation
+exceeds `vm.max_map_count`. The 408 programs that start other programs
+(compiler-driving harnesses, mostly) stay on the ordinary allocator
+because their children would inherit the variable; they allocate little
+themselves, but it is a gap: a memory error in a harness's own code is
+not looked for.
+
+Cost: the uncached run took 34 minutes of wall time with four jobs on
+a four-core machine that other work kept at a load of 3 to 7. The
+nightly workflow splits it into four shards.
 
 ## Standard library, data structures and algorithms
 

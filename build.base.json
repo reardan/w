@@ -46,6 +46,9 @@
 			"wast_audit": "AST audit tool binary",
 			"ast_expression_suite": "AST migration audit; reruns the whole tests umbrella",
 			"wbench_compare": "hand-run benchmark comparison; wbench_compare_test covers it",
+			"wsafefuzz_campaign": "nightly soundness fuzzing campaign of the ownership checker, $WFUZZ_SECONDS long; wsafefuzz_smoke covers it in tests",
+			"wllvm_differential": "scheduled wllvm oracle run: builds every tests/ program twice and needs clang; wllvm_oracle_test covers the tool",
+			"wllvm_bench": "scheduled native x64 against wllvm benchmark table; needs clang",
 			"profile_refresh": "regenerates profiles/*.wprof from instrumented runs; mutates the checkout (P1, docs/projects/register_allocation_pgo.md)",
 			"bench_compare": "hand-run/CI program benchmark comparison against tests/bench/baseline.txt; wbench_compare_test covers the logic",
 			"wcoverage_report": "writes a coverage report on demand",
@@ -129,6 +132,21 @@
 					{"cmd": ["bin/wexec", "-f", "tests/wexec/keep_going.json", "-j", "2", "boom", "standalone", "needs_boom", "needs_needs_boom"], "expect_fail": true, "reject_stdout": "needs_boom ran", "expect_stderr": ["wexec: failed: boom (exit status 1)", "wexec: stopped early after failure: 2 of 4 targets not attempted"], "reject_stderr": "keep-going"},
 					{"cmd": ["bin/wexec", "-f", "tests/wexec/keep_going.json", "--keep-going", "standalone"], "expect_stdout": ["standalone ran", "wexec: OK (1 targets)"]},
 					{"cmd": ["bin/wexec", "-f", "tests/wexec/keep_going.json", "boom"], "expect_fail": true, "reject_stderr": "not attempted"}
+				]
+			},
+			{
+				"name": "wexec_debug_alloc_test",
+				"tags": ["tests"],
+				"steps": [
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc=tests/wexec/debug_alloc/exclude.txt", "--no-cache", "plain", "x86_program", "foreign", "spawner", "listed_one", "debug_alloc_cached"], "expect_stdout": ["plain: debug allocator", "wrapped: debug allocator", "other_env: debug allocator", "own_choice: free list", "wrapped_choice: free list", "x86_program: debug allocator", "foreign: free list", "spawner: free list", "child: free list", "listed_one: free list", "cached: debug allocator", "wexec: OK (6 targets)"], "expect_stderr": "wexec: --debug-alloc: W_DEBUG_ALLOC=1 on 5 step(s) of 3 target(s); 1 program(s) left alone because they start other programs; 1 target(s) excluded by tests/wexec/debug_alloc/exclude.txt"},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc=tests/wexec/debug_alloc/exclude.txt", "debug_alloc_cached"], "expect_stdout": "wexec: target debug_alloc_cached (cached)", "reject_stdout": "cached: "},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "plain", "listed_one", "debug_alloc_cached"], "expect_stdout": ["plain: free list", "wrapped: free list", "listed_one: free list", "cached: free list"], "reject_stdout": ["debug allocator", "(cached)"], "reject_stderr": "--debug-alloc"},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc=tests/wexec/debug_alloc/exclude.txt", "debug_alloc_cached"], "expect_stdout": "cached: debug allocator", "reject_stdout": "(cached)"},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc-only=tests/wexec/debug_alloc/exclude.txt", "--no-cache", "x86_program", "foreign", "spawner", "listed_one", "needs_foreign"], "expect_stdout": ["x86_program: debug allocator", "plain: debug allocator", "foreign: free list", "needs_foreign: debug allocator", "wexec: OK (4 targets)"], "reject_stdout": ["spawner: ", "child: ", "listed_one: "], "expect_stderr": ["wexec: --debug-alloc: W_DEBUG_ALLOC=1 on 5 step(s) of 3 target(s); 1 program(s) left alone because they start other programs; 1 target(s) excluded by tests/wexec/debug_alloc/exclude.txt", "wexec: --debug-alloc-only: running 4 of 6 target(s); the rest run no program on the debug allocator"]},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc-only", "spawner"], "expect_stdout": ["plain: debug allocator", "wexec: OK (1 targets)"], "reject_stdout": ["spawner: ", "child: "], "expect_stderr": "wexec: --debug-alloc-only: running 1 of 2 target(s); the rest run no program on the debug allocator"},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc=tests/wexec/debug_alloc/exclude_no_reason.txt", "plain"], "expect_fail": true, "expect_stderr": "wexec: error: tests/wexec/debug_alloc/exclude_no_reason.txt:2: an excluded target needs a reason after its name", "reject_stdout": "plain: "},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc=tests/wexec/debug_alloc/no_such_list.txt", "plain"], "expect_fail": true, "expect_stderr": "wexec: error: cannot read the --debug-alloc exclusion list tests/wexec/debug_alloc/no_such_list.txt"},
+					{"cmd": ["bin/wexec", "-f", "tests/wexec/debug_alloc.json", "--debug-alloc", "--remote=nowhere", "plain"], "expect_fail": true, "expect_stderr": "wexec: error: --debug-alloc runs targets on this host; it does not combine with --remote, --write-bundle or --trace"}
 				]
 			},
 			{

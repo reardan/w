@@ -1,5 +1,6 @@
 import lib.lib
 import lib.path
+import lib.malloc_profile
 import compiler.tokenizer
 import compiler.analysis
 import codegen
@@ -24,6 +25,7 @@ import grammar
 # C3.1: check --all-errors state capture, after the grammar it reads
 import compiler.analysis_state
 import compiler.test_registry
+import compiler.relocate
 import compiler.safe
 import lib.sha256
 
@@ -50,6 +52,14 @@ int quiet_mode
 # given input, so it is the figure to compare when changing lookup, and
 # the one a test can assert; wall time is too noisy to gate on.
 int stats_mode
+# --stats input size: the newlines of every file compiled (root, imports and
+# the auto-imported runtime), counted once per file when its parse ends.
+# With the allocator figures below it is what bin/wbench turns into the
+# absolute budgets of tools/wbench_budgets.txt (docs/testing.md).
+int stats_source_lines
+int stats_source_files
+# --memory-profile: the sites its report lists.
+int memory_profile_rows = 40
 
 # The tree query retains the entire implicit runtime and explicit input closure.
 int retained_query_mode
@@ -108,6 +118,84 @@ void missing_file_reset(char* path):
 	if (token == 0): token = path
 
 
+# D2 (docs/projects/compiler_performance.md §16): keeping or releasing the
+# program's syntax trees.
+#
+# A plain command-line compile releases each function body's retained nodes
+# once the body is lowered (retained_release_mode, compiler/retained_ast.w)
+# and records no semantic snapshot for it. Only one consumer reads those
+# afterwards without having asked for them up front: the ownership checker,
+# which runs at the end of any program that uses a checked pointer, a scoped
+# defer, a function contract or an outlives clause, with or without --safe,
+# and needs every body of the program. Such a use cannot be seen coming (it
+# may sit in the last import), so the first one re-executes the compiler
+# with the same arguments and an internal first argument that makes the
+# second run keep everything, exactly as --keep-trees does. The second run
+# discards its output up to the same point, so nothing prints twice.
+#
+# Releasing therefore needs a way to run this executable again
+# (/proc/self/exe: Linux and Android hosts) and the original arguments
+# (compiler_main records them; an embedder calling link_impl itself never
+# releases). A source that cannot be read twice is handled where it is
+# opened: release_unseekable_source.
+int keep_trees_flag
+int compiler_restart_argc
+int compiler_restart_argv
+# This process is the second run described above.
+int compiler_restarted
+# The runtime prelude is compiled; the sources opened since.
+int release_application
+int release_application_sources
+
+
+int restart_possible():
+	if (compiler_restart_argv == 0): return 0
+	int fd = open(c"/proc/self/exe", 0, 0)
+	if (fd < 0): return 0
+	close(fd)
+	return 1
+
+
+# type_safe_hook (compiler/type_table.w): the program needs its syntax trees.
+# The second run is back at the point where the first one restarted, and is
+# heard from here on; the first run restarts.
+void keep_trees_required(int unused):   # coverage: exempt the process is replaced before its counters are written
+	type_safe_hook = 0
+	if (diag_muted):
+		diag_mute_end()
+		return
+	if (retained_release_mode == 0): return
+	diag_flush()
+	char* exe = cast(char*, malloc(4096))
+	int length = readlink(c"/proc/self/exe", exe, 4095)
+	if (length > 0):
+		exe[length] = 0
+		int count = compiler_restart_argc
+		char** vector = cast(char**, malloc((count + 2) * __word_size__))
+		char** original = cast(char**, compiler_restart_argv)
+		vector[0] = original[0]
+		vector[1] = c"--restart-keeping-trees"
+		for k in range(1, count): vector[k + 1] = original[k]
+		vector[count + 1] = 0
+		execve(exe, vector, env_current())
+	error(c"checked pointers need the program's syntax trees, and the compiler could not run itself again to keep them: pass --keep-trees")
+
+
+# A source that is not a regular file (a pipe, /dev/stdin) cannot be read by
+# a second run once this one has read it. As the first application source it
+# only means keeping the trees after all, as --keep-trees would. Later,
+# bodies are already released, so the compile restarts here, before a byte
+# of it is read, whether or not anything will need the trees.
+void release_unseekable_source():
+	if (release_application_sources > 0):
+		keep_trees_required(0)
+		return
+	if (retained_release_mode == 0): return
+	retained_release_mode = 0
+	type_safe_hook = 0
+	if (release_application): retained_semantic_mode = 1
+
+
 int compile_attempt(char* fn):
 	# The caller owns fn and frees it after a failed attempt, so a
 	# failure must not leave the global filename pointing at it: the
@@ -123,6 +211,9 @@ int compile_attempt(char* fn):
 	# recognises it by address on every statement (code_generator/dwarf.w,
 	# #714). fn itself stays owned by the caller.
 	filename = debug_source_intern(fn)
+	if (retained_release_mode || diag_muted):
+		if (seek(file, 0, 1) < 0): release_unseekable_source()
+	if (release_application): release_application_sources = release_application_sources + 1
 	script_profile_note_open(filename)
 	if (ast_retain_mode):
 		int source = retained_source_begin(filename)
@@ -178,7 +269,52 @@ int compile_attempt(char* fn):
 	retained_parent = -1
 	program()
 	retained_parent = outer_retained_parent
+	stats_source_lines = stats_source_lines + line_number
+	stats_source_files = stats_source_files + 1
 	return 1
+
+
+# The process's peak resident set in kB (VmHWM of /proc/self/status), or -1
+# where there is no /proc (darwin, win64, wasm).
+int stats_peak_rss_kb():
+	int fd = open(c"/proc/self/status", 0, 0)
+	if (fd < 0): return -1
+	char* text = cast(char*, malloc(4096))
+	int n = read(fd, text, 4095)
+	close(fd)
+	if (n < 0): n = 0
+	text[n] = 0
+	int value = -1
+	int at = 0
+	while ((text[at] != 0) && (starts_with(text + at, c"VmHWM:") == 0)): at = at + 1
+	if (text[at] != 0):
+		int i = at + 6
+		while ((text[i] == ' ') || (text[i] == 9)): i = i + 1
+		if ((text[i] >= '0') && (text[i] <= '9')):
+			value = 0
+			while ((text[i] >= '0') && (text[i] <= '9')):
+				value = value * 10 + (text[i] - '0')
+				i = i + 1
+	free(text)
+	return value
+
+
+# --stats: what the compile read and what it cost in memory. "heap
+# high-water bytes" is the free-list allocator's bump mark: everything it
+# obtained from the OS less the untouched tail of its last growth step. The
+# allocator never returns memory, so this is the most the process ever
+# held in its heap, and it is exact for a given input and compiler. The
+# peak resident set also counts the image, the stack and anything mapped
+# behind the allocator's back, and can move by a few pages between runs
+# and kernels.
+void memory_stats_dump():
+	print_int0(c"source lines: ", stats_source_lines)
+	print_int0(c" files: ", stats_source_files)
+	print_error(c"\x0a")
+	print_int0(c"heap high-water bytes: ", malloc_heap_total - (malloc_heap_end - malloc_heap_ptr))
+	int rss = stats_peak_rss_kb()
+	if (rss >= 0): print_int0(c" peak RSS kB: ", rss)
+	print_error(c"\x0a")
 
 
 # Normalize path separators in-place: replace every '\' (92) with '/' (47).
@@ -635,8 +771,12 @@ int compile_file(char* filename):
 # (#190, docs/projects/ai_tooling_next_steps.md).
 int compile_input_file(char* path):
 	path_normalize_sep(path)
+	# A root file's 'module private' namespace ends with the file
+	# (ns_module_leave); an imported file's is left by compile_save.
 	if (path_is_absolute(path)):
-		if (compile_attempt(path)): return 1
+		if (compile_attempt(path)):
+			ns_module_leave()
+			return 1
 	else:
 		int max_path_size = 4096
 		char* cwd = cast(char*, malloc(max_path_size))
@@ -644,7 +784,9 @@ int compile_input_file(char* path):
 		path_normalize_sep(cwd)
 		int result = compile_joined(cwd, path)
 		free(cwd)
-		if (result): return 1
+		if (result):
+			ns_module_leave()
+			return 1
 	missing_file_reset(path)
 	error3(c"no such file: '", path, c"'")
 	return 0
@@ -900,16 +1042,47 @@ void verbosity_raise():
 # apply set, also applies its positional effect. The whole-program
 # options (--pac, --wasm-acc, -v/--verbose) take effect in link_impl's
 # pre-scans, so here they are only recognized.
+# 1 when this compile links the default crash report
+# (lib/crash_default.w): an x86/x64 Linux executable, not a library or
+# an object (no entry stub of ours), not a KVM cell (no signals), not a
+# --wgrind build (the native checker reports the fault itself and
+# models no signal stack), and not under --no-asm (the handler entry is
+# an asm block).
+int crash_handler_target():
+	if (crash_handler_mode == 0): return 0
+	if ((target_isa != 0) || (target_os != 0)): return 0
+	if (elf_shared || elf_static || x64_syscall_abi || wgrind_generate_mode || asm_bodies_disabled): return 0
+	return 1
+
+
+# 1 when this compile's functions can be laid out again after they are
+# emitted (compiler/relocate.w): an x86/x64 Linux executable that is
+# really written. Not a library or an object (their own writers place
+# the code), not a KVM cell or a --wgrind build (untested there), and
+# not an instrumented build, whose counter sites and map describe every
+# function that was compiled.
+int reloc_target(int check_mode):
+	if (check_mode || deps_mode): return 0
+	if ((target_isa != 0) || (target_os != 0)): return 0
+	if (elf_shared || elf_static || x64_syscall_abi || wgrind_generate_mode): return 0
+	# The counter map and the stack report describe every compiled function
+	if (profile_generate_mode || stack_usage_mode): return 0
+	return 1
+
+
 int link_option(char* arg, int apply):
 	# Whole-program: the validation pre-scan enables safety before imports.
 	if (strcmp(arg, c"--safe") == 0): return 1
 	# Whole-program like --safe: the pre-scan sets script_profile_mode
 	if (strcmp(arg, c"--profile=script") == 0): return 1
 	if (strcmp(arg, c"--pie") == 0): return 1
+	if (strcmp(arg, c"--no-pie") == 0): return 1
 	if (strcmp(arg, c"--shared") == 0): return 1
 	if (strcmp(arg, c"--static") == 0): return 1
 	if (strcmp(arg, c"--emit=obj") == 0): return 1
 	if (strcmp(arg, c"--freestanding") == 0): return 1
+	# Whole-program: the pre-scan decides before the runtime is imported.
+	if (strcmp(arg, c"--no-crash-handler") == 0): return 1
 	if (strcmp(arg, c"--kernel-codegen") == 0): return 1
 	if (strcmp(arg, c"--pic") == 0): return 1
 	if ((strcmp(arg, c"--subsystem=windows") == 0) || (strcmp(arg, c"--subsystem=console") == 0)): return 1
@@ -1012,8 +1185,45 @@ int link_option(char* arg, int apply):
 	if (strcmp(arg, c"--stats") == 0):
 		if (apply): stats_mode = 1
 		return 1
+	# --keep-trees: keep every function body's syntax tree and semantic
+	# records for the whole compile, as every compile did before D2.
+	if (strcmp(arg, c"--keep-trees") == 0):
+		if (apply): keep_trees_flag = 1
+		return 1
+	# --memory-profile[=<depth>[,<rows>]]: what each allocation site held
+	# when the heap was largest (lib/malloc_profile.w), printed to stderr
+	# when the compile ends. A site is a chain of <depth> callers (default
+	# 4, at most 8); <rows> sites are listed (default 40).
+	if (starts_with(arg, c"--memory-profile") && ((arg[16] == 0) || (arg[16] == '='))):
+		if (apply && (malloc_profile_on == 0)):
+			int depth = 4
+			if (arg[16] == '='):
+				depth = atoi(arg + 17)
+				int comma = 17
+				while ((arg[comma] != 0) && (arg[comma] != ',')): comma = comma + 1
+				if (arg[comma] == ','): memory_profile_rows = atoi(arg + comma + 1)
+			malloc_profile_start(depth)
+		return 1
 	if (strcmp(arg, c"--stats-selfcheck") == 0):
 		if (apply): sym_index_selfcheck = 1
+		return 1
+	# Whole-program (link_impl's flag pre-scan applies it): pad around
+	# every function while emitting and take the padding out again
+	# through the relocation records (code_generator/reloc.w). The image
+	# must equal one compiled without it, byte for byte.
+	if (strcmp(arg, c"--reloc-selfcheck") == 0):
+		if (apply): reloc_selfcheck = 1
+		return 1
+	# Whole-program too: keep every compiled function in the image. By
+	# default an x86/x64 Linux executable is laid out again without the
+	# functions nothing reaches (docs/projects/dead_functions.md).
+	if (strcmp(arg, c"--no-dce") == 0):
+		if (apply): reloc_dce_disabled = 1
+		return 1
+	# One line a function on stderr: kept (and what refers to it) or
+	# dropped, with its size.
+	if (strcmp(arg, c"--dce-report") == 0):
+		if (apply): reloc_report = 1
 		return 1
 	# Register promotion of hot locals (docs/projects/register_allocation_pgo.md
 	# §2.2) is on by default on x86/x64/arm64 Linux; --no-regs (alias -O0) keeps
@@ -1028,6 +1238,7 @@ int link_option(char* arg, int apply):
 			loop_rotate_disabled = 1
 			ers_disabled = 1
 			ivopt_disabled = 1
+			reloc_dce_disabled = 1
 		return 1
 	if (strcmp(arg, c"--regs") == 0):
 		if (apply && wgrind_generate_mode): target_option_error(c"--wgrind cannot be combined with --regs")
@@ -1196,9 +1407,18 @@ void help_shared_options():
 	println(c"  --c-abi               with --emit=obj --freestanding: System V entries for every function and function pointer")
 	println(c"  --shared              emit an x64/arm64 ELF shared library (export functions)")
 	println(c"  --link=<path>         link a shared library, repeatable")
-	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable")
+	println(c"  --pie                 emit an x64/arm64 ELF position-independent executable (the x64 Linux default)")
+	println(c"  --no-pie              x64 Linux: emit a fixed-address ET_EXEC executable instead")
+	println(c"  --no-crash-handler    x86/x64 Linux: leave out the start-up handler that reports a fatal")
+	println(c"                        signal (null dereference, divide by zero, stack overflow) with a stack trace")
 	println(c"  --syscall-abi=vmcall   emit an x64 static KVM cell executable")
+	println(c"  --memory-profile[=<depth>[,<rows>]]  print what each allocation site held at the heap's peak")
+	println(c"  --keep-trees     keep every function's syntax tree until the compile ends (default: released once lowered)")
 	println(c"  --stats-selfcheck     cross-check every symbol lookup against a linear scan")
+	println(c"  --no-dce              x86/x64 Linux executables: keep the functions nothing reaches; -O0 too")
+	println(c"  --dce-report          list every function on stderr: kept (and what refers to it) or dropped")
+	println(c"  --reloc-selfcheck     x86/x64 Linux: pad every function, then move it back through the relocation")
+	println(c"                        records; the image must equal a plain compile's")
 	println(c"  --no-regs, -O0        keep every local on the stack (no register promotion)")
 	println(c"  --no-cond-branch      materialize &&/||/! in conditions (no branch-on-flags chains); -O0 too")
 	println(c"  --no-loop-rotate      keep while/for loops top-tested (no bottom-tested rotation); -O0 too")
@@ -1513,6 +1733,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	global_address_names = 0
 	global_address_offsets = 0
 	freestanding_mode = 0
+	crash_handler_mode = 1
 	kernel_codegen = 0
 	stack_usage_mode = 0
 	stack_usage_active = 0
@@ -1529,6 +1750,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	x64_hypercall_count = 0
 	wgrind_generate_mode = 0
 	wgrind_allocator_kind = 0
+	reloc_reset()
 	arm64_pac = 1
 	bounds_mode = 1
 	strict_mode = 0
@@ -1540,6 +1762,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	analysis_mode = 0
 	analysis_errors = 0
 	retained_clear()
+	keep_trees_flag = 0
+	retained_release_counts = 0
 	ast_retain_mode = retained_query_mode
 	# P1.4: every compile takes the AST front end unless --streaming.
 	ast_expressions_mode = 2
@@ -1674,6 +1898,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	int streaming_flag = 0
 	int unsafe_bounds_flag = 0
 	int static_flag = 0
+	int pie_flag = 0
+	int no_pie_flag = 0
 	char* ast_only_flag = 0
 	while (flag_scan < argc):
 		char** flag_arg = argv + flag_scan * __word_size__
@@ -1689,7 +1915,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		else if (arg_is_help(*flag_arg)):
 			help_link()
 			exit(0)
-		else if (strcmp(*flag_arg, c"--pie") == 0): elf_pie = 1
+		else if (strcmp(*flag_arg, c"--pie") == 0):
+			elf_pie = 1
+			pie_flag = 1
+		else if (strcmp(*flag_arg, c"--no-pie") == 0): no_pie_flag = 1
 		else if (strcmp(*flag_arg, c"--static") == 0):
 			elf_static = 1
 			elf_pie = 1
@@ -1702,6 +1931,7 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			elf_static = 1
 			elf_pie = 1
 		else if (strcmp(*flag_arg, c"--freestanding") == 0): freestanding_mode = 1
+		else if (strcmp(*flag_arg, c"--no-crash-handler") == 0): crash_handler_mode = 0
 		else if (strcmp(*flag_arg, c"--kernel-codegen") == 0): kernel_codegen = 1
 		else if (strcmp(*flag_arg, c"--pic") == 0): object_pic = 1
 		else if (strcmp(*flag_arg, c"--subsystem=windows") == 0): pe_subsystem = 2
@@ -1738,6 +1968,12 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			if (strcmp(*flag_arg, c"--ast-opt") == 0):
 				link_option(*flag_arg, 1)
 				ast_only_flag = *flag_arg
+			# The memory profile covers the runtime and every input too.
+			if (starts_with(*flag_arg, c"--memory-profile")): link_option(*flag_arg, 1)
+			# So does keeping the trees.
+			if (strcmp(*flag_arg, c"--keep-trees") == 0): link_option(*flag_arg, 1)
+			# --stats counts the runtime's released statements as well.
+			if (strcmp(*flag_arg, c"--stats") == 0): retained_release_counts = 1
 			# --no-asm covers the runtime and every input, whatever its position
 			if (strcmp(*flag_arg, c"--no-asm") == 0): link_option(*flag_arg, 1)
 			# Register promotion is whole-program too: the auto-imported
@@ -1763,9 +1999,23 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			# P1: counters cover the runtime closure too (profile_counters.w).
 			if ((strcmp(*flag_arg, c"--profile-generate") == 0) || (strcmp(*flag_arg, c"--coverage") == 0)): link_option(*flag_arg, 1)
 			if (strcmp(*flag_arg, c"--wgrind") == 0): link_option(*flag_arg, 1)
+			# The relocation records cover the runtime closure too.
+			if (strcmp(*flag_arg, c"--reloc-selfcheck") == 0): link_option(*flag_arg, 1)
+			if ((strcmp(*flag_arg, c"--no-dce") == 0) || (strcmp(*flag_arg, c"--dce-report") == 0)): link_option(*flag_arg, 1)
 			# P2: so does the profile the optimizer reads (profile_use.w).
 			if (starts_with(*flag_arg, c"--profile-use=")): link_option(*flag_arg, 1)
 		flag_scan = flag_scan + 1
+	# An x64 Linux executable is position-independent (ET_DYN, loaded at
+	# a randomized address) unless --no-pie asks for the fixed-address
+	# ET_EXEC image. The modes that need a fixed-address image of their
+	# own (a KVM cell, a --wgrind native-checker build) keep it without
+	# the flag; every other target keeps its own default, and --no-pie
+	# is accepted there as a no-op (docs/projects/pie_aslr.md).
+	if (no_pie_flag):
+		if (pie_flag): target_option_error(c"--pie and --no-pie are mutually exclusive")
+		if (elf_shared || elf_static): target_option_error(c"--no-pie cannot be combined with --shared, --static or --emit=obj")
+		if (target_os == 4): target_option_error(c"--no-pie: Android requires a position-independent executable")
+	else if ((word_size == 8) && (target_isa == 0) && (target_os == 0) && (x64_syscall_abi == 0) && (wgrind_generate_mode == 0)): elf_pie = 1
 	if (wgrind_generate_mode):
 		if ((word_size != 8) || (target_isa != 0) || (target_os != 0)):
 			target_option_error(c"--wgrind requires the x64 Linux target")
@@ -1794,6 +2044,25 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		ast_expressions_mode = 0
 		ast_retain_mode = 0
 		ast_emit_retained_mode = 0
+	# D2: release lowered function bodies unless something asked for the
+	# trees (--safe, --ast-retain and the tree query set the semantic mode
+	# above), recovery may revisit them (check --all-errors), or this
+	# process could not restart to get them back (keep_trees_required).
+	retained_release_mode = 0
+	retained_release_depth = 0
+	retained_released_bodies = 0
+	retained_released_statements = 0
+	retained_node_peak = 0
+	release_application = 0
+	release_application_sources = 0
+	type_safe_hook = 0
+	if (compiler_restarted):
+		compiler_restarted = 0
+		diag_mute_begin()
+		type_safe_hook = cast(int, keep_trees_required)
+	else if (ast_retain_mode && (retained_semantic_mode == 0) && (keep_trees_flag == 0) && (analysis_requested == 0) && restart_possible()):
+		retained_release_mode = 1
+		type_safe_hook = cast(int, keep_trees_required)
 	# --import-root is whole-program: the roots must be known before the
 	# auto-imported container runtime below resolves its first import
 	if (elf_object):
@@ -1831,6 +2100,12 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	current_function_symbol = -1
 	last_identifier = cast(char*, malloc(8000))
 	last_global_declaration = cast(char*, malloc(8000))
+	# Relocation records (code_generator/reloc.w), for the images whose
+	# functions are laid out again before they are written.
+	reloc_dce = reloc_target(check_mode) && (reloc_dce_disabled == 0)
+	reloc_mode = reloc_dce || (reloc_target(check_mode) && reloc_selfcheck)
+	if (reloc_selfcheck && (reloc_mode == 0)): target_option_error(c"--reloc-selfcheck requires an x86 or x64 Linux executable without profiling instrumentation")
+	if (reloc_report && (reloc_dce == 0)): target_option_error(c"--dce-report requires a compile that drops unreached functions: an x86 or x64 Linux executable without --no-dce, -O0 or profiling instrumentation")
 	be_start(word_size)
 	static_link_init()
 	# Link arguments are registered before extern declarations, irrespective of order.
@@ -1868,6 +2143,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	if (freestanding_mode == 0):
 		import_module(c"structures.hash_table")
 		import_module(c"structures.w_list")
+		# The default crash report, for the targets whose entry stub
+		# installs it: an x86/x64 Linux executable.
+		if (crash_handler_target()): import_module(c"lib.crash_default")
 	# P1: the counter flush runtime, only under --profile-generate.
 	if (profile_generate_mode): profile_import_runtime()
 	check_imports_mode = import_check_saved
@@ -1888,7 +2166,10 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	safe_trust_sources(0)
 	# Application semantic records are required even without --safe: a later
 	# imported signature may introduce checked pointers into an earlier body.
-	if (ast_retain_mode): retained_semantic_mode = 1
+	# D2: a compile that releases its bodies records none; the first checked
+	# construct restarts it with them (keep_trees_required).
+	if (ast_retain_mode && (retained_release_mode == 0)): retained_semantic_mode = 1
+	release_application = 1
 	analysis_mode = analysis_requested
 
 	output_fd = 1 /* default: write the ELF to stdout */
@@ -1973,8 +2254,14 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# deps/symbols/defhash share check_mode but never arm it): queue a
 	# synthetic [int] instantiation for every generic definition nothing
 	# instantiated, so the drain below type-checks its body too
-	# (grammar/generic.w, generic_check_instantiate_all).
+	# (grammar/generic.w, generic_check_instantiate_all). The bodies the
+	# files above instantiated compile first: a generic that only another
+	# generic's body calls is requested by that drain, and must count as
+	# used before the [int] probe picks its candidates.
 	if (analysis_errors > 0): return 1
+	if (generic_check_mode):
+		generic_finish_instantiations()
+		if (analysis_errors > 0): return 1
 	generic_check_instantiate_all()
 
 	# User generic instantiations drain first, outside the --bool-ops
@@ -1990,6 +2277,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# (structures/prelude.w and friends), and would otherwise warn on
 	# every --bool-ops check of any file regardless of what that file
 	# itself contains.
+	# D2: a restarted compile is past its restart point by now.
+	diag_mute_end()
 	int bool_ops_finish_saved = check_bool_ops_mode
 	check_bool_ops_mode = 0
 	int safe_runtime_source_start = 0
@@ -2009,6 +2298,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	ptx_finish_cubin()
 
 	if (type_error_count > 0): return 1
+	# D2: the checker reads every body. A construct that selects it without
+	# type_safe_note() would have it read bodies that were released.
+	if (retained_release_mode && type_safe_used): error(c"internal error: a checked construct did not keep the program's syntax trees (compile with --keep-trees and report this)")
 	safe_check_finish()
 	type_safe_entrypoint = 0
 	# A called-but-bodiless prototype fails only a real compile, never
@@ -2076,6 +2368,9 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 			elf_soname = output_path
 			for p in range(strlen(output_path)):
 				if ((output_path[p] == '/') || (output_path[p] == '\\')): elf_soname = output_path + p + 1
+	# Every function is compiled: lay them out again (compiler/relocate.w)
+	# before anything that describes the image is written.
+	reloc_apply()
 	profile_finish(output_path, check_mode)
 	if (c_abi_mode): c_abi_emit_adapters()
 	if (elf_shared || elf_static): elf_emit_export_wrappers()
@@ -2089,7 +2384,8 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# Dependency discovery needs source imports, not a loadable image.
 	# Extern-only consumers can be scanned before their libraries exist.
 	if (deps_mode == 0):
-		if ((target_os == 0) || (target_os == 2) || (target_os == 4)): emit_debugging_symbols(word_size)
+		# D4: the DWARF sections describe an image check_mode never writes.
+		if ((check_mode == 0) && ((target_os == 0) || (target_os == 2) || (target_os == 4))): emit_debugging_symbols(word_size)
 		be_finish(word_size)
 
 	if ((output_path != 0) | check_mode): close(output_fd)
@@ -2099,9 +2395,12 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 	# deps_main, symbols_main, defhash_main), so one call here covers
 	# them all.
 	if (stats_mode): sym_stats_dump()
+	if (stats_mode): memory_stats_dump()
+	if (malloc_profile_on): malloc_profile_report(2, memory_profile_rows)
 	if (stats_mode): regalloc_stats_dump()
 	if (stats_mode): inline_stats_dump()
 	if (stats_mode): profile_use_stats_dump()   # P2: --profile-use
+	if (stats_mode && (reloc_functions_kept != 0)): reloc_stats_dump()
 	if (stats_mode && ast_retain_mode):
 		print_int0(c"Retained AST nodes: ", retained_node_count())
 		print_error(c"\n")
@@ -2112,6 +2411,11 @@ int link_impl(int argc, int argv, int start_index, int check_mode):
 		print_error(c"\nRetained arena bytes: ")
 		print_error(itoa(retained_arena_used()))
 		print_error(c"\n")
+		# D2: what the release left out of the three counts above.
+		if (retained_release_mode):
+			print_int0(c"Released function bodies: ", retained_released_bodies)
+			print_int0(c" peak AST nodes: ", retained_node_peak)
+			print_error(c"\n")
 	if (stats_mode && ast_expressions_mode):
 		print_error(c"AST expressions: ")
 		print_error(itoa(ast_expressions_emitted))
@@ -2286,8 +2590,30 @@ int link(int argc, int argv):
 	return link_impl(argc, argv, 1, 0)
 
 
+# D4 (docs/projects/compiler_performance.md §17): check and deps write no
+# image, so the passes that only make the image faster are left out: the
+# register-promotion scan of each body, expression registers, induction
+# variables and condition chains. None of them reports anything but its
+# own internal errors and --stats lines. The flags that turn them back on
+# (--regs, --expr-regs, --ivopts) still do: link_impl applies them after
+# this.
+#
+# Two passes stay because check's output depends on them and must not
+# move. A rotated loop lowers its condition after its body, so a warning
+# reported once per symbol (check --imports) names a use in the body
+# rather than the one in the condition. And a body inlined into another
+# file is checked against that file's imports, which can add a
+# transitive-import warning at the body's own line.
+void analysis_skip_optimizers():
+	regalloc_disabled = 1
+	cond_branch_disabled = 1
+	ers_disabled = 1
+	ivopt_disabled = 1
+
+
 int check_main(int argc, int argv):
 	int i = 2
+	analysis_skip_optimizers()
 	analysis_requested = 0
 	diag_json = 0
 	check_imports_mode = 0
@@ -2469,6 +2795,7 @@ int deps_main(int argc, int argv):
 		println2(c"run 'w deps --help' for details")
 		exit(1)
 	deps_mode = 1
+	analysis_skip_optimizers()
 	link_impl(argc, argv, i, 1)
 	deps_dump(json)
 	return 0
@@ -3045,6 +3372,13 @@ void symbols_emit_json(char* name, char* kind, char* type_name, int file_index, 
 	diag_write_json_int_field(c"column", column)
 	diag_write_cstr(c", ")
 	diag_write_json_field(c"arch", symbols_arch_name())
+	# A private namespace member, or an unexported declaration of a
+	# 'module private' file: name the namespace or module it is private to
+	char* private_to = ns_private_owner(name)
+	if (private_to != 0):
+		diag_write_cstr(c", ")
+		diag_write_json_field(c"private_to", private_to)
+		free(private_to)
 	if (type_index >= 0):
 		if ((strcmp(kind, c"struct") == 0) | (strcmp(kind, c"union") == 0)):
 			diag_write_cstr(c", ")
@@ -3071,6 +3405,12 @@ void symbols_emit_human(char* name, char* kind, char* type_name, int file_index,
 	diag_write_cstr(name)
 	diag_write_cstr(c": ")
 	diag_write_cstr(type_name)
+	char* private_to = ns_private_owner(name)
+	if (private_to != 0):
+		diag_write_cstr(c" (private to ")
+		diag_write_cstr(private_to)
+		diag_write_cstr(c")")
+		free(private_to)
 	diag_write_cstr(c"\x0a")
 	diag_flush()
 

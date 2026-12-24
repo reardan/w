@@ -1367,7 +1367,11 @@ void test_ast_warning_events_are_required():
 			if (host):
 				compiler = c"bin/wv2_64"
 				arch = c"x64"
-			int errors = (fixture == 1) || (fixture == 2) || (fixture == 3) || (fixture == 4) || (fixture == 8) || (fixture == 10)
+			int errors = (fixture == 1) || (fixture == 2) || (fixture == 3) || (fixture == 4) || (fixture == 7) || (fixture == 8) || (fixture == 10)
+			# structures/hash_table_test.w lost its one warning when
+			# W0004 became an error (rust_gap_plan W0.6): the argument is
+			# cast now, and the file is the list's clean source.
+			int warns = fixture != 0
 			if (errors == 0): ast_test_image_at(compiler, arch, source, 0)
 			for strict in range(2):
 				for json in range(2):
@@ -1387,7 +1391,7 @@ void test_ast_warning_events_are_required():
 						process_result* result = ast_test_run(args, 0)
 						if (enabled == 0): old = result
 						else:
-							assert_equal(strict || errors, result.status)
+							assert_equal((strict && warns) || errors, result.status)
 							assert_equal(old.status, result.status)
 							assert_strings_equal(old.stdout_text, result.stdout_text)
 							assert_strings_equal(old.stderr_text, result.stderr_text)

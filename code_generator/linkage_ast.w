@@ -64,8 +64,12 @@ void emit_linkage_ast(linkage_ast* node):
 			sym_define_global_at(node.binding, data_offset + datapos)
 			emit_data_word(node.value)
 		else:
+			# A cell of its own to the layout pass, which drops it when
+			# nothing reads it (code_generator/reloc.w)
+			if (reloc_mode): reloc_object_begin(node.binding)
 			sym_define_global(node.binding)
 			emit_int32(node.value)
+			if (reloc_mode): reloc_function_end()
 		ast_enum_values_emitted = ast_enum_values_emitted + 1
 		return
 	if (node.kind == ast_linkage_object):

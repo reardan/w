@@ -23,14 +23,14 @@ int additive_scalar_result_type(int left_type, int right_type, int op):
 # Shared lowering for + and -: try the operator-overload layer, then
 # the var layer, then the float layer, then fall back to the integer
 # ALU.
-int additive_op(int type, int op):
+int additive_op(int type, int op, int base):
 	int left_type = binary1(type)
 	int left_slot = stack_pos
 	int right_type = promote(multiplicative_expr())
 	# A struct-value operand dispatches to a user operator definition
 	# (grammar/operator_overload.w); it consumes the pushed left word
 	# in place, so only take it into ebx on the ordinary path.
-	int overload_type = operator_overload_binary(left_type, right_type, op, left_slot)
+	int overload_type = operator_overload_binary(left_type, right_type, op, left_slot, base)
 	if (overload_type):
 		return overload_type
 	pop_ebx_slot()
@@ -44,11 +44,14 @@ int additive_op(int type, int op):
 
 
 int additive_expr():
+	# Below any temporaries the left operand leaks: an operator
+	# definition's call is their last reader (operator_emit_binary)
+	int base = stack_pos
 	int type = multiplicative_expr()
 	while (1):
-		if (accept(c"+")): type = additive_op(type, '+')
+		if (accept(c"+")): type = additive_op(type, '+', base)
 
-		else if (accept(c"-")): type = additive_op(type, '-')
+		else if (accept(c"-")): type = additive_op(type, '-', base)
 
 		else:
 			return type

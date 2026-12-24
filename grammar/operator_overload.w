@@ -8,6 +8,16 @@
 # a struct-value operand with no matching definition is a compile
 # error instead of today's silent address arithmetic.
 #
+# Comparisons (rust_gap_plan B5): 'bool operator<(T a, T b)' and
+# 'bool operator==(T a, T b)' are the two definable comparison
+# operators ('op$<$T$T', 'op$=$T$T'). The other four are derived at
+# the use site, never defined: 'a > b' calls operator<(b, a),
+# 'a <= b' is !operator<(b, a), 'a >= b' is !operator<(a, b) and
+# 'a != b' is !operator==(a, b). The operands are still evaluated left
+# to right; only the argument order of the call is swapped
+# (operator_flag_swap) and the bool result inverted
+# (operator_flag_negate).
+#
 # defhash coverage (wave plan C task 4f, compiler/compiler.w's
 # defhash_main doc comment): unlike a generic definition, an operator
 # overload is compiled immediately (function_definition runs right
@@ -33,6 +43,7 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 # Forward declaration: defhash_note is defined in compiler/compiler.w,
 # which compiles after grammar/.
 void defhash_note(char* name, char* kind, int file_index, int line, int column, int start_offset, int end_offset);
+int var_binary_operands(int left_type, int right_type); /* grammar/var_builtin.w */
 
 
 # 1 when an operand of type t is a struct (or union) value: overloads
@@ -111,6 +122,24 @@ char* operator_mangled_name(int op, int left_type, int right_type):
 	return name
 
 
+# Use-site lowering flags for a derived comparison: pass the operands
+# to the definition in swapped order, and invert its bool result.
+const int operator_flag_swap = 1
+const int operator_flag_negate = 2
+
+
+# The source spelling of a definable operator from its mangled-name
+# character: '==' mangles as '=', every other one as itself.
+char* operator_spelling(int op):
+	if (op == '+'): return c"+"
+	if (op == '-'): return c"-"
+	if (op == '*'): return c"*"
+	if (op == '/'): return c"/"
+	if (op == '%'): return c"%"
+	if (op == '<'): return c"<"
+	return c"=="
+
+
 # Synthetic defhash name for one operator overload: 'operator<spelling>
 # (<left>, <right>)', e.g. 'operator+(vec3, vec3)' -- built from the same
 # operand-type spellings the real mangled name uses (operator_mangle_type_name),
@@ -121,11 +150,7 @@ char* operator_mangled_name(int op, int left_type, int right_type):
 # grammar/program.w's operator branch) before mangling, so defhash needs
 # this instead of reusing that shared pre-mangling name.
 char* operator_defhash_name(int op, char* left_name, char* right_name):
-	char* spelling = cast(char*, malloc(2))
-	spelling[0] = op
-	spelling[1] = 0
-	char* with_prefix = strjoin(c"operator", spelling)
-	free(spelling)
+	char* with_prefix = strjoin(c"operator", operator_spelling(op))
 	char* with_paren = strjoin(with_prefix, c"(")
 	free(with_prefix)
 	char* with_left = strjoin(with_paren, left_name)
@@ -166,9 +191,19 @@ int operator_definition_starts_here():
 # name, so it is not stored anywhere here.
 char* operator_definition(int decl_type):
 	int op = token[0]
-	int overloadable = (op == '+') | (op == '-') | (op == '*') | (op == '/') | (op == '%')
+	int overloadable = (op == '+') | (op == '-') | (op == '*') | (op == '/') | (op == '%') | (op == '<')
 	if (token[1] != 0): overloadable = 0
+	# '==' mangles as '='; the four derived comparisons are never defined
+	if (peek(c"==")):
+		op = '='
+		overloadable = 1
+	if (peek(c">") || peek(c"<=") || peek(c">=")):
+		error3(c"operator '", token, c"' is derived from operator '<' and cannot be defined; define 'bool operator<' instead")
+	if (peek(c"!=")):
+		error3(c"operator '", token, c"' is derived from operator '==' and cannot be defined; define 'bool operator==' instead")
 	if (overloadable == 0): error3(c"operator '", token, c"' cannot be overloaded")
+	if (((op == '<') || (op == '=')) && (type_unqualified(decl_type) != bool_type)):
+		error3(c"operator '", token, c"' must return bool")
 	get_token()
 	expect(c"(")
 	# Pre-scan the parameter types to build the mangled name, then
@@ -210,7 +245,15 @@ char* operator_definition(int decl_type):
 
 # Emit an already-resolved overload. Takes ownership of the mangled name;
 # operands and return buffers follow the shared call/compaction ABI below.
-int operator_emit_binary(int left_type, int right_type, int left_slot, int callee, char* name):
+# flags (operator_flag_*) lower a derived comparison: both operands were
+# evaluated in source order, swap only passes them to the definition in
+# the opposite order, and negate inverts the bool the call returned.
+# base is stack_pos from before the left operand was evaluated: the
+# words between it and left_slot are temporaries the left operand
+# leaked (a struct-returning call parks its return buffer there), and
+# the call is their last reader, so the compaction below takes them
+# too. That keeps 'while (next() != end)' stack-neutral.
+int operator_emit_binary(int left_type, int right_type, int left_slot, int callee, char* name, int flags, int base):
 	int declared_return = load_int(table + callee + 6)
 	int has_return_buffer = 0
 	int buf_words = 0
@@ -229,27 +272,39 @@ int operator_emit_binary(int left_type, int right_type, int left_slot, int calle
 		lea_slot(right_slot - 1)
 		push_slot()
 	# Left operand: reload its saved word and push it as argument 0
-	load_slot(left_slot)
-	check_call_argument(callee, -1, name, 0, left_type)
+	# (a swapped comparison passes the right operand first instead)
+	int first_slot = left_slot
+	int first_type = left_type
+	int second_slot = right_slot
+	int second_type = right_type
+	if (flags & operator_flag_swap):
+		first_slot = right_slot
+		first_type = right_type
+		second_slot = left_slot
+		second_type = left_type
+	load_slot(first_slot)
+	check_call_argument(callee, -1, name, 0, first_type)
 	int param0 = sym_param_type(callee, 0)
-	if (param0 >= 0): coerce_call_argument(param0, left_type)
-	push_call_argument(left_type)
+	if (param0 >= 0): coerce_call_argument(param0, first_type)
+	push_call_argument(first_type)
 	# Right operand: reload its save and push it as argument 1
-	load_slot(right_slot)
-	check_call_argument(callee, -1, name, 1, right_type)
+	load_slot(second_slot)
+	check_call_argument(callee, -1, name, 1, second_type)
 	int param1 = sym_param_type(callee, 1)
-	if (param1 >= 0): coerce_call_argument(param1, right_type)
-	push_call_argument(right_type)
+	if (param1 >= 0): coerce_call_argument(param1, second_type)
+	push_call_argument(second_type)
 	# The shared call tail frees name
 	int result = finish_call(4, s, sym_num_args(callee), callee, name, declared_return, 2, has_return_buffer, -1)
 	# Post-call compaction. Top to bottom the stack still holds the
 	# right-operand save, the return buffer (struct returns only), any
-	# temporaries the right side leaked and the left-operand save; base
-	# is stack_pos from before binary1 pushed the left word.
-	int base = left_slot - 1
+	# temporaries the right side leaked, the left-operand save and any
+	# temporaries the left side leaked, down to base.
 	if (has_return_buffer == 0):
 		# Scalar result: pop all of it in one go (be_pop preserves eax)
 		pop_to(base)
+		if (flags & operator_flag_negate):
+			alu_test_set(0x94) /* sete: invert the 0/1 result */
+			result = type_value(bool_type)
 		return result
 	# Struct result: drop the right-operand save, then slide the buffer
 	# down over the junk words below it -- highest word first, the
@@ -270,57 +325,158 @@ int operator_emit_binary(int left_type, int right_type, int left_slot, int calle
 	return result
 
 
+# Look up the definition of op for the two operand types: the exact
+# mangled name first, then with a float64 operand folded to 'float'
+# (x64 float literals are float64; the per-argument coerce narrows the
+# value). Returns the callee symbol, or -1. On a hit the mangled name is
+# left in operator_resolved_name for the caller to own. probe selects
+# sym_probe, which does not mark the symbol used (the AST parse).
+char* operator_resolved_name
+
+
+int operator_resolve_lookup(char* name, int probe):
+	if (probe): return sym_probe(name)
+	return sym_lookup(name)
+
+
+int operator_resolve(int op, int left_type, int right_type, int probe):
+	char* left_name = operator_mangle_type_name(left_type)
+	char* right_name = operator_mangle_type_name(right_type)
+	char* name = operator_build_name(op, left_name, right_name)
+	int callee = operator_resolve_lookup(name, probe)
+	if ((callee < 0) && (strcmp(right_name, c"float64") == 0)):
+		char* right_folded = operator_build_name(op, left_name, c"float")
+		callee = operator_resolve_lookup(right_folded, probe)
+		if (callee >= 0):
+			free(name)
+			name = right_folded
+		else: free(right_folded)
+	if ((callee < 0) && (strcmp(left_name, c"float64") == 0)):
+		char* left_folded = operator_build_name(op, c"float", right_name)
+		callee = operator_resolve_lookup(left_folded, probe)
+		if (callee >= 0):
+			free(name)
+			name = left_folded
+		else: free(left_folded)
+	free(left_name)
+	free(right_name)
+	operator_resolved_name = 0
+	if (callee < 0):
+		free(name)
+		return 0 - 1
+	operator_resolved_name = name
+	return callee
+
+
 # Dispatch + call emission for 'left <op> right' (op one of + - * / %).
 # Entry state (additive_expr.w / multiplicative_expr.w): the promoted
 # left operand's word was pushed at left_slot by binary1, the promoted
 # right operand's word is in eax, and stack_pos includes any
 # temporaries the right side leaked (struct-returning calls park their
-# return buffers on the stack). Declines with 0 -- emitting nothing --
+# return buffers on the stack). base is stack_pos from before the left
+# operand was parsed, below any temporaries the left side leaked. Declines with 0 -- emitting nothing --
 # unless at least one operand is a struct value; a struct-value
 # operand with no matching overload is a compile error. On a hit the
 # emission mirrors the struct-method branch in grammar/postfix_expr.w:
 # save the right word, park a return buffer for a struct-returning
 # operator, push the callee, the hidden return-buffer argument and
 # both operands, then run the shared call tail and compact the stack.
-# A scalar result pops the operand saves and the right side's leaked
+# A scalar result pops the operand saves and both sides' leaked
 # temporaries, so the expression is stack-neutral like every other
 # scalar expression; a struct result slides its return buffer down
 # over them, so the expression leaks exactly the buffer words --
 # identical to a plain struct-returning call, which every consumer
 # already handles.
-int operator_overload_binary(int left_type, int right_type, int op, int left_slot):
+int operator_overload_binary(int left_type, int right_type, int op, int left_slot, int base):
 	if ((operand_is_struct_value(left_type) == 0) & (operand_is_struct_value(right_type) == 0)):
 		return 0
-	char* left_name = operator_mangle_type_name(left_type)
-	char* right_name = operator_mangle_type_name(right_type)
-	char* name = operator_build_name(op, left_name, right_name)
-	int callee = sym_lookup(name)
-	# A float64 operand (x64 float literals are float64) also matches
-	# a 'float' parameter when no exact float64 definition exists; the
-	# per-argument coerce below narrows the value.
-	if ((callee < 0) & (strcmp(right_name, c"float64") == 0)):
-		char* right_folded = operator_build_name(op, left_name, c"float")
-		callee = sym_lookup(right_folded)
-		if (callee >= 0):
-			free(name)
-			name = right_folded
-		else: free(right_folded)
-	if ((callee < 0) & (strcmp(left_name, c"float64") == 0)):
-		char* left_folded = operator_build_name(op, c"float", right_name)
-		callee = sym_lookup(left_folded)
-		if (callee >= 0):
-			free(name)
-			name = left_folded
-		else: free(left_folded)
+	int callee = operator_resolve(op, left_type, right_type, 0)
 	if (callee < 0):
+		char* left_name = operator_mangle_type_name(left_type)
+		char* right_name = operator_mangle_type_name(right_type)
 		diag_part(c"no operator '")
-		char* spelling = cast(char*, malloc(2))
-		spelling[0] = op
-		spelling[1] = 0
-		diag_part(spelling)
+		diag_part(operator_spelling(op))
 		diag_part(c"' for operands '")
 		diag_part(left_name)
 		error3(c"', '", right_name, c"'")
-	free(left_name)
-	free(right_name)
-	return operator_emit_binary(left_type, right_type, left_slot, callee, name)
+	return operator_emit_binary(left_type, right_type, left_slot, callee, operator_resolved_name, 0, base)
+
+
+# The definition and lowering flags behind comparison setcc byte cc:
+# '<' and '==' call their definition directly, the rest derive from it.
+int operator_compare_op(int cc):
+	if ((cc == 0x94) || (cc == 0x95)): return '='
+	return '<'
+
+
+int operator_compare_flags(int cc):
+	if (cc == 0x95): return operator_flag_negate               # a != b: !(a == b)
+	if (cc == 0x9f): return operator_flag_swap                 # a > b: b < a
+	if (cc == 0x9e): return operator_flag_swap | operator_flag_negate   # a <= b: !(b < a)
+	if (cc == 0x9d): return operator_flag_negate               # a >= b: !(a < b)
+	return 0
+
+
+char* operator_compare_spelling(int cc):
+	if (cc == 0x94): return c"=="
+	if (cc == 0x95): return c"!="
+	if (cc == 0x9c): return c"<"
+	if (cc == 0x9e): return c"<="
+	if (cc == 0x9f): return c">"
+	return c">="
+
+
+# The comparison layer's gate: a struct value on either side, unless a
+# var operand sends the pair to the var layer (which boxes or rejects
+# the struct itself).
+int operator_compare_operands(int left_type, int right_type):
+	if ((operand_is_struct_value(left_type) == 0) && (operand_is_struct_value(right_type) == 0)): return 0
+	return var_binary_operands(left_type, right_type) == 0
+
+
+# A comparison on struct values with no definition to call (W0402 for
+# '==' and '!=', W0440 for the ordered four), reported at the operator.
+# The message names the one definition that would make this use
+# compile, with the operand order the derivation needs.
+void operator_compare_missing(int left_type, int right_type, int cc, int op_line_number, int op_diag_line, int op_diag_column):
+	int first = left_type
+	int second = right_type
+	if (operator_compare_flags(cc) & operator_flag_swap):
+		first = right_type
+		second = left_type
+	char* first_name = operator_mangle_type_name(first)
+	char* second_name = operator_mangle_type_name(second)
+	diag_part(c"'")
+	diag_part(operator_compare_spelling(cc))
+	diag_part(c"' on struct values needs 'bool operator")
+	diag_part(operator_spelling(operator_compare_op(cc)))
+	diag_part(c"(")
+	diag_part(first_name)
+	diag_part(c" a, ")
+	diag_part(second_name)
+	if (operator_compare_op(cc) == '='):
+		type_error_at(c" b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses", op_line_number, op_diag_line, op_diag_column, operator_compare_spelling(cc))
+	else:
+		type_error_at(c" b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses", op_line_number, op_diag_line, op_diag_column, operator_compare_spelling(cc))
+	free(first_name)
+	free(second_name)
+
+
+# Dispatch + call emission for a comparison (cc its setcc byte) with a
+# struct-value operand: the same entry state and stack discipline as
+# operator_overload_binary. Returns the bool value type, or 0 -- having
+# emitted nothing and left the stack alone -- when the comparison is
+# not this layer's (operator_compare_operands) or, after reporting the
+# missing definition, so the caller's word comparison keeps the stack
+# balanced for the rest of the parse.
+int operator_overload_compare(int left_type, int right_type, int cc, int left_slot, int base, int op_line_number, int op_diag_line, int op_diag_column):
+	if (operator_compare_operands(left_type, right_type) == 0): return 0
+	int flags = operator_compare_flags(cc)
+	int callee
+	if (flags & operator_flag_swap): callee = operator_resolve(operator_compare_op(cc), right_type, left_type, 0)
+	else: callee = operator_resolve(operator_compare_op(cc), left_type, right_type, 0)
+	if (callee < 0):
+		operator_compare_missing(left_type, right_type, cc, op_line_number, op_diag_line, op_diag_column)
+		return 0
+	operator_emit_binary(left_type, right_type, left_slot, callee, operator_resolved_name, flags, base)
+	return type_value(bool_type)

@@ -286,7 +286,10 @@ void emit_utf8_string_descriptor(int i):
 			emit_int32(i + 1)
 			data_address = code_offset + codepos
 			emit(i + 1, token)
-		int desc = emit_data_zeros(2 * word_size)
+		# Only the slot below reaches this descriptor: it goes with the
+		# function, and its pointer into the function's own text does not
+		# keep the function (code_generator/reloc.w)
+		int desc = reloc_data_reserve(2 * word_size, reloc_data_unnamed)
 		save_i(data + desc - data_offset, data_address, word_size)
 		save_i(data + desc - data_offset + word_size, i, word_size)
 		rebase_note(desc)
@@ -296,6 +299,8 @@ void emit_utf8_string_descriptor(int i):
 	int descriptor_size = 2 * word_size
 	call_relative32(descriptor_size + i + 1)
 	int data_address = code_offset + codepos + descriptor_size
+	# The descriptor's data pointer is an absolute address in the text
+	if (reloc_mode): reloc_note_abs(codepos)
 	if (word_size == 8):
 		emit_int64(data_address)
 		emit_int64(i)

@@ -251,8 +251,14 @@ rule message_line = NEWLINE tab_prefix message_field | NEWLINE tab_prefix | NEWL
 rule message_field = IDENT type_ref name_token message_number | type_ref name_token message_number
 rule message_number = ASSIGN NUMBER |
 # wasm real-signature exports: 'export' marks a function definition
-# (grammar/program.w; docs/projects/wasm_backend.md stage 5)
-rule export_decl = KW_EXPORT function_decl
+# (grammar/program.w; docs/projects/wasm_backend.md stage 5). In a
+# 'module private' file 'export' marks any declaration whose name stays
+# global (grammar/namespace_declaration.w; docs/projects/namespaces.md).
+# The 'module private' line itself needs no rule: it reads as a
+# global_decl (type 'module', name 'private'), and 'private' before a
+# namespace member is inside a namespace body, which is free-form.
+rule export_decl = KW_EXPORT export_target
+rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | global_decl
 # file-local functions and globals: 'static' before the definition
 rule static_decl = KW_STATIC static_target
 rule static_target = function_decl | global_decl
@@ -265,13 +271,15 @@ rule function_decl = type_ref name_token generic_opt LPAREN param_list RPAREN ou
 # Contextual `where`; IDENT deliberately leaves ordinary names unchanged.
 rule outlives_opt = IDENT name_token GT name_token outlives_tail* |
 rule outlives_tail = COMMA name_token GT name_token
-# Operator overloading v1 (docs/projects/operator_overloading.md): the
-# compiler only accepts the arith_op spellings; EQ_EQ is parse-only so
-# the rejected-spelling fixture (tests/operator_token_error_fixture.w)
-# still parses under the repo-wide sweep (PG is syntax-only and
-# permissive, like case_stmt).
+# Operator overloading (docs/projects/operator_overloading.md): the
+# compiler accepts the arith_op spellings plus '<' and '==', the two
+# definable comparisons. The four derived ones are parse-only so the
+# rejected-spelling fixtures (tests/operator_token_error_fixture.w,
+# tests/operator_compare_derived_error_fixture.w) still parse under
+# the repo-wide sweep (PG is syntax-only and permissive, like
+# case_stmt).
 rule operator_def = type_ref KW_OPERATOR operator_token LPAREN param_list RPAREN function_body
-rule operator_token = arith_op | EQ_EQ
+rule operator_token = arith_op | EQ_EQ | LT | GT | LT_EQ | GT_EQ | BANG_EQ | AMP
 rule arith_op = PLUS | MINUS | STAR | SLASH | PERCENT
 rule global_decl = type_ref name_token decl_suffix global_suffix
 rule global_suffix = ASSIGN brace_data | ASSIGN expression | SEMI | 

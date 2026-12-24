@@ -175,13 +175,17 @@ int wx_dyn_value(int tag):
 	return 0
 
 
-void wx_check_image(char* path, int expected_class):
+# pie is 1 for a position-independent image (the x64 default): ET_DYN,
+# with R_X86_64_RELATIVE relocations for its stored pointers next to the
+# GOT and COPY ones; 0 for a fixed-address ET_EXEC image, which has none.
+void wx_check_image(char* path, int expected_class, int pie):
 	wx_load_image(path)
 
 	# ELF identification.
 	asserts(c"ELF magic", wx_u32(0) == 1179403647) /* 0x7f 'E' 'L' 'F' */
 	wx_class = wx_u8(4)
 	assert_equal(expected_class, wx_class)
+	assert_equal(2 + pie, wx_u8(16)) /* e_type: ET_EXEC or ET_DYN */
 
 	# Exactly two PT_LOADs: R+X text holding the entry point, R+W data at
 	# base + 16MB. No load may be writable and executable at once.
@@ -238,6 +242,7 @@ void wx_check_image(char* path, int expected_class):
 	int off = rel_vaddr - 134512640 /* text load: file offset == vaddr - base */
 	int end = off + rel_size
 	int checked = 0
+	int relative = 0
 	while (off < end):
 		int target = wx_u32(off)
 		if (wx_class == 2): target = wx_word(off)
@@ -245,12 +250,20 @@ void wx_check_image(char* path, int expected_class):
 		int rel_type = wx_u8(off + 4)          /* Elf32_Rel r_info */
 		if (wx_class == 2): rel_type = wx_u8(off + 8)  /* Elf64_Rela r_info */
 		if (rel_type == 6): asserts(c"GOT slot inside RELRO", target < data_base)
+		else if (rel_type == 8):
+			# R_X86_64_RELATIVE: a stored pointer the loader slides.
+			# Only a PIE has them, and only in mutable data: no text
+			# relocation, nothing in the read-only GOT pages.
+			asserts(c"RELATIVE relocations only in a PIE", pie)
+			asserts(c"RELATIVE target in mutable data", target >= data_base)
+			relative = relative + 1
 		else:
 			assert_equal(5, rel_type)
 			asserts(c"COPY space outside RELRO", target >= data_base)
 		off = off + rel_ent
 		checked = checked + 1
-	asserts(c"at least three relocations checked", checked >= 3)
+	asserts(c"at least three relocations checked", checked - relative >= 3)
+	if (pie): asserts(c"a PIE relocates its stored pointers", relative > 0)
 
 	# PT_GNU_STACK (0x6474e551): present, R+W, not executable.
 	int gnu_stack = wx_ph_find(1685382481, 0)
@@ -274,11 +287,15 @@ void test_own_global_write():
 
 
 void test_x64_image():
-	wx_check_image(c"bin/elf_wx_segment_input64", 2)
+	wx_check_image(c"bin/elf_wx_segment_input64", 2, 1)
+
+
+void test_x64_fixed_image():
+	wx_check_image(c"bin/elf_wx_segment_input64_fixed", 2, 0)
 
 
 void test_x86_image():
-	wx_check_image(c"bin/elf_wx_segment_input32", 1)
+	wx_check_image(c"bin/elf_wx_segment_input32", 1, 0)
 
 
 # --- Run time: this process's own mappings ---------------------------------
@@ -294,6 +311,13 @@ int wx_maps_start(char* line):
 		i = i + 1
 		c = line[i]
 	return v
+
+
+# The mapping's end address: the hex number after the '-'.
+int wx_maps_end(char* line):
+	int i = 0
+	while (line[i] != '-'): i = i + 1
+	return wx_maps_start(&line[i + 1])
 
 
 # The four permission characters ("rw-p", ...) follow the first space.
@@ -322,8 +346,14 @@ void test_runtime_maps_not_wx():
 		if (contains(text, c"[stack]") || contains(text, c"[heap]")):
 			assert_strings_equal(c"rw-p", substring(perms, 0, 4))
 			if (contains(text, c"[stack]")): seen_stack = 1
-		if (wx_maps_start(text) == 134512640 + 16777216): /* the R+W data (no GOT here: static) */
+		# The R+W data load (no GOT here: static): the mapping that holds
+		# a mutable global. In a fixed-address image it starts at the
+		# data base, 0x09048000; a position-independent one (the x64
+		# default) is slid, so it is found by address either way.
+		int global_addr = cast(int, &wx_test_global)
+		if ((wx_maps_start(text) <= global_addr) && (global_addr < wx_maps_end(text))):
 			assert_strings_equal(c"rw-p", substring(perms, 0, 4))
+			if (__word_size__ == 4): assert_equal(134512640 + 16777216, wx_maps_start(text))
 			seen_data = 1
 		line = end + 1
 	asserts(c"the [stack] mapping was checked", seen_stack)

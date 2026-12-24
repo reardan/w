@@ -212,9 +212,20 @@ in two files compiles once.
 - Generic type aliases, variadic generic functions and
   default parameter values on generic functions are not supported
   (the latter two are rejected with clear errors).
+- Type parameters are unconstrained. [bounded_generics.md](bounded_generics.md)
+  is the design for naming what a generic requires of its type argument
+  (`interface ordered[T]:` and `T largest[T: ordered](...)`), checked at
+  the definition and at each use; nothing of it is implemented yet.
 - Type checking happens per instantiation (like C++ templates): a type
   argument that makes the body ill-typed produces the ordinary compiler
   error, with the diagnostic pointing at the definition's file and line.
+  Every diagnostic from a function instantiation's body also carries a
+  related note that names the instantiation and the place that first
+  asked for it (`= note: file:line:column: in instantiation
+  'largest[point]', first requested here`, and the same entry in the
+  `--json` record's `related` array). The `[int]` instantiation that
+  `w check` makes of a generic nothing uses has no requesting site and
+  carries no note.
 
 ## Errors
 

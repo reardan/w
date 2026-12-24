@@ -497,6 +497,10 @@ void inasm_align(char* text, int i, int power):
 		char* one = cast(char*, malloc(1))
 		one[0] = fill
 		while ((codepos % a) != 0): emit(1, one)
+		# The padding was counted from this position: when the functions
+		# are laid out again (compiler/relocate.w) this one may only move
+		# by a multiple of 16.
+		if (reloc_mode): reloc_keep_alignment()
 		return
 	if (fill < 0): fill = 0
 	object_asm_align(inasm_section, a, fill)

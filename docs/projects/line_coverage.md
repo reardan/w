@@ -402,3 +402,19 @@ a ColorLine offset past the blob (SIGSEGV), `otl_collect` following a
 LangSys that repeats a feature with tens of thousands of lookups (now
 bounded at 65536 lookup references per stage, hang), and a format-12
 cmap whose 32-bit group count was scanned on every lookup (hang).
+
+### Soundness fuzzing of the ownership checker
+
+`bin/wsafefuzz` (`tools/wsafefuzz.w`, generator `tools/fuzz/safe_gen.w`)
+is a different kind of fuzzer: it is not coverage-guided and its
+programs are generated, not mutated. It generates programs in the
+checked subset, compiles them with `--safe`, and runs every accepted
+one on the free-list allocator, under the debug allocator and under
+Valgrind Memcheck; an accepted program that performs an invalid memory
+access or leaks is a finding. It shares `tools/fuzz/core.w`'s per-case
+random stream (`wf_rng(seed, case)`), `--seed`/`--cases`/`--seconds`,
+`$WFUZZ_SECONDS` and `--fail-on-findings` with wfuzz.
+`./wbuild wsafefuzz_smoke` is in `tests`; `./wbuild wsafefuzz_campaign`
+is the nightly workflow's soundness job.
+[safe_mode.md, "Soundness fuzzing"](safe_mode.md#soundness-fuzzing)
+describes the generator, the oracle and the campaigns.

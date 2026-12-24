@@ -20,8 +20,11 @@
 # a semantic session (retained_semantic_mode): a tree query, an explicit
 # --ast-retain, or an in-process compiler API. A plain compile's forest keeps
 # the raw type and symbol identities its emission lowers, and every semantic
-# field of its nodes reads -1 (or 0 for text).
+# field of its nodes reads -1 (or 0 for text). A plain command-line compile
+# also releases each function body's nodes once the body is lowered
+# (retained_release_mode below).
 import lib.lib
+import lib.malloc_profile
 import compiler.retained_semantic
 
 const int retained_module = 1
@@ -227,6 +230,23 @@ struct retained_checkpoint:
 	int arena_chunk
 
 int ast_retain_mode
+# D2 (docs/projects/compiler_performance.md §16): a plain command-line
+# compile releases each function body's nodes once the body is lowered
+# (code_generator/retained_emit.w, retained_body_end) instead of keeping
+# the whole program's forest. Off for every tree consumer: --safe, the tree
+# query, --ast-retain, --keep-trees, check --all-errors, and any embedder
+# that calls link_impl itself (the REPL, wdbg, wllvm).
+int retained_release_mode
+# Function bodies open (generic instances and lambdas nest); only the
+# outermost one is released.
+int retained_release_depth
+# --stats: bodies released, and the most nodes the forest held at once.
+int retained_released_bodies
+int retained_node_peak
+# The statement nodes those bodies held, which --stats still reports; they
+# are only counted (retained_release_counts) when it will.
+int retained_release_counts
+int retained_released_statements
 # Borrowed resolver context, restored by both normal return and rollback.
 char* retained_pending_import
 list[retained_source*] retained_sources
@@ -337,6 +357,8 @@ int retained_node_kind(int id):
 # Word-aligned bytes from the session arena.
 char* retained_arena_alloc(int size):
 	size = (size + __word_size__ - 1) & (0 - __word_size__)
+	# --memory-profile: the arena's chunks hide who filled them.
+	if (malloc_profile_on): malloc_profile_sub(size, 0)
 	int index = retained_arena_index
 	int offset = retained_arena_offset
 	if ((index < retained_arena_count) && (offset + size <= retained_arena_sizes[index])):

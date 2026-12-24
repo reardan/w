@@ -76,6 +76,11 @@ int elf_static /* W x64 compiled static library */
 int elf_object /* --emit=obj: x64 ELF ET_REL object (implies elf_static) */
 int elf_object_text_start /* code offset where an object's .text begins */
 int freestanding_mode /* --freestanding: no auto-imported W runtime */
+# The default crash report (lib/crash_default.w): 1 unless
+# --no-crash-handler. compiler/compiler.w imports the runtime where the
+# target has one, and the ELF writer then routes the entry stub through
+# __w_crash_install (elf_emit_crash_entry_thunk).
+int crash_handler_mode
 # --function-return=thunk-extern / --indirect-branch=thunk-extern (x64
 # objects): returns jump to __x86_return_thunk, indirect calls go through
 # __x86_indirect_thunk_<reg>, as gcc's options of those names do

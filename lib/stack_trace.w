@@ -82,6 +82,7 @@ int st_strtab_lo      /* symbol name strings */
 int st_dline_lo       /* .debug_line payload, 0 when absent */
 int st_dline_size
 char* st_mincore_vec
+int st_mincore_cell   /* the one byte a one-page mincore writes */
 char* st_jmp_buf
 char* st_scratch      /* number-print scratch: no malloc on the print path */
 
@@ -112,7 +113,10 @@ int st_int32(int addr):
 # 1 when the page holding addr is mapped: mincore fails with -ENOMEM on
 # an unmapped range instead of faulting like a read would.
 int st_page_readable(int addr):
-	if (st_mincore_vec == 0): st_mincore_vec = cast(char*, malloc(16))
+	# A static cell, not malloc: the fatal-signal path (lib/crash_default.w)
+	# probes pages through here, and nothing it reaches may pull the
+	# allocator into a program that does not use it.
+	if (st_mincore_vec == 0): st_mincore_vec = cast(char*, &st_mincore_cell)
 	int page = addr - (addr & (runtime_page_size() - 1))
 	return sys_mincore(page, 1, cast(int, st_mincore_vec)) == 0
 
@@ -218,73 +222,14 @@ int st_sh_word(int header, int off32, int off64):
 	return st_word(header + off64)
 
 
-# Parse our own mapped Mach-O image (arm64 only): the slide, __text
-# and the LC_SYMTAB nlist table. Leaves st_state at -1 when anything is
-# off.
-void st_init_macho(int base):
-	if (st_int32(base + 4) != 16777228):  /* CPU_TYPE_ARM64 0x0100000c */
-		return;
-	st_class = 2
-	st_machine = 183
-	int ncmds = st_int32(base + 16)
-	if (st_range_readable(base + 32, st_int32(base + 20)) == 0): return;
-	int text_vm = 0
-	int sect_addr = 0
-	int sect_size = 0
-	int dline_addr = 0
-	int dline_size = 0
-	int linkedit_vm = 0
-	int linkedit_off = 0
-	int symoff = 0
-	int nsyms = 0
-	int stroff = 0
-	int lc = base + 32
-	for i in range(ncmds):
-		int cmd = st_int32(lc)
-		int size = st_int32(lc + 4)
-		if (size < 8): return;
-		if (cmd == 25):  /* LC_SEGMENT_64 */
-			if (st_cstr_eq(lc + 8, c"__TEXT")):
-				text_vm = st_word(lc + 24)
-				# Sections (80 bytes each) follow the 72-byte
-				# command: __text, and __debug_line (the DWARF line
-				# table, addresses as linked vmaddrs).
-				int nsects = st_int32(lc + 64)
-				for k in range(nsects):
-					int sect = lc + 72 + k * 80
-					if (st_cstr_eq(sect, c"__text")):
-						sect_addr = st_word(sect + 32)
-						sect_size = st_word(sect + 40)
-					else if (st_cstr_eq(sect, c"__debug_line")):
-						dline_addr = st_word(sect + 32)
-						dline_size = st_word(sect + 40)
-			else if (st_cstr_eq(lc + 8, c"__LINKEDIT")):
-				linkedit_vm = st_word(lc + 24)
-				linkedit_off = st_word(lc + 40)
-		else if (cmd == 2):  /* LC_SYMTAB */
-			symoff = st_int32(lc + 8)
-			nsyms = st_int32(lc + 12)
-			stroff = st_int32(lc + 16)
-		lc = lc + size
-	if ((text_vm == 0) || (sect_size == 0) || (linkedit_vm == 0) || (nsyms == 0)): return;
-	st_slide = base - text_vm
-	st_text_lo = sect_addr + st_slide
-	st_text_hi = st_text_lo + sect_size
-	# __LINKEDIT is mapped at its vmaddr; file offsets inside it map
-	# relative to its fileoff.
-	int linkedit = linkedit_vm + st_slide - linkedit_off
-	st_symtab_lo = linkedit + symoff
-	st_symtab_count = nsyms
-	st_symtab_entsize = 16
-	st_strtab_lo = linkedit + stroff
-	if (st_range_readable(st_symtab_lo, nsyms * 16) == 0): return;
-	st_dline_lo = 0
-	if (dline_size > 0):
-		if (st_range_readable(dline_addr + st_slide, dline_size)):
-			st_dline_lo = dline_addr + st_slide
-			st_dline_size = dline_size
-	st_base = base
-	st_state = 1
+# The Mach-O half of the reader is per target: st_init_macho, which
+# parses a mapped Mach-O image as st_init below parses an ELF one, and
+# st_macho_func_entry, the function lookup in its nlist table. Only the
+# Darwin targets carry them (lib/darwin/stack_trace_macho.w). An image
+# of any other target is never Mach-O, so there the two are stubs
+# (lib/stack_trace_no_macho.w) and the reader stays out of the image
+# (docs/projects/dead_functions.md, unit C3d).
+import lib.__arch__.stack_trace_macho
 
 
 # Parse our own mapped ELF image: .text bounds, .symtab + strings and
@@ -364,25 +309,6 @@ void st_init(int pc):
 		if (st_range_readable(st_dline_lo, st_dline_size) == 0): st_dline_lo = 0
 	st_base = base
 	st_state = 1
-
-
-# Mach-O nlist entries carry no size: the function containing pc is the
-# section symbol with the greatest address at or below it, inside
-# __text.
-int st_macho_func_entry(int pc):
-	if ((pc < st_text_lo) || (pc >= st_text_hi)): return 0
-	int best = 0
-	int best_value = 0
-	int i = 0
-	while (i < st_symtab_count):
-		int e = st_symtab_lo + i * 16
-		if ((st_byte(e + 4) & 14) == 14):  /* N_SECT */
-			int value = st_word(e + 8) + st_slide
-			if ((value <= pc) && (value >= best_value)):
-				best = e
-				best_value = value
-		i = i + 1
-	return best
 
 
 # Symbol table entry (its address) of the defined function whose code
@@ -860,7 +786,14 @@ char* stack_trace_file(int pc):
 void st_write_frame(int addr):
 	st_write_cstr(c"  at ")
 	int e = st_func_entry(addr)
-	if (e != 0): st_write_cstr(cast(char*, st_entry_name(e)))
+	if (e != 0):
+		st_write_cstr(cast(char*, st_entry_name(e)))
+		# Line rows start at a function's first statement: a pc inside
+		# the frame-pointer prologue (a fault on its push, as a stack
+		# overflow is) would read the previous function's last row.
+		int body = st_entry_value(e)
+		body = body + st_prologue_len(body)
+		if (addr < body): addr = body
 	else: st_write_hex(addr)
 	if (st_line_lookup(addr)):
 		st_write_cstr(c" (")

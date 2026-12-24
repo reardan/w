@@ -2,14 +2,17 @@
 
 Design doc for issue #104, deliberately minimal for v1: user code can
 define what the **binary arithmetic operators `+ - * / %`** mean for
-**struct values**, C++-style. Nothing else changes meaning —
-comparisons, prefix/postfix forms, other types and minted spellings
-are all staged behind this (see Staging and the extension section).
-Restricting to operator tokens the language already has means **no
-tokenizer changes at all**, and precedence comes free.
+**struct values**, C++-style. Comparisons followed (issue #937, the
+"Comparisons" section below): `operator<` and `operator==` are
+definable and the other four comparison spellings derive from them.
+Nothing else changes meaning: prefix/postfix forms, other types and
+minted spellings are all staged behind this (see Staging and the
+extension section). Restricting to operator tokens the language
+already has means **no tokenizer changes at all**, and precedence
+comes free.
 
-Status: implemented (PR pending), tracking issue #104. The Gates
-checklist below has been executed.
+Status: v1 (arithmetic) implemented, tracking issue #104. Comparisons
+implemented (rust_gap_plan B5, issue #937).
 
 ## Proposed surface
 
@@ -62,6 +65,144 @@ the per-argument coercion narrows the value on the way into the call
 — so `v * 0.5` (and `0.5 * v`) resolve to the `float` definition on
 every target.
 
+## Comparisons
+
+```w
+struct version:
+	int major
+	int minor
+
+bool operator<(version a, version b):
+	if (a.major != b.major): return a.major < b.major
+	return a.minor < b.minor
+
+bool operator==(version a, version b):
+	return (a.major == b.major) && (a.minor == b.minor)
+
+if (installed >= wanted): ...        # !operator<(installed, wanted)
+releases.sort()                      # list[version], ordered by operator<
+```
+
+Two comparison operators are definable, `operator<` and `operator==`,
+and both must return `bool`. The other four are **derived at the use
+site and cannot be defined**:
+
+| Use | Lowers to |
+| --- | --- |
+| `a < b` | `operator<(a, b)` |
+| `a > b` | `operator<(b, a)` |
+| `a <= b` | `!operator<(b, a)` |
+| `a >= b` | `!operator<(a, b)` |
+| `a == b` | `operator==(a, b)` |
+| `a != b` | `!operator==(a, b)` |
+
+Decisions, and why:
+
+- **Derive, don't define six.** The staging note used to lean the
+  other way for `!=` ("zero magic"). What settled it is generic code:
+  `T largest[T](list[T] xs)` is written with `>`, a sort wants `<`,
+  a clamp wants `<=`, and a type that had to define each spelling
+  separately would satisfy some generic bodies and not others for no
+  reason the author intended. One definition that makes all four
+  ordered spellings work is also what bounded generics
+  (`docs/projects/bounded_generics.md`) can name as a single
+  requirement. The cost is that an order where `a <= b` is not
+  `!(b < a)` (a partial order, such as one with a NaN-like element)
+  cannot be expressed through the operators; such a type keeps named
+  functions.
+- **Defining a derived spelling is an error**, not a silent
+  override: `operator '>' is derived from operator '<' and cannot be
+  defined; define 'bool operator<' instead`. One way to say it, and a
+  reader never has to check whether `>` and `<` agree.
+- **`bool` is required**, not a warning: the derived forms invert the
+  result with a `sete`, and `list.sort()` reads it as a truth value.
+  `int operator<` is `operator '<' must return bool`.
+- **Operands are evaluated left to right in every form.** `f() > g()`
+  calls `f` first; only the argument order of the call to `operator<`
+  is swapped. (Swapping the operands themselves would have been the
+  smaller change and would have made evaluation order depend on the
+  spelling.)
+- **Resolution is the arithmetic rule**: an exact match on (definition,
+  first type, second type) after the swap, with the same `float64` to
+  `float` retry. Mixed operand types work and each order is its own
+  definition: `p > 5` needs `operator<(int, point)`, `p >= 5` needs
+  `operator<(point, int)`.
+- **The gate is a struct or union value on either side**, as for
+  arithmetic, and the layer runs first. A struct value against a `var`
+  still goes to the var layer, which rejects the struct itself.
+  Pointers to structs compare as addresses and never consult a
+  definition.
+- **No definition is an error that names the one to write** (the two
+  existing diagnostics, reworded, codes unchanged): W0440
+  `'>' on struct values needs 'bool operator<(point a, point b)' (the
+  four ordered comparisons derive from operator<); define it, or take
+  '&' of both sides to compare addresses`, and W0402 for `==`/`!=`
+  with `operator==`. The signature in the message has the operand
+  order the derivation needs.
+
+Mangling: `op$<$version$version` and `op$=$version$version` (`==`
+mangles as one `=`, keeping the one-character spelling slot of
+`operator_build_name`); defhash and diagnostics spell it `==`.
+
+### Lowering
+
+The comparison layer is `operator_overload_compare`
+(`grammar/operator_overload.w`), called first in `relational_op` and
+`equality_op` exactly as `operator_overload_binary` is in
+`additive_op`. It maps the setcc byte the grammar already carries to
+(definition, flags): `operator_flag_swap` passes the two saved
+operand words to the call in the opposite order, and
+`operator_flag_negate` emits `alu_test_set(sete)` on the returned
+bool after the stack is compacted. `operator_emit_binary` takes the
+flags, so the call path, the stack discipline and every backend are
+the arithmetic ones. The AST front end resolves the same way
+(`ast_expression_overload_flags`) and keeps the flags in the `'l'`
+node's `high` column; the node's children stay in source order, which
+is what keeps evaluation order independent of the spelling.
+`tools/wllvm_emit.w` reads the same flags.
+
+### `list.sort()` and `list.sorted()`
+
+On a `list[T]` whose element type is a struct with
+`operator<(T, T)`, `sort()` and `sorted()` order by it, stably. The
+runtime's merge sort already has a by-address comparator mode
+(`sort_by` on struct elements); the compiler passes it the instance
+for `T` of a generic comparator in `structures/w_list.w`:
+
+```w
+int __w_list_after[T](T* a, T* b):
+	if (*b < *a): return 1
+	return 0
+```
+
+It answers the one question the stable merge asks (must `a` come
+after `b`?), so a sort costs one `operator<` call per comparison. The
+instance is requested like any explicit `name[T]` reference and
+compiled at the end-of-file drain; a program that never sorts a
+struct list never instantiates it. A struct with no `operator<` is
+W0443: `list sort on struct elements needs 'bool operator<(point a,
+point b)'; define it, or pass a comparator to sort_by`.
+
+`min()`, `max()`, `index()`, `count()` and `in` on struct lists, and
+struct map/set keys through `operator==`, are not part of this step
+(see Staging): the hash containers need a hash to go with equality.
+
+### Limits
+
+- `--safe` rejects every operator use on a struct value
+  (`safe: unsupported expression operation`), comparisons included,
+  exactly as it does for the arithmetic operators; the checker has no
+  rule for the `'l'` node yet.
+- Generic operator definitions (`bool operator<[T](pair[T] a, pair[T]
+  b)`) are still out, as for arithmetic. A generic *body* that uses
+  `<` on its type parameter is the supported shape.
+- `bin/wllvm` does not lower a reference to a generic function
+  instance (`name[T]` as a value), so `sort()`/`sorted()` on struct
+  elements is native-only for now; the comparisons themselves lower
+  through LLVM and match the native result.
+- The REPL limitation of v1 is unchanged: definitions reach it through
+  imported files.
+
 ## How it fits the compiler
 
 The compiler is single-pass with no AST: each precedence level is a
@@ -106,6 +247,15 @@ emitter compacts its temporaries: a scalar-returning operator use is
 stack-neutral, and a struct-returning one leaks exactly its return
 buffer — the same footprint as any struct-returning call — so
 operator uses are safe in loop conditions run millions of times.
+The compaction reaches down to the stack position from before the
+*left* operand was evaluated (`base`, captured by each ladder
+function and by the tree emitter's spine walk), so a struct-returning
+call on the left (`next() != end`, `make() + v`) has its return
+buffer released by the operator call that read it. Until the
+comparison step this stopped at the left operand's word, and such a
+loop condition grew the stack by the buffer on every iteration (a
+stack overflow after a few million iterations natively, a few hundred
+on wasm).
 
 ### Declarations, mangling, the registry
 
@@ -148,10 +298,16 @@ concrete wrapper meanwhile).
 - `no operator '+' for operands 'vec3', 'int'` — struct-value operand
   on an arithmetic operator with no matching definition (replaces
   the old silent address arithmetic),
-- `operator '==' cannot be overloaded` — a non-arithmetic spelling
-  after `operator` that still lexes as one operator token
-  (comparisons, `&&`, `<<=`, ...; see the contextual-keyword note for
+- `operator '&' cannot be overloaded` — a spelling after `operator`
+  that is not definable and still lexes as one operator token (`&`,
+  `&&`, `<<=`, ...; see the contextual-keyword note for
   `[]`/`++`/`(`),
+- `operator '>' is derived from operator '<' and cannot be defined;
+  define 'bool operator<' instead` (W0441; also `<=`, `>=`, and `!=`
+  against `operator==`),
+- `operator '<' must return bool` (W0442; also `==`),
+- the two missing-definition messages and the list one in the
+  Comparisons section (W0440, W0402, W0443),
 - `operator definition takes 2 parameters`,
 - `operator parameters require a struct type`,
 - `operator definitions do not support variadic parameters`,
@@ -171,9 +327,11 @@ No existing message text changes (`warning_test` and the
 - **`./wbuild verify`** plus `verify_x64` / `verify_arm64` — the
   lowering rides the call machinery on every target.
 - **`tests/parser_generator/w.pg`**: one `operator_def` rule
-  (`type_ref KW_OPERATOR arith_op params block`); list `operator` in
+  (`type_ref KW_OPERATOR operator_token params block`); list `operator` in
   `name_token` like `case`/`default` so it stays usable as an
-  identifier.
+  identifier. `operator_token` is the arithmetic five plus the
+  comparison spellings (the derived four and `&` are parse-only, for
+  the rejected-spelling fixtures).
 - **Fixtures**: each diagnostic above gets a compile-only fixture
   with `# expect_stderr:` directives (`bin/wfixture`).
 - **Tests**: `tests/operator_overload_test.w` with a `# wbuild: x64`
@@ -186,7 +344,10 @@ No existing message text changes (`warning_test` and the
   scalar-left dispatch, container/pointer element positions,
   defer/generator/switch interactions, and `operator` as an ordinary
   identifier; then `./wbuild manifest` (never hand-edit
-  `build.json`).
+  `build.json`). Comparisons: `tests/operator_compare_test.w` (x86 and
+  x64, plus `--streaming` steps on both), the
+  `operator_compare_*_error_fixture.w` and `list_sort*_struct_error_fixture.w`
+  fixtures, and the reworded `struct_compare*_error_fixture.w` pair.
 
 ## Known limitations (v1)
 
@@ -214,9 +375,18 @@ No existing message text changes (`warning_test` and the
    exists (the same lookup in `unary_expression()` before the
    float/int negate lowering; arity 1 distinguishes it), but kept
    out of v1 to keep the first change one hook pattern.
-3. **Comparisons `== != < <= > >=`** — needs its own small decision
-   pass: whether `!=` auto-derives from `==` (lean no — zero magic)
-   and whether overloads must return `bool` (lean: warn).
+3. **Comparisons `== != < <= > >=`** — done (rust_gap_plan B5, the
+   Comparisons section): `operator<` and `operator==` are definable,
+   the other four derive, results are `bool`. Every one of the six on
+   a struct value was already a compile error (`==`/`!=` since #532,
+   the ordered four since rust_gap_plan W0.5), so the step changed no
+   program that compiled, with one exception: a struct value compared
+   against a float (`p < 1.5`) used to slip past both errors into the
+   float layer and compare the struct's address; it is now the
+   missing-definition error. Follow-ups, in order of demand:
+   `min`/`max`/`index`/`count`/`in` on struct lists, struct keys in
+   `map`/`set` (needs a hash requirement next to `operator==`), and a
+   `--safe` rule for operator calls.
 4. **Postfix `++`/`--`** — blocked on #103 (the tokens don't exist;
    `++` lexes as two `+` today). Two rules recorded now: a spelling
    with any binary meaning can never be postfix (after a left

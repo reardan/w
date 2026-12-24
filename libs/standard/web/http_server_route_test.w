@@ -371,7 +371,7 @@ void test_routing_method_exact_and_wildcard():
 
 /* ---- tests: streaming ---- */
 
-# The client's chunked decoder (http_client.w's http_stream_read_chunked,
+# The client's chunked decoder (http_client.w's http_stream_read_body,
 # driven here through http_request's buffering loop) reassembles the
 # three write_body calls into one body, and the response really was
 # framed as chunked (no Content-Length from this handler).

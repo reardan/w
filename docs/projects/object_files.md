@@ -73,6 +73,14 @@ long w_add(long a, long b);
   It is contextual like `export` (a type or symbol named `static`
   keeps the identifier meaning), and other outputs accept and ignore
   it, so one source compiles everywhere.
+- **`export` in a `module private` file is not a host export.** A file
+  that opts in to module privacy
+  ([namespaces.md](namespaces.md#export-two-meanings-kept-apart)) uses
+  `export` to keep a declaration's name visible to its importers; such a
+  declaration gets no adapter and no `GLOBAL` symbol from the word. A
+  function C calls is declared in a file that does not opt in. `static`
+  is unrelated to either: it changes a symbol's ELF binding, not which
+  W code can name it.
 - **Static C-layout data.** A brace initializer
   (`global_brace_initializer`) lays a global's bytes out item by item,
   with no implicit alignment and no code run at startup:
@@ -325,7 +333,7 @@ int driver_init_alias();           # a second global name, also usable from W
 | `@align(n)` | Align the function or global to `n` (a power of two up to 1 MiB); the section's alignment rises to match. |
 | `@weak` | `STB_WEAK` binding: on a definition (a function or global symbol that would otherwise be local becomes weak too; for a function that is not exported, that symbol is its W-convention entry) or on an `extern` (an undefined weak reference). |
 | `@alias("target")` | On a function prototype or a global without initializer: a second name for `target`'s definition. W code may use either name; the object gets a global symbol at the target's (an exported target's adapter). The target may be defined before or after the alias. |
-| `@used` | Accepted for C translators. W never drops an unreferenced function or global, so it changes nothing. |
+| `@used` | Keeps a function or a global that nothing refers to. An x86 or x64 Linux executable drops unreached functions and the globals only they use ([dead_functions.md](dead_functions.md)); `@used` makes the function or the global a root, as `export` makes a function one. Needed for what is found only by name at run time. Objects, shared libraries and the other targets drop nothing, so there it changes nothing. |
 
 Section flags follow gcc's rules for what a section holds: functions
 give `AX`; data gives `WA`, `A` when the name contains `.rodata`, and

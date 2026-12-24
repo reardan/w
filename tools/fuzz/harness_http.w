@@ -83,11 +83,10 @@ int fh_http_response(int fd):
 	compress_codecs_register()
 	http_stream* s = http_stream_new()
 	s.conn = connection_context_client(fd, 2000, http_error_recv, http_error_send, http_error_timeout)
-	int minor = 1
-	if (http_read_head(s.conn, s.resp, &minor) != 1):
+	if (http_read_head(s.conn, s.resp, s.scan) != 1):
 		http_stream_close(s)
 		return 1
-	http_response_keep_alive(s.resp, minor)
+	http_response_keep_alive(s.resp, s.scan.minor)
 	if (http_stream_set_framing(s, c"GET") == 0):
 		http_stream_close(s)
 		return 1

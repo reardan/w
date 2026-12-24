@@ -38,15 +38,17 @@ project quickly and make correct changes.
   natively on macOS (`./wbuild build_darwin` / `verify_darwin` /
   `update_darwin`).
 - **Output**: static ELF executables by default (x86 via
-  `code_generator/elf_32.w`, x86-64 via `elf_64.w`), with DWARF line-number
-  info for gdb. Programs declaring `c_lib`/`extern` get PT_INTERP/PT_DYNAMIC
+  `code_generator/elf_32.w`, x86-64 via `elf_64.w`, the latter as a
+  static PIE unless `--no-pie`), with DWARF line-number info for gdb. Programs declaring `c_lib`/`extern` get PT_INTERP/PT_DYNAMIC
   headers and eager GOT relocations for real dynamic linking against shared
   libraries such as libc (`code_generator/elf_dynamic.w`, `ffi.w`).
 - **No package manager, no services**: everything is driven by `./wbuild`,
   a W-native manifest-driven build executor.
 
-For x64 Linux PIE/ASLR output, use `./bin/wv2 x64 --pie file.w -o out`.
-Dynamic ELF output also protects its GOT with GNU RELRO. See
+x64 Linux executables are position-independent (PIE, loaded at a
+randomized address) by default; `./bin/wv2 x64 --no-pie file.w -o out`
+gives the fixed-address `ET_EXEC` image instead. Dynamic ELF output also
+protects its GOT with GNU RELRO. See
 [PIE and RELRO](docs/projects/pie_aslr.md) for scope and debugger usage.
 
 ## Build, verify, test
@@ -392,6 +394,12 @@ Implemented and covered by tests:
   that return, `defer`, `goto`, `raw_asm`, f-strings or `yield` stay
   calls, and a breakpoint on an inlined callee is reached only through
   its out-of-line body.
+  An x86 or x64 Linux executable holds only the functions something
+  reaches: after the last function is compiled the image is laid out
+  again from relocation records without the others
+  (`docs/projects/dead_functions.md`). `export` and `@used` keep a
+  function nothing refers to, `--no-dce`/`-O0` keeps them all, and
+  `--dce-report` lists what kept each one.
 - Modules: `import dotted.path` maps to `dotted/path.w`; the reserved
   `__arch__` path segment resolves to `x86` or `x64` per target;
   `__word_size__` is a compile-time constant (4 or 8).
@@ -475,6 +483,38 @@ Toolchain beyond the compiler:
   debugger's return-address scan. On targets without those sections
   (Mach-O, PE) the trace is silently skipped. See `stack_trace_test` and
   `stack_trace_chain_test`.
+- **Crash reports by default** (`lib/crash_default.w`): every Linux
+  x86/x64 executable installs a small fatal-signal handler before `main`,
+  so a null dereference, an integer divide by zero or a runaway
+  recursion prints the signal, the faulting address and the same
+  symbolized stack trace instead of dying silently:
+
+  ```
+  fatal signal: SIGSEGV (invalid memory reference), pc=0x000000000805e8b3, faulting address 0x0000000000000000
+  stack trace (most recent call first):
+    at crash_deep (tests/crash_default_null_fixture.w:43)
+    at crash_mid (tests/crash_default_null_fixture.w:47)
+    at main (tests/crash_default_null_fixture.w:51)
+  ```
+
+  The handler restores the default disposition and returns, so the
+  process still dies of the original signal: the exit status a shell
+  sees is unchanged (139 for SIGSEGV, 136 for SIGFPE, 132 for SIGILL,
+  135 for SIGBUS) and core dumps still follow `RLIMIT_CORE`. A stack
+  overflow is reported from an alternate signal stack, with the repeated
+  call site folded into one line. It is what keeps the stack-trace
+  reader in a program that does not otherwise use it: about 25 KB of an
+  x86 executable and 33 KB of an x64 one, code and the tables that
+  describe it (`docs/projects/dead_functions.md`), and six system
+  calls at start-up (one `mmap`, one `sigaltstack`, four
+  `rt_sigaction`). Compile with `--no-crash-handler` to leave it out, or
+  set `W_CRASH_TRACE=0` to switch it off for one run; a program that
+  installs its own handlers replaces it. `lib/crash.w`'s
+  `crash_handler_install()` is the fuller, opt-in report (registers,
+  build-id, `W_CRASH_DUMP` core files) and also covers `arm64_darwin`
+  and win64; `--emit=obj`, `--static`, `--shared`, `--no-asm`,
+  `--wgrind`, `--syscall-abi=vmcall` and the other targets get no
+  default handler. See `crash_default_test`.
 
 ## Mobile UI
 
@@ -611,7 +651,11 @@ seeds — is `docs/release.md`.
   clean file produces no output at all.
 - Human-readable diagnostics follow rustc's layout: a `error:`/`warning:`
   header, a `--> file:line:col` location line, the source line behind a
-  line-number gutter with the offending token underlined, and an optional
+  line-number gutter with the offending token underlined, a
+  `= note: file:line:col: message` line for each related location (the
+  declaration a mismatch was checked against, the borrow a `--safe`
+  conflict is with; the same entries as the `--json` record's `related`
+  array), and an optional
   `= help: did you mean '...'?` line for misspelled symbols, struct fields
   and type names. They are colored when stderr is a terminal; `NO_COLOR`
   turns that off and `FORCE_COLOR` forces it on for a pipe.

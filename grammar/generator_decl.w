@@ -85,6 +85,7 @@ void generator_function_definition(int current_symbol):
 	number_of_args = 0
 	int param_count = 0
 	int saw_default = 0
+	if (reloc_mode): reloc_function_start()
 	int function_start = codepos
 	while (accept(c")") == 0):
 		param_count = param_count + 1
@@ -122,6 +123,8 @@ void generator_function_definition(int current_symbol):
 		pointer_indirection = 0
 		if (ast_expressions_mode >= 2): ast_function_body(current_symbol, function_start, ast_function_generator, 0, 0, 0, 0)
 		else:
+			# a generator body has no prologue: its extent opens here
+			if (reloc_mode): reloc_function_begin(current_symbol)
 			sym_define_global(current_symbol)
 			profile_generator_enter(current_symbol, last_global_declaration)   # P1: --profile-generate
 			current_function_symbol = current_symbol
@@ -136,6 +139,7 @@ void generator_function_definition(int current_symbol):
 			# Falling off the end finishes the generator; __w_gen_return
 			# switches back to the consumer and never returns
 			emit_generator_finish_call()
+			if (reloc_mode): reloc_function_end()
 			in_generator_body = 0
 			save_int(table + current_symbol + 14, codepos - function_start)
 
@@ -167,6 +171,7 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 	int s = stack_pos
 	push_slot() /* the generator function's address */
 	int passed_args = 0
+	call_close_note()
 	if (accept(c")") == 0):
 		int arg_type = expression()
 		arg_type = promote(arg_type)
@@ -187,6 +192,7 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 			if (loop_param_type >= 0): coerce_call_argument(loop_param_type, arg_type)
 			push_slot()
 			passed_args = passed_args + 1
+		call_close_note()
 		expect(c")")
 
 	# Missing trailing arguments whose parameters all carry defaults are
@@ -208,7 +214,10 @@ int generator_call_suffix(int callee_sym, char* callee_name, int expected_args):
 			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects ")
-			type_error3(itoa(expected_args), c" arguments, got ", itoa(passed_args))
+			diag_part(itoa(expected_args))
+			diag_part(c" arguments, got ")
+			call_arity_error(itoa(passed_args), 0)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	# Stack: argN .. arg1, fn. Call __w_gen_create(fn, argv, argc)

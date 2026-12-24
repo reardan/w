@@ -221,6 +221,46 @@ void diag_flush():
 		diag_out_buffer_pos = 0
 
 
+# D2 (compiler/compiler.w, keep_trees_required): a compile that restarted
+# itself to keep the program's syntax trees repeats everything the first
+# attempt already printed, so its stdout and stderr go to /dev/null until it
+# is back at the point of the restart. The saved descriptors are fresh
+# numbers taken from three opens, so no fixed number is assumed free.
+int diag_muted
+int diag_muted_out
+int diag_muted_err
+
+
+void diag_mute_begin():
+	if (diag_muted): return
+	int out = open(c"/dev/null", 1, 0)
+	int err = open(c"/dev/null", 1, 0)
+	int sink = open(c"/dev/null", 1, 0)
+	if ((out < 0) || (err < 0) || (sink < 0)):
+		if (out >= 0): close(out)
+		if (err >= 0): close(err)
+		if (sink >= 0): close(sink)
+		return
+	dup2(1, out)
+	dup2(2, err)
+	dup2(sink, 1)
+	dup2(sink, 2)
+	close(sink)
+	diag_muted_out = out
+	diag_muted_err = err
+	diag_muted = 1
+
+
+void diag_mute_end():
+	if (diag_muted == 0): return
+	diag_flush()
+	dup2(diag_muted_out, 1)
+	dup2(diag_muted_err, 2)
+	close(diag_muted_out)
+	close(diag_muted_err)
+	diag_muted = 0
+
+
 void diag_write_cstr(char* s):
 	int len = strlen(s)
 	diag_out_ensure(len)
@@ -422,11 +462,12 @@ diagnostic is about -- the definition a redefinition collides with, the
 similar name a "Cannot find symbol" suggests, the function whose
 parameter or return type a mismatch was checked against -- attaches it
 with diag_related_add() right before warning()/error(). The note rides
-only in the --json record's "related" array: human output is unchanged
-and the note is only recorded under --json at all. diag_clear() drops
-pending notes, so a warning suppressed while --all-errors resynchronises
-after an error, or in a defhash replay, cannot leak its note onto the
-next diagnostic.
+in the --json record's "related" array, and the human-readable printer
+(compiler/tokenizer.w's diag_human) prints the same entries under the
+source context, one '= note: file:line:column: message' line each
+(rust_gap_plan W0.3). diag_clear() drops pending notes, so a warning
+suppressed while --all-errors resynchronises after an error, or in a
+defhash replay, cannot leak its note onto the next diagnostic.
 
 Poisoned symbols (check --all-errors, C3.1): when a declaration or
 statement fails, compiler/analysis.w recovers in process and does not
@@ -449,7 +490,7 @@ int diag_related_count
 
 
 void diag_related_add(char* file, int line, int column, char* message):
-	if ((diag_json == 0) || (file == 0) || (message == 0)): return
+	if ((file == 0) || (message == 0)): return
 	if (diag_related_count >= diag_related_max): return
 	if (diag_related_files == 0):
 		diag_related_files = cast(char**, malloc(diag_related_max * __word_size__))
@@ -468,6 +509,29 @@ void diag_related_clear():
 		diag_related_count = diag_related_count - 1
 		free(diag_related_files[diag_related_count])
 		free(diag_related_messages[diag_related_count])
+
+
+# The ambient note (rust_gap_plan W0.5): a related entry that belongs to
+# every diagnostic reported while it is set, added last. A generic
+# function's body is compiled once per instantiation, long after the
+# call that asked for it, and its diagnostics point into the definition;
+# grammar/generic.w sets the note for the duration of each body so the
+# record also names the instantiation and where it was first requested.
+# 0: none. The setter owns the record; compiler/analysis_state.w puts
+# the pointer back when an error unwinds out of the body.
+struct diag_ambient_note:
+	char* file
+	int line
+	int column
+	char* message
+
+
+diag_ambient_note* diag_ambient
+
+
+void diag_ambient_attach():
+	if (diag_ambient == 0): return
+	diag_related_add(diag_ambient.file, diag_ambient.line, diag_ambient.column, diag_ambient.message)
 
 
 /*
@@ -655,6 +719,7 @@ void diag_emit(char* severity, char* file, int line, int column, char* token):
 		diag_write_cstr(c", ")
 		diag_write_json_field(c"help", diag_help_text)
 	diag_write_cstr(c", ")
+	diag_ambient_attach()
 	diag_write_related()
 	diag_write_cstr(c"}\x0a")
 	diag_flush()
@@ -1087,7 +1152,7 @@ void diag_code_table():
 	# unsafe conversions and control flow (#532, grammar/type_check.w)
 	diag_code_row(c"W0400", c"@ narrows constant @ to '@' (stored as @); use cast() if the truncation is intended")
 	diag_code_row(c"W0401", c"@ converts '@' to enum '@' implicitly; use cast(@, ...)")
-	diag_code_row(c"W0402", c"'==' and '!=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses")
+	diag_code_row(c"W0402", c"'@' on struct values needs 'bool operator==(@ a, @ b)' ('!=' derives from operator==); define it, or take '&' of both sides to compare addresses")
 	diag_code_row(c"W0403", c"function '@' can reach the end of its body without returning a value")
 	diag_code_row(c"W0404", c"duplicate case value @ in switch; only the first matching case runs")
 	diag_code_row(c"W0405", c"return with a value in a void function")
@@ -1127,3 +1192,18 @@ void diag_code_table():
 	diag_code_row(c"W0437", c"script profile: runtime function '@' is not visible to addon code")
 	diag_code_row(c"W0438", c"script profile: debugger statements are not allowed")
 	diag_code_row(c"W0439", c"script profile: '@' is declared in a module outside this addon's import roots")
+	# ordered comparison of struct values (grammar/relational_expr.w, rust_gap_plan W0.5)
+	diag_code_row(c"W0440", c"'@' on struct values needs 'bool operator<(@ a, @ b)' (the four ordered comparisons derive from operator<); define it, or take '&' of both sides to compare addresses")
+	# comparison operator definitions (grammar/operator_overload.w, rust_gap_plan B5)
+	diag_code_row(c"W0441", c"operator '@' is derived from operator '@' and cannot be defined; define 'bool operator@' instead")
+	diag_code_row(c"W0442", c"operator '@' must return bool")
+	# list.sort() / sorted() on struct elements (grammar/list_builtin.w)
+	diag_code_row(c"W0443", c"list @ on struct elements needs 'bool operator<(@ a, @ b)'; define it, or pass a comparator to @_by")
+	# private namespace members and 'module private' (compiler/namespace.w,
+	# grammar/namespace_declaration.w; rust_gap_plan B2)
+	diag_code_row(c"W0444", c"'@' is private to namespace '@'")
+	diag_code_row(c"W0445", c"'@' is private to module '@'")
+	diag_code_row(c"W0446", c"'private' is only allowed on a declaration inside a namespace block")
+	diag_code_row(c"W0447", c"'@' is not supported on '@'")
+	diag_code_row(c"W0448", c"'module private' is @")
+	diag_code_row(c"W0449", c"a 'module private' file cannot @")

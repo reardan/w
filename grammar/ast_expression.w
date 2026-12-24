@@ -823,13 +823,12 @@ void ast_expression_replay_warning(expression_ast* tree, int id):
 		if (tree.left[id] == '|'):
 			message = c"warning: bitwise '|' on bool operands in a condition does not short-circuit; did you mean '||'?"
 			spelling = c"|"
-		# equality_op's struct-value comparison (#532)
-		if ((tree.left[id] == 0x94) || (tree.left[id] == 0x95)):
-			message = c"'==' and '!=' on struct values compare their addresses, not their fields; compare the fields, or take '&' of both sides to compare addresses"
-			spelling = c"=="
-			if (tree.left[id] == 0x95): spelling = c"!="
-		if ((tree.left[id] == 0x94) || (tree.left[id] == 0x95)):
-			type_error_at(message, tree.symbol[id], tree.right[id], tree.generic_arity[id], spelling)
+		# equality_op's and relational_op's struct-value comparison with
+		# no operator definition (#532, rust_gap_plan W0.5)
+		if ((tree.left[id] >= 0x94) && (tree.left[id] <= 0x9f)):
+			int left_type = ast_expression_promoted_type(tree.result_type[tree.value[id]])
+			int right_type = ast_expression_promoted_type(tree.result_type[tree.it_slot[id]])
+			operator_compare_missing(left_type, right_type, tree.left[id], tree.symbol[id], tree.right[id], tree.generic_arity[id])
 		else: warn_bool_bitwise_at(message, tree.symbol[id], tree.right[id], tree.generic_arity[id], spelling)
 	else if (tree.high[id] == 4):
 		int saved_depth = expr_nesting_depth
@@ -938,12 +937,15 @@ int ast_expression_call(expression_ast* tree, int id, int depth):
 		previous = arg
 		count = count + 1
 
-	ast_expression_advance(tree)
+	# Recorded while ')' is still the current token, so the replayed
+	# diagnostic points at the call it closes and not at whatever token
+	# follows it (often the next statement's first).
 	if ((arity >= 0) && (count != arity)):
 		int event = expression_ast_add(tree, ast_warning, arity, count)
 		if (event < 0): return -1
 		tree.high[event] = 2
 		tree.value[event] = tree.value[id]
+	ast_expression_advance(tree)
 	tree.op[id] = 'C'
 	if (method): tree.op[id] = 'z'
 	if (generator): tree.op[id] = 'X'
@@ -2968,7 +2970,13 @@ int ast_expression_list_call(expression_ast* tree, int receiver, int depth):
 	int element = type_list_element_type(type_unqualified(tree.result_type[receiver]))
 	if ((method == 2) && (ast_expression_data_value(element) == 0)): return -1
 	int kind = 0
-	if (((method >= 20) && (method <= 24)) || (method == 27) || (method == 28)):
+	# sort() / sorted() on a struct that defines operator<: the by-address
+	# sort with the element type's __w_list_after instance as its
+	# comparator (list_sort_less)
+	int less = -1
+	if ((method == 20) || (method == 21)): less = list_less_definition(element)
+	if (less >= 0): method = method + 10
+	else if (((method >= 20) && (method <= 24)) || (method == 27) || (method == 28)):
 		kind = ast_expression_list_scalar_kind(element)
 		if (kind == 0): return -1
 		if ((method >= 22) && (method <= 24) && (kind != 1)): return -1
@@ -2986,9 +2994,28 @@ int ast_expression_list_call(expression_ast* tree, int receiver, int depth):
 	if ((method == 21) || (method == 26) || (method == 31) || (method == 33)): tree.result_type[id] = type_value(type_lookup_list(type_canonical(element)))
 	if ((method == 22) || (method == 27) || (method == 28)): tree.result_type[id] = type_value(type_lookup(c"int"))
 	tree.symbol[id] = kind
+	int previous = -1
+	if (less >= 0):
+		# The comparator is a reference to the generic's instance, as
+		# '__w_list_after[T]' in argument position would parse
+		count = 0
+		int reference = expression_ast_add(tree, 'G', -1, -1)
+		if (reference < 0): return -1
+		tree.value[reference] = less
+		int argument = expression_ast_add(tree, 'g', -1, -1)
+		if (argument < 0): return -1
+		int[8] types
+		types[0] = type_canonical(element)
+		tree.value[argument] = types[0]
+		tree.right[reference] = argument
+		tree.generic_offset[reference] = token_start_offset
+		if (ast_expression_generic_resolve(tree, reference, cast(int, &types[0]), 1) < 0): return -1
+		tree.op[reference] = ast_generic_reference
+		tree.result_type[reference] = 4
+		tree.right[id] = reference
+		previous = reference
 	ast_expression_advance(tree)
 	if (ast_expression_accept(tree, c"(") == 0): return -1
-	int previous = -1
 	for i in range(count):
 		if (i && (ast_expression_accept(tree, c",") == 0)): return -1
 		int arg = ast_expression_assignment(tree, depth + 1)
@@ -3327,9 +3354,15 @@ int ast_expression_postfix_suffixes(expression_ast* tree, int left, int depth):
 	return -1
 
 
-# Resolve an arithmetic overload without marking symbols or emitting code.
+# Resolve an operator overload without marking symbols or emitting code.
 # Slice mangling may use its storage type only when it already exists.
-int ast_expression_overload(expression_ast* tree, int op, int left, int right):
+# flags (operator_flag_*, grammar/operator_overload.w) are a derived
+# comparison's lowering: a swapped one resolves, and checks its
+# arguments, with the operands in the definition's order, while the
+# node keeps them in source order for evaluation. Returns the 'l' node,
+# -1 when the tree cannot hold the call, or -2 when no definition
+# matches the operand types.
+int ast_expression_overload_flags(expression_ast* tree, int op, int left, int right, int flags):
 	if ((ast_expression_data_value(tree.result_type[left]) && ast_expression_data_value(tree.result_type[right])) == 0): return -1
 	if (ast_expression_prepare_value(tree, tree.result_type[right], token_start_offset) == 0): return -1
 	int lt = ast_expression_promoted_type(tree.result_type[left])
@@ -3338,39 +3371,35 @@ int ast_expression_overload(expression_ast* tree, int op, int left, int right):
 		if (type_lookup_slice(type_get_element_type(lt)) < 0): return -1
 	if (type_get_kind(type_unqualified(rt)) == type_kind_slice_value):
 		if (type_lookup_slice(type_get_element_type(rt)) < 0): return -1
-	char* left_name = operator_mangle_type_name(lt)
-	char* right_name = operator_mangle_type_name(rt)
-	char* name = operator_build_name(op, left_name, right_name)
-	int callee = sym_probe(name)
-	if ((callee < 0) && (strcmp(right_name, c"float64") == 0)):
-		char* folded = operator_build_name(op, left_name, c"float")
-		callee = sym_probe(folded)
-		if (callee >= 0):
-			free(name)
-			name = folded
-		else: free(folded)
-	if ((callee < 0) && (strcmp(left_name, c"float64") == 0)):
-		char* folded = operator_build_name(op, c"float", right_name)
-		callee = sym_probe(folded)
-		if (callee >= 0):
-			free(name)
-			name = folded
-		else: free(folded)
-	free(left_name)
-	free(right_name)
-	int name_offset = callee - strlen(name)
-	free(name)
-	if (callee < 0): return -1
+	int first = left
+	int second = right
+	int callee
+	if (flags & operator_flag_swap):
+		first = right
+		second = left
+		callee = operator_resolve(op, rt, lt, 1)
+	else: callee = operator_resolve(op, lt, rt, 1)
+	if (callee < 0): return -2
+	int name_offset = callee - strlen(operator_resolved_name)
+	free(operator_resolved_name)
 	if (sym_num_args(callee) != 2): return -1
 	int result = load_int(table + callee + 6)
 	if ((result == 4) || ((result != 0) && (ast_expression_data_value(result) == 0))): return -1
-	if (ast_expression_argument_compatible(tree, sym_param_type(callee, 0), left) == 0): return -1
-	if (ast_expression_argument_compatible(tree, sym_param_type(callee, 1), right) == 0): return -1
+	if (ast_expression_argument_compatible(tree, sym_param_type(callee, 0), first) == 0): return -1
+	if (ast_expression_argument_compatible(tree, sym_param_type(callee, 1), second) == 0): return -1
 	int id = expression_ast_add(tree, 'l', left, right)
 	if (id < 0): return -1
 	tree.value[id] = name_offset
 	tree.symbol[id] = callee
+	tree.high[id] = flags
 	tree.result_type[id] = type_value(result)
+	if (flags & operator_flag_negate): tree.result_type[id] = type_value(bool_type)
+	return id
+
+
+int ast_expression_overload(expression_ast* tree, int op, int left, int right):
+	int id = ast_expression_overload_flags(tree, op, left, right, 0)
+	if (id < 0): return -1
 	return id
 
 
@@ -3476,15 +3505,31 @@ int ast_expression_compare(expression_ast* tree, int depth, int equality):
 		if (right < 0): return -1
 		int valid_left = ast_expression_scalar_value(tree.result_type[left])
 		if ((op == 'H') && type_is_buffer(tree.result_type[left])): valid_left = 1
-		# '==' and '!=' on two struct lvalues compare their addresses, as
-		# equality_op does, with its #532 warning at the operator
-		int records = equality && ast_expression_record_type(tree.result_type[left]) && ast_expression_record_type(tree.result_type[right])
+		# A comparison of two struct lvalues compares their addresses, as
+		# equality_op and relational_op do, with their error at the
+		# operator (#532 for '==' and '!=', rust_gap_plan W0.5 for the
+		# ordered four)
+		int records = (op != 'H') && ast_expression_record_type(tree.result_type[left]) && ast_expression_record_type(tree.result_type[right])
+		# A struct-value operand calls the user's operator< or operator==,
+		# directly or derived (operator_overload_compare's layer)
+		if ((op != 'H') && (ast_expression_record_value(tree.result_type[left]) || ast_expression_record_value(tree.result_type[right]))):
+			if (var_binary_operands(tree.result_type[left], tree.result_type[right]) == 0):
+				if (ast_expression_prepare_value(tree, tree.result_type[left], token_start_offset) == 0): return -1
+				int call = ast_expression_overload_flags(tree, operator_compare_op(op), left, right, operator_compare_flags(op))
+				if (call >= 0):
+					left = call
+					continue
+				if ((call == -1) || (records == 0)): return -1
 		if (records):
+			# No definition: operator_compare_missing's error at the
+			# operator, naming the two operand nodes' types
 			int event = expression_ast_add(tree, ast_warning, op, op_diag_line)
 			if (event < 0): return -1
 			tree.high[event] = 3
 			tree.symbol[event] = op_line
 			tree.generic_arity[event] = op_column
+			tree.value[event] = left
+			tree.it_slot[event] = right
 		else if ((valid_left && ast_expression_scalar_value(tree.result_type[right])) == 0): return -1
 		if ((op != 'H') && var_binary_operands(tree.result_type[left], tree.result_type[right])):
 			if (ast_expression_var_pair(ast_expression_promoted_type(tree.result_type[left]), ast_expression_promoted_type(tree.result_type[right])) == 0): return -1
@@ -3869,7 +3914,9 @@ void ast_expression_capture_stack_bindings(expression_ast* tree):
 # diagnostics. The current token is the source token at that offset.
 void ast_expression_replay_event(expression_ast* tree, int id, int at):
 	if ((tree.op[id] == ast_warning) && (tree.offset[id] == at)): ast_expression_replay_warning(tree, id)
-	if ((tree.op[id] == 'z') && (tree.offset[id] == at)): sym_lookup(table + tree.value[id])
+	if ((tree.op[id] == 'z') && (tree.offset[id] == at)):
+		sym_lookup(table + tree.value[id])
+		ns_private_check(table + tree.value[id])
 	if ((tree.op[id] == 'M') && (tree.value[id] & 256) && (tree.offset[id] == at)): sym_lookup(c"it")
 	if ((tree.op[id] == 'W') && (tree.offset[id] == at)):
 		int before = type_count()

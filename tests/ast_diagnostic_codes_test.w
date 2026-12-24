@@ -194,12 +194,47 @@ void test_generic_redefined():
 	diag_codes_cleanup(path)
 
 
+# A diagnostic from a generic function's body points at the definition;
+# its note names the instantiation and where it was first requested
+# (rust_gap_plan W0.5). The same note rides on a warning in the body,
+# after the warning's own note, and an instantiation with a clean body
+# adds nothing to later diagnostics.
+void test_generic_instantiation_note():
+	char* path = diag_codes_write(c"struct P:\n\tint x\n\nint takes(char* s): return 0\n\nT top[T](T a, T b):\n\tint* p = 0\n\ttakes(p)\n\tif a > b: return a\n\treturn b\n\nint main():\n\tP a\n\tP b\n\tint n = top[int](1, 2)\n\tP c = top[P](a, b)\n\tint* q = &n\n\ttakes(q)\n\treturn c.x\n")
+	for m in range(2):
+		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 1)
+		# main's own warning comes first: no instantiation is active
+		json_value* row = diag_codes_record(out, 0)
+		diag_codes_expect_span(row, c"W0004", 18, 9, 18, 10)
+		diag_codes_expect_related(row, 4, 5, c"function 'takes' is declared here")
+		json_free(row)
+		# top[int]: the body's warning, with both notes
+		row = diag_codes_record(out, 1)
+		diag_codes_expect_span(row, c"W0004", 8, 9, 8, 10)
+		json_value* related = jfield_array(row, c"related")
+		assert_equal(2, json_array_length(related))
+		assert_strings_equal(c"function 'takes' is declared here", jfield_string(json_array_get(related, 0), c"message"))
+		assert_strings_equal(c"in instantiation 'top[int]', first requested here", jfield_string(json_array_get(related, 1), c"message"))
+		assert_equal(15, jfield_int(json_array_get(related, 1), c"line", -1))
+		assert_equal(17, jfield_int(json_array_get(related, 1), c"column", -1))
+		json_free(row)
+		# top[P]: the same warning again, then the struct comparison
+		row = diag_codes_record(out, 3)
+		diag_codes_expect_span(row, c"W0440", 9, 7, 9, 8)
+		diag_codes_expect_related(row, 16, 13, c"in instantiation 'top[P]', first requested here")
+		json_free(row)
+		assert_equal(4, diag_codes_count(out))
+		free(out)
+	diag_codes_cleanup(path)
+
+
 void test_argument_type_mismatch():
 	char* path = diag_codes_write(c"int takes(char* s):\n\treturn 0\n\n\nint main():\n\tint* p = 0\n\ttakes(p)\n\treturn 0\n")
 	for m in range(2):
-		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 0)
+		char* out = diag_codes_check(path, diag_codes_mode(m, c"--ast-required"), 1)
 		assert_equal(1, diag_codes_count(out))
 		json_value* row = diag_codes_record(out, 0)
+		assert_strings_equal(c"error", jfield_string(row, c"severity"))
 		assert_strings_equal(c"function 'takes' argument 1 type mismatch: expected 'char*', got 'int*'", jfield_string(row, c"message"))
 		diag_codes_expect_span(row, c"W0004", 7, 9, 7, 10)
 		diag_codes_expect_related(row, 1, 5, c"function 'takes' is declared here")
@@ -314,8 +349,10 @@ void test_all_errors_notes_do_not_leak():
 	diag_codes_cleanup(path)
 
 
-# Human-readable diagnostics are unchanged: no code, span or note.
-void test_human_output_has_no_json_fields():
+# Human-readable diagnostics carry no code or end position, and print
+# each related entry as a '= note: file:line:column: message' line
+# (rust_gap_plan W0.3).
+void test_human_output_prints_related_notes():
 	char* path = diag_codes_write(c"int f(int a):\n\treturn a\nint f(int b):\n\treturn b\n")
 	char** args = strv_new(4)
 	strv_set(args, 0, c"bin/wv2")
@@ -328,7 +365,9 @@ void test_human_output_has_no_json_fields():
 	assert_strings_equal(c"", result.stdout_text)
 	assert_contains(result.stderr_text, c"error: symbol redefined: 'f'")
 	assert_lacks(result.stderr_text, c"W0002")
-	assert_lacks(result.stderr_text, c"previous definition")
+	assert_lacks(result.stderr_text, c"end_column")
+	assert_contains(result.stderr_text, c"  = note: ")
+	assert_contains(result.stderr_text, c".w:1:5: previous definition of 'f' is here\n")
 	process_result_free(result)
 	diag_codes_cleanup(path)
 

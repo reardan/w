@@ -197,14 +197,16 @@ int emit_ast_plain_binary(int op):
 	return (op >= 0x94) && (op <= 0x9f)
 
 
-void emit_ast_binary_tail(expression_ast* tree, int id):
+# left_base is stack_pos from before the left operand was emitted, where
+# an operator definition's call compacts to (operator_emit_binary).
+void emit_ast_binary_tail(expression_ast* tree, int id, int left_base):
 	int op = tree.op[id]
 	int left_type = binary1(tree.result_type[tree.left[id]])
 	int left_slot = stack_pos
 	emit_expression_ast(tree, tree.right[id])
 	int right_type = promote(tree.result_type[tree.right[id]])
 	if (op == 'l'):
-		operator_emit_binary(left_type, right_type, left_slot, tree.symbol[id], strclone(table + tree.value[id]))
+		operator_emit_binary(left_type, right_type, left_slot, tree.symbol[id], strclone(table + tree.value[id]), tree.high[id], left_base)
 		return
 	if ((op == 'L') || (op == 'R')):
 		stack_pos = stack_pos - 1
@@ -280,6 +282,11 @@ int emit_ast_spine_discard(int op, int discard):
 	return discard
 
 
+# stack_pos from before the left operand of the spine node about to be
+# emitted with its left ready (emit_ast_left_spine sets it per node).
+int ast_spine_left_base
+
+
 void emit_ast_left_spine(expression_ast* tree, int id):
 	int owner = 0
 	ast_emission_scratch* scratch = ast_emission_scratch_bind(cast(int, &owner), 128)
@@ -300,10 +307,14 @@ void emit_ast_left_spine(expression_ast* tree, int id):
 		id = child
 		child = emit_ast_spine_child(tree, id)
 	ast_cond_discard = discard
+	# Every level of a spine has the same left base: what a level leaves
+	# on the stack is its value's temporary, the next level's to release
+	int spine_base = stack_pos
 	emit_expression_ast_node(tree, id, 0)
 	while (count > 0):
 		count = count - 1
 		ast_cond_discard = pending[count * 2 + 1]
+		ast_spine_left_base = spine_base
 		emit_expression_ast_node(tree, pending[count * 2], 1)
 	ast_emission_scratch_release(scratch)
 
@@ -330,6 +341,8 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 	# below only where the streaming grammar would
 	int discard = ast_cond_discard
 	ast_cond_discard = 0
+	int left_base = stack_pos
+	if (left_ready): left_base = ast_spine_left_base
 	# O7 (compiler/ivopt.w): the address an induction pointer holds,
 	# noted like any register-based subscript for the load or store
 	if ((op == 'i') && (left_ready == 0) && ivopt_live):
@@ -341,7 +354,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		if (left_ready == 0):
 			ast_cond_discard = discard
 			emit_expression_ast(tree, tree.left[id])
-		emit_ast_binary_tail(tree, id)
+		emit_ast_binary_tail(tree, id, left_base)
 		return
 	if (op == ast_propagate):
 		int child = tree.left[id]
@@ -1523,7 +1536,7 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 			subscript_stack_base(element_size, index_start)
 			stack_pos = stack_pos - 1
 		return
-	emit_ast_binary_tail(tree, id)
+	emit_ast_binary_tail(tree, id, left_base)
 
 
 # Emit a tree's root with ast_statement_root1 marking it when the tree

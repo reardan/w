@@ -24,6 +24,10 @@ prescribes and libs/extras/vcs/cas.w already follows, just with inflate()
 standing in for the syscall layer. zlib_error_string() falls through to
 inflate_error_string() for any code it does not own, so callers get a
 readable message either way without needing to know which layer failed.
+
+The header checks of the decoder are zlib_scan.w's, written once for
+this file's `char*` callers and for zlib_checked.w
+(docs/projects/safe_mode_adoption.md).
 */
 import lib.memory
 import lib.result
@@ -31,6 +35,7 @@ import structures.string
 import libs.extras.compress.adler32
 import libs.extras.compress.deflate
 import libs.extras.compress.inflate
+import libs.extras.compress.zlib_scan
 import lib.bytes
 
 
@@ -103,14 +108,8 @@ zlib_result* zlib_compress(char* data, int length, int level):
 # and unconsumed so framing protocols can reject them or parse a next item.
 wresult[zlib_result*]* zlib_decompress_ex(char* data, int length, int max_output, int* stream_consumed):
 	if (stream_consumed != 0): stream_consumed[0] = 0
-	if (length < 6): return result_new_error[zlib_result*](ZLIB_ERR_BAD_HEADER)
-	int cmf = data[0] & 255
-	int flg = data[1] & 255
-	if (((cmf * 256 + flg) % 31) != 0): return result_new_error[zlib_result*](ZLIB_ERR_BAD_HEADER)
-	int cm = cmf & 15
-	int fdict = (flg >> 5) & 1
-	if ((cm != 8) || (fdict != 0)):
-		return result_new_error[zlib_result*](ZLIB_ERR_UNSUPPORTED_METHOD)
+	int header = zlib_header_error(data, length)
+	if (header != 0): return result_new_error[zlib_result*](header)
 
 	int consumed = 0
 	wresult[inflate_result*]* ir = inflate_ex(data + 2, length - 2, max_output, &consumed)
@@ -125,7 +124,7 @@ wresult[zlib_result*]* zlib_decompress_ex(char* data, int length, int max_output
 	if (length < trailer_start + 4):
 		inflate_result_free(body)
 		return result_new_error[zlib_result*](ZLIB_ERR_BAD_HEADER)
-	int adler = load_be32(data + trailer_start)
+	int adler = zlib_be32(data, trailer_start)
 	int actual = adler32_of(body.data, body.length)
 	if (actual != adler):
 		inflate_result_free(body)

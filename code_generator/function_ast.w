@@ -5,6 +5,8 @@ void emit_function_begin_ast(function_ast* node):
 		ptx_kernel_begin(node.name)
 		return
 	if (node.kind == ast_function_generator):
+		# a generator body has no prologue: its extent opens here
+		if (reloc_mode): reloc_function_begin(node.binding)
 		sym_define_global(node.binding)
 		profile_generator_enter(node.binding, node.name)   # P1: --profile-generate
 		return
@@ -28,6 +30,7 @@ void emit_function_end_ast(function_ast* node):
 		return
 	if (node.kind == ast_function_generator):
 		emit_generator_finish_call()
+		if (reloc_mode): reloc_function_end()
 		in_generator_body = 0
 		ast_generators_emitted = ast_generators_emitted + 1
 	else if (node.kind == ast_function_script):

@@ -733,3 +733,413 @@ pairs (was 30,267), 254 push/pop shuttles (was 13,850; the rest have a
 multi-instruction right operand or read the pushed temporary), 0
 `add eax,0` (was 573), 0 shift-by-`cl` of a constant (was 320).
 `tests/local_load_fold_test.w` pins the behavior.
+
+## 14. Where the memory goes (2026-12-22)
+
+§0 called memory "not a concern (8.9 MB peak RSS)". That was August. By
+December the self-compile peaked at 242 MB, 27 times more, while the
+same source through the older streaming front end (`--streaming`) still
+peaked at 23 MB. Nothing failed, because the benchmark gate compared
+against a baseline that was refreshed with each change and did not
+measure memory. `tools/wbench_budgets.txt` now holds absolute limits
+(docs/testing.md, "Budgets"); this section says what the memory was.
+
+### Method
+
+`w --memory-profile[=<depth>[,<rows>]]` installs
+`lib/malloc_profile.w` on the allocator's hooks (`malloc_hook_set`,
+`lib/memory.w`) before the first file is read, and prints, when the
+compile ends, what each allocation site held when the heap was at its
+largest. A site is the chain of `<depth>` callers of `malloc` (default
+4, at most 8), read off the frame-pointer chain and named from the
+compiler's own symbol table and line table. Bytes are heap footprint:
+the payload rounded up to 8 plus the allocator's two-word header.
+
+The retained forest is a pooled allocator (`retained_arena_alloc`,
+1 MB chunks), so its chunks alone would show as one site. The arena
+reports each of its allocations to the profiler
+(`malloc_profile_sub`), and the report adds a second table that splits
+the arena by who filled it.
+
+```sh
+./wbuild build
+bin/wv2 x64 --quiet --stats --memory-profile=8,100000 w.w -o /tmp/out 2> profile.txt
+```
+
+The run takes about 100 s (a per-site copy at each new peak, then the
+symbol lookups of the report). The profile accounted for 260,847,744
+of the 261,058,976 bytes of heap high-water mark `--stats` printed for
+the same run (99.9%): the rest was allocated before the profile
+started. `tests/malloc_profile_test.w` pins the accounting on a
+program with known allocations, and `compiler_cli_test` runs the flag.
+
+### What the 242 MB is
+
+Peak live heap of `bin/wv2 x64 w.w` (114,483 lines, 281 files), by
+what it holds. The first two columns are the profile's own figures;
+sites are grouped by the first caller outside the allocator and the
+container runtime.
+
+| Bytes at peak | Share | Cumulative | What | Where it is allocated |
+| --- | --- | --- | --- | --- |
+| 166,730,128 | 63.9% | 63.9% | The retained forest's arena (161 chunks of 1 MB), split below | `retained_arena_alloc`, `compiler/retained_ast.w` |
+| 34,673,376 | 13.3% | 77.2% | Semantic snapshot records of types: 52,037 `retained_type` records with three lists each (fields, parameters, constants), and the field records | `retained_type_note`, `grammar/retained_ast.w:82`, `:113` to `:115`, `:136` |
+| 15,154,728 | 5.8% | 83.0% | Semantic snapshot records of bindings (29,403 `retained_binding` records, two lists each) | `retained_binding_note`, `grammar/retained_ast.w:258`, `:260`, `:304` |
+| 8,388,624 | 3.2% | 86.2% | Node ID table: one word per node, 540,516 nodes, doubled to 1,048,576 entries | `retained_node_push`, `compiler/retained_ast.w:313` |
+| 7,844,048 | 3.0% | 89.2% | A copy of every source file read, and its line starts | `retained_source_reserve`, `retained_source_window`, `compiler/retained_ast.w` |
+| 7,439,512 | 2.9% | 92.1% | DWARF line, block and local tables | `code_generator/dwarf.w`, `dwarf_info.w` |
+| 5,802,344 | 2.2% | 94.3% | Expression arena slabs (the temporary trees expressions are parsed into) | `expression_ast_allocate`, `compiler/expression_ast.w:218` |
+| 4,197,552 | 1.6% | 95.9% | Code buffer | `resize_code`, `code_generator/code_emitter.w:143` |
+| 4,095,272 | 1.6% | 97.5% | Symbol table and its name index | `sym_declare`, `compiler/symbol_table.w` |
+| 4,522,160 | 1.7% | 99.2% | Everything else (about 3,500 sites, none above 1.8 MB) | |
+
+The arena, 166,630,384 bytes handed out, by who filled it:
+
+| Bytes | Share of the arena | Count | What | Where |
+| --- | --- | --- | --- | --- |
+| 56,224,960 | 33.7% | 77,745 groups | Expression operand columns: 22 words for each of 318,040 operands (176 bytes an operand on x64) | `retained_expression_note`, `grammar/retained_ast.w:372` |
+| 41,115,352 | 24.7% | 223,453 | Node records, 184 bytes each: every statement, local, declaration, function and expression group | `retained_record_new`, `compiler/retained_ast.w:527` |
+| 33,158,216 | 19.9% | 159,936 | Statement parse records, 207 bytes each: the statement as parsed, kept for its retained walk | `retained_parse_record`, `compiler/statement_ast.w:77` |
+| 24,740,720 | 14.8% | 75,214 groups | Semantic columns: 10 more words per operand | `retained_expression_semantics`, `grammar/retained_ast.w:391` |
+| 9,329,400 | 5.6% | 77,745 | Expression group headers, 120 bytes each | `retained_expression_note`, `grammar/retained_ast.w:347` |
+| 2,061,736 | 1.2% | | Copied literal text, token locations, initializers | `retained_text_copy` and others |
+
+Three things follow.
+
+- **The forest is never released.** Every function's tree stays until
+  the process exits: 541 K nodes at about 300 bytes each. A function's
+  tree is read once, when it is lowered, a statement at a time. After
+  that only two things read it: a retaining session (`w tree`, the
+  REPL, the debugger and the other in-process users of the forest), and
+  the ownership checker (`compiler/safe.w`, `safe_check_finish`), which
+  walks the whole forest at the end of a compile that used `--safe` or
+  a checked pointer.
+- **A third of the memory is for a check that does not run.**
+  `link_impl` turns `retained_semantic_mode` on for every compile after
+  the runtime prelude ("a later imported signature may introduce checked
+  pointers into an earlier body"), so every compile builds the semantic
+  columns (24.7 MB), the type records (34.7 MB) and the binding records
+  (15.2 MB) the checker would read. The compiler's own sources use no
+  checked pointers, so `safe_check_finish` returns on its first line.
+  There are 52,037 type records for a type table that allocated 5,254
+  entries: a record is rebuilt whenever its cached copy no longer
+  matches, and each new record allocates three lists, most of them
+  empty.
+- **What is left is small.** Without the forest and the semantic
+  records, the compile needs the source copies, the DWARF tables, the
+  expression slabs, the code and the symbol table: about 30 MB, close to
+  the streaming front end's 23 MB.
+
+So unit D2 of docs/projects/rust_gap_plan.md is a release of each
+function's tree once it is lowered, in compiles where neither reader
+can run, and not building the semantic records there.
+
+## 15. What the tree front end costs in time (2026-12-22)
+
+The same source compiles through two front ends: the default one, which
+parses each expression and statement into a tree, retains it and lowers
+from the retained forest, and `--streaming`, the older one that emits
+while it parses. Both produce the same image, so the difference between
+their profiles is the cost of the trees. Measured with callgrind on
+`bin/wv2 x64 --quiet w.w` (114,481 lines), `bin/wv2` being the stage the
+pinned seed builds:
+
+| Mode | Instructions | CPU time |
+| --- | --- | --- |
+| Default | 20,279,952,534 | 2.55 to 2.63 s |
+| `check` (no output file) | 19,094,617,762 | 2.34 to 2.48 s |
+| `-O0` | 17,844,000,486 | 2.27 to 2.29 s |
+| `--streaming` | 13,105,877,490 | 1.44 s |
+
+The default costs 7,174,075,044 instructions more than streaming, 55%.
+
+### Method
+
+```sh
+valgrind --tool=callgrind --callgrind-out-file=cg.default   bin/wv2 x64 --quiet w.w -o /tmp/a
+valgrind --tool=callgrind --callgrind-out-file=cg.streaming bin/wv2 x64 --quiet --streaming w.w -o /tmp/b
+callgrind_annotate --threshold=100 --inclusive=yes cg.default     # and cg.streaming
+nm -n bin/wv2                                                     # names for the addresses
+```
+
+callgrind does not read the compiler's symbol table, so its function
+column is an address; `nm -n` gives the function that contains it. The
+table subtracts each function's inclusive cost under `--streaming` from
+its cost under the default. Inclusive costs are exact for the functions
+listed, none of which is recursive.
+
+### Where the extra 7.2 G goes
+
+| Function | Extra instructions (inclusive) | Share of the extra | What it does | Fix or reason |
+| --- | --- | --- | --- | --- |
+| `retained_expression_semantics` | 1,361,886,308 | 19.0% | Builds ten semantic columns for every operand of every expression: four `retained_type_note` calls, a binding note and up to three interned strings each | Fix, in D2: these records are read only by the ownership checker and by tree queries. A compile where neither can run does not build them |
+| `ast_expression_replay_recorded` | 1,119,382,423 | 15.6% | After an expression has parsed into its tree, replays its tokens through the streaming lexer's actions for identifier diagnostics and literal decoding. 528 M of it is `sym_lookup`, 145,304 calls at 3,600 instructions each | Partly fixed here: a lookup hashed its name twice (below). The replay itself goes when the streaming grammar is retired (D5): it exists so both front ends report the same diagnostics |
+| `retained_function_parameters`, `retained_function_prototype_parameters` | 869,142,162 | 12.1% | Semantic binding records for each function's parameters | Fix, in D2, as the first row |
+| `retained_local_note` | 506,047,473 | 7.1% | A node and a semantic binding record for every local | Fix, in D2: the binding record is not built |
+| `ast_expression_boundary` (352 M of it `ast_expression_root_end`) | 448,810,400 | 6.3% | Scans the bytes of each expression to find where it ends before it is parsed | Reason: the tree parser needs the extent to snapshot the lexer and bound its arena. It goes with the streaming grammar, when the tree parser no longer has to hand a failed root back |
+| `retained_expression_note`, less its semantics | 432,162,897 | 6.0% | Copies each expression's 22 node columns from the temporary arena into the retained arena | Reason: the retained copy is what emission reads. D2 releases it per function, which bounds the memory but not this copy |
+| `retained_walk_phase`, `retained_emit_point_current`, `retained_emit_point_save` | 480,112,551 | 6.7% | Bookkeeping of the retained statement walk: where emission stands in the source for each walked statement | Reason: needed by retained emission. 74 M of it is `strcmp` on file names in `retained_emit_point_current`, a candidate for an interned comparison |
+| `malloc` | 438,676,786 | 6.1% | 420,559 more `__w_alloc` calls, mostly the three lists of each retained type record and the two of each binding record | Fix, in D2, with the semantic records |
+| `retained_emit_semantic_check` | 226,668,199 | 3.2% | Compares each expression group's columns against its semantic copy before emitting | Fix, in D2 |
+| `retained_declaration_note` | 225,934,846 | 3.1% | A node and a semantic binding for every top-level declaration | Fix, in D2, for the binding |
+| `retained_source_window` | 186,718,978 | 2.6% | Copies every source byte read and records line starts | Reason: retained re-parses (generics, rotated loops) read this copy instead of reopening the file |
+
+The rows marked D2, leaving out `malloc` (their inclusive costs already
+count it), sum to 3,189,678,988 instructions, 44.5% of the extra: close
+to half of what the tree front end costs over streaming is building
+records for a check that does not run in that compile.
+
+### Fixes that are not specific to the tree front end
+
+The same profiles showed three costs both front ends pay. Each is fixed
+in the commit that added this section; `verify` and `verify_x64` hold
+(the images are byte-identical fixpoints).
+
+| Change | Before | Why it was slow |
+| --- | --- | --- |
+| `sym_probe_exact`, `sym_lookup_quiet` and `sym_record_live` read the name index with one `get` instead of `in` followed by an index | 1,381,123 key hashes at 946 instructions each (SipHash on the seed's code generator), 6.4% of the compile | Every lookup hashed its name twice |
+| `type_canonical` walks the alias chain itself instead of calling `type_get_alias_target` per hop | 11.6 million calls, 1.48 G between the two functions | Nearly every call ends on its first record, so the call and its repeated `type_real` were the cost |
+| `ivopt` classifies each interned name as a keyword once | 4,775,763 `iv_keyword_kind` calls, 242 M of `strcmp` | A token's kind was found by comparing its text against 44 keywords on every query |
+
+| Mode | Before | After | Change |
+| --- | --- | --- | --- |
+| Default | 20,279,952,534 | 18,924,463,518 | -6.7% |
+| `--streaming` | 13,105,877,490 | 12,134,747,010 | -7.4% |
+
+Two more were found and left:
+
+- **The build ID is 1.19 G, 5.8% of a default compile and 9% of a
+  streaming one.** `elf_fill_build_id` hashes the 4 MB image with SHA-256
+  (63,619 blocks at 18,600 instructions a block; `rotr` is a call per
+  rotation on the seed's code generator). A faster hash would change
+  every binary's build ID; a faster `lib/sha256.w` would not. Neither is
+  done here. `check` should not hash at all (D4).
+- **`rs_scan_body` is 1.8 G in both modes**, the register allocator's
+  pre-scan of each function body. It is the largest single item left
+  and has not been looked at.
+
+## 16. Releasing the trees (2026-12-22)
+
+§14 found the retained forest and the ownership checker's semantic
+records holding 83% of the self-compile's 261 MB, for readers that do
+not run in an ordinary compile. Unit D2 of
+docs/projects/rust_gap_plan.md removes both from that compile.
+
+### What a plain compile does now
+
+- **A function body's nodes are released when the body is lowered.**
+  `ast_function_body` (`grammar/ast_function.w`) captures the forest's
+  high-water mark after it opens the function node
+  (`retained_body_begin`, `code_generator/retained_emit.w`) and retracts
+  to it after the node is closed (`retained_body_end`), with the same
+  `retained_rollback` a failed REPL entry uses. The function node
+  itself stays, so the declaration that adopts it still finds it. The
+  arena's chunks and the node ID table are reused by the next function:
+  the forest holds 21,087 nodes at most (the largest body plus the
+  17,169 top-level nodes) where it held 543,827.
+- **No semantic records are built.** `link_impl` leaves
+  `retained_semantic_mode` off for the application sources too.
+- A body is kept when it cannot be retracted safely: a nested body
+  (a generic instance or a lambda compiled inside another function is
+  released with the outermost one), a body during which a source was
+  opened (an on-demand runtime import: its nodes lie inside the range),
+  and a body with a statement walk that has not run. The script-mode
+  `main` and `kernel` bodies are not released at all.
+
+`--stats` prints `Released function bodies: N peak AST nodes: M` under
+the retained-node counts when the compile released. Its `Immediate
+statements:` line counts statement nodes, so under `--stats` each
+released body's statements are counted just before the release
+(`retained_released_statements`); a compile without `--stats` skips the
+count.
+
+### Who still needs the trees
+
+The consumers of the forest after lowering, and what each one gets:
+
+| Reader | What it needs | What happens |
+| --- | --- | --- |
+| `--safe` | Every application body and its semantic records, at the end of the compile (`safe_check_finish`) | The flag sets `retained_semantic_mode` before the first file; the compile keeps everything, as before |
+| The ownership checker without `--safe` | The same, as soon as the program uses a checked pointer type, a scoped `defer:`, a `fn[...]` contract or a `where` clause, which can be in the last import | See "The restart" below |
+| `w tree` (`compiler/retained_query.w`), `tools/wllvm.w` | The whole forest | They set `retained_query_mode`; kept |
+| `--ast-retain` | An explicit request | Kept |
+| `check --all-errors` | Recovery rolls the forest back to a checkpoint and continues | Kept |
+| The REPL, `wdbg`, `bin/wdbg`, the embedding API (`repl/embed.w`) | Their own retaining sessions | They do not go through `compiler_main`'s compile path, which is the only place that turns the release on; kept |
+| `check`, `deps`, `symbols`, `defhash` | Diagnostics, the import list, the symbol and type tables: none of them reads the forest | Released |
+| The inliner, generic instantiation, rotated loops, deferred statements | Source text: the retained copy of each file's bytes, not nodes | Unaffected; the source copies are not released |
+| `--keep-trees` | The pre-D2 behaviour, for comparing | Kept |
+
+### The restart
+
+The ownership checker is the one reader that cannot be known in
+advance. `type_safe_note` (`compiler/type_table.w`) is called at every
+construct that selects it; while bodies are being released it calls
+`keep_trees_required` (`compiler/compiler.w`), which runs the compiler
+again (`execve` of `/proc/self/exe` with the same arguments and an
+internal first argument). The second run keeps everything and sends its
+stdout and stderr to `/dev/null` until it is back at the same
+construct, so each diagnostic prints once and the image is the one a
+`--keep-trees` compile writes. Such a program pays for its prefix twice
+and holds its whole forest, as every program did before.
+
+Three limits follow from that mechanism:
+
+- **Linux and Android hosts only.** Without `/proc/self/exe` (macOS,
+  Windows and wasm hosts) the compile keeps its trees. Next step for
+  macOS: the path from `lib/__arch__/arm64_darwin/self_exe.w`, tested
+  on a Mac.
+- **A source that is not a regular file** (`/dev/stdin`, a pipe) can
+  only be read once. As the first application source it makes the
+  compile keep its trees from the start. Opened later, the compile
+  restarts right there, before reading it.
+- **Embedders never restart.** `link_impl` releases only when
+  `compiler_main` recorded the process's arguments.
+
+`tests/keep_trees_test.w` pins this from outside: same image and same
+diagnostics with and without `--keep-trees`, a warning before the first
+checked construct printed once, the checker's rejection still reported,
+and both pipe cases.
+
+### Result
+
+`bin/wv2 x64 --quiet w.w` (115,204 lines, 282 files), `bin/wv2` being
+the stage the pinned seed builds. Instructions are callgrind's; the
+"before" column is §15's table, measured before that section's fixes.
+
+| Mode | Instructions before | After D2 | Change |
+| --- | --- | --- | --- |
+| Default | 20,279,952,534 | 16,061,916,905 | -20.8% |
+| `check` | 19,094,617,762 | 14,868,932,983 | -22.1% |
+| `-O0` | 17,844,000,486 | 13,972,092,245 | -21.7% |
+| `--streaming` | 13,105,877,490 | 12,137,948,438 | -7.4% (§15's fixes) |
+
+The tree front end now costs 3,923,968,467 instructions more than
+streaming (32%), down from 7,174,075,044 (55%).
+
+| | Before | After D2 |
+| --- | --- | --- |
+| Heap high-water mark (`--stats`) | 261,058,976 bytes | 43,340,688 bytes |
+| Peak RSS | 243 to 249 MB | 40 MB |
+| Retained AST nodes at the end | 543,827 | 17,169 |
+| Retained arena | 166,964,520 bytes | 3,159,528 bytes (5 chunks at the peak) |
+
+The target was under 80 MB. `tools/wbench_budgets.txt` now holds the
+self-compile to 47,500 kB of heap, 44,500 kB of RSS and 7,250 lines per
+10^9 instructions: each about 9% from the measurement, so that a 10%
+regression fails.
+
+### What holds the remaining 41 MB
+
+`--memory-profile=8,100000` on the same compile (41,422,896 bytes at
+the peak):
+
+| Bytes at peak | Share | What |
+| --- | --- | --- |
+| 7,853,264 | 19.0% | A copy of every source file read, and its line starts (`retained_source_window`): what generics, the inliner and rotated loops re-read |
+| 7,440,808 | 18.0% | DWARF line, block and local tables |
+| 5,802,344 | 14.0% | Expression arena slabs |
+| 5,243,120 | 12.7% | The retained arena: five 1 MB chunks, the top-level nodes plus the largest body |
+| 4,194,880 | 10.1% | Code buffer |
+| 4,094,256 | 9.9% | Symbol table and its name index |
+| 1,783,232 | 4.3% | 55,726 small blocks allocated by `emit_block_ast_walk` and never freed |
+| 1,354,808 | 3.3% | Interned spellings |
+| 3,656,184 | 8.8% | Everything else |
+
+None of these grows with the number of nodes any more. The next
+candidates, should the ceiling need to come down further, are the
+source copies (a file whose last generic, inline candidate and loop
+have been compiled is not read again), the DWARF tables in modes that
+write no image, and the leaked block records.
+
+## 17. What `check` skips (2026-12-22)
+
+`w check` compiles like a build and discards the image. Before this
+section it differed from a build by one step: it did not hash and
+write the image (`elf_fill_build_id`, 1.19 G instructions of SHA-256 on
+the self-compile). Unit D4 of docs/projects/rust_gap_plan.md asked for
+`check` to stop before lowering and emission where its diagnostics do
+not depend on them, with a target of 60% of a full compile.
+
+### What it leaves out now
+
+`check_main` and `deps_main` call `analysis_skip_optimizers`
+(`compiler/compiler.w`) before the compile:
+
+| Left out | Instructions saved on the self-compile | Why it is safe |
+| --- | --- | --- |
+| The register-promotion scan of every function body (`regalloc_function_scan`, `rs_scan_body`), expression registers, induction variables, condition chains | about 2,060 M | They choose how a value is held, not whether the program is valid; their only messages are internal errors and `--stats` lines |
+| The DWARF sections (`emit_debugging_symbols`) | 250 M | They describe an image that is not written. Skipped for every `check_mode` command (`symbols` and `defhash` too) |
+
+Together 2,310,815,061 instructions. `--regs`, `--expr-regs` and
+`--ivopts` on a `check` command line still turn their pass back on,
+since `link_impl` applies flags afterwards. `symbols` and `defhash`
+keep the passes: only `check` and `deps` were compared.
+
+Two passes that `-O0` and `--no-inline` would also turn off stay on,
+because what `check` prints depends on them:
+
+- **Rotated loops.** A rotated `while` lowers its condition after its
+  body, so a warning that is reported once per symbol
+  (`check --imports`: "resolves through a transitive import") names the
+  use in the body, and without rotation it names the use in the
+  condition, one line earlier. The message is the same and the position
+  moves. `tests/check_position_fixture.w` pins the position, and the
+  `--stats` lines that show the register scan is off under `check` and
+  on in a build.
+- **Inlining.** A body inlined into another file is checked against
+  that file's imports: `check --imports lib/stream_checked_test.w`
+  reports `IO_OK` at `lib/stream.w:122`, inside `stream_clear_error`,
+  only because that function is inlined into the test. That is a
+  diagnostic an optimization decides, and worth fixing on its own
+  (suppress the import check at `inline_depth != 0`, as `lint` does);
+  until then leaving the inliner out would drop it. It costs `check`
+  about 145 M instructions.
+
+### How it was checked
+
+The requirement was that every diagnostic `check` prints stays as it
+is. Beyond the fixture targets, the old and the new compiler were run
+over every tracked `.w` file under `tests/`, `lib/`, `tools/`,
+`examples/`, `libs/extras/`, `structures/` and `graphics/` (2,786
+files) with `check --json --lint --imports` and with `x86 check
+--quiet`, comparing exit status, stdout and stderr byte for byte. With
+all of `-O0` 35 files differed, all of them the loop position above;
+with inlining off one more did, the `IO_OK` warning. With both kept,
+none differ. `deps` was compared the same way on 62 files for three
+targets.
+
+### Result, and why it is not 60%
+
+`bin/wv2 check x64 --quiet w.w` against `bin/wv2 x64 --quiet w.w -o
+...`, callgrind instructions:
+
+| | Full compile | `check` | Ratio |
+| --- | --- | --- | --- |
+| Before D2 (§15) | 20,279,952,534 | 19,094,617,762 | 94.2% |
+| After D2 (§16) | 16,061,916,905 | 14,868,932,983 | 92.6% |
+| After D4 | 16,061,916,905 | 12,558,117,922 | 78.2% |
+
+`check`'s heap high-water mark on the same input is 43.1 MB.
+
+The remaining 12.6 G is the front end, and both of its halves report
+diagnostics:
+
+| Inclusive instructions | What | Diagnostics it produces |
+| --- | --- | --- |
+| 5,980 M | Parsing each expression into its tree (`ast_expression_prepare_at`): the lexer, the extent scan, the token replay (882 M), symbol lookups, the copy into the retained arena | Unknown names, argument counts, literal diagnostics, most warnings |
+| 2,720 M | Lowering the retained statements (`retained_walk_drain`); 1,749 M of it is `emit_expression_ast` | Type mismatches: `coerce` and the conversion warnings are called from the same functions that encode the instruction |
+| 1,553 M | `type_canonical`, called 10.8 million times from both halves | |
+| 1,764 M | The lexer (`get_token`), part of the first row | |
+
+So `check` cannot stop before lowering today: the type checks live in
+the lowering. Encoding itself is small (`emit`, `emit_i` and `save_i`
+are about 190 M together), so a lowering that checked without encoding
+would not reach 60% either. What would:
+
+- A cheaper `type_canonical` (a per-index cache of the resolved index,
+  invalidated where an alias target is set): about 1 G off both
+  commands.
+- Retiring the token replay and the extent scan with the streaming
+  grammar (D5): 1.3 G off both.
+- Type checks as a pass over the tree, separate from encoding: the
+  design change that would let `check` skip lowering.

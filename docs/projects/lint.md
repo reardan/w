@@ -80,8 +80,10 @@ or assignments. `# nolint` suppresses it like the other lint rules.
 `--json` writes one NDJSON record per diagnostic on stdout, lint
 findings and ordinary compiler diagnostics alike
 (`docs/projects/ai_tooling.md` "Output format" has the original seven
-fields). AST completion plan unit C3.2 appended four more; the
-human-readable output is byte-identical with or without them.
+fields). AST completion plan unit C3.2 appended four more. The
+human-readable output carries no code or end position; it prints each
+`related` entry as a `= note: file:line:column: message` line under the
+source context (rust_gap_plan W0.3).
 
 ```json
 {"file": "/src/a.w", "line": 5, "column": 9, "severity": "error", "message": "Cannot find symbol: 'countr'", "token": "countr", "arch": "x86", "code": "W0001", "end_line": 5, "end_column": 15, "help": "did you mean 'counter'?", "related": [{"file": "/src/a.w", "line": 1, "column": 5, "message": "'counter' is declared here"}]}
@@ -112,7 +114,9 @@ human-readable output is byte-identical with or without them.
   trust the token text.
 - `related`: always present, usually `[]`. Each entry is
   `{file, line, column, message}` for a declaration the diagnostic is
-  about. Today:
+  about. The plain output prints the same entries, one
+  `= note: file:line:column: message` line each, above any `= help`
+  line. Today:
 
   | Diagnostic | Code | Related note |
   |---|---|---|
@@ -123,6 +127,8 @@ human-readable output is byte-identical with or without them.
   | `function '...' argument N type mismatch: ...` | W0004 | `function 'name' is declared here` |
   | `':=' redeclares '...'` | W0008 | `'name' is declared here` |
   | `generic '...' redefined` | W0009 | `previous definition of generic 'name' is here` |
+  | any diagnostic from the body of a generic function instantiation | its own | `in instantiation 'name[args]', first requested here` (the first use of that instantiation; added after the diagnostic's own notes) |
+  | `safe: ...` ownership and borrow errors (`--safe`) | W0413 | `ownership or borrow originates here` (the borrow, move or declaration the use conflicts with) |
 
   Other type mismatches (assignment, initialization, ...) have no
   single declaration to point at and keep `[]`. Arity warnings (W0005,

@@ -66,8 +66,25 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/memory_debug.w")): return c"e2ee8be6fca7a3510eb1cba141b6fd1702dc001a68a163e10600b36f906c3926"
 	if (ends_with(path, c"/lib/memory_freelist.w")): return c"3914deeecbd1076336d7d71c7ef948d437b5f2784de641b5e9b73134acdfd317"
 	if (ends_with(path, c"/lib/not_android.w")): return c"0b7879e15efa239e400be597aea6bf591c1348a81c35c76b2fe598a194903032"
-	if (ends_with(path, c"/lib/page_size.w")): return c"3bb1e2cc78bf4dea25ab2c2b59af56be951f5b8fbf8de281710c5ab866c7f572"
+	# The start-up read and the probe moved, text unchanged, to
+	# lib/page_size_probe.w, which only the AArch64 targets import; the
+	# other targets, where runtime_page_size already answered 4096 without
+	# probing, get lib/page_size_fixed.w. Same answers on every target.
+	if (ends_with(path, c"/lib/page_size.w")): return c"837630e9b0518ecb48840544ede68c39da57427c3cc6c2f9332072e764231841"
+	if (ends_with(path, c"/lib/page_size_fixed.w")): return c"400b6b0ae950a8d00632f661ea0ff0a99577fa5b951b69124e5f405e9162af5a"
+	if (ends_with(path, c"/lib/page_size_probe.w")): return c"3cfd460efe91a94750b9e61c7702f779acf6e766fb5474d22caa29a845abb78d"
+	if (ends_with(path, c"/lib/__arch__/arm64_darwin/page_size.w")): return c"0a032df1a52f5b067ab52c730a1dc806edffdebf8b54be9761489718320f2402"
+	if (ends_with(path, c"/lib/__arch__/arm64/page_size.w")): return c"0a032df1a52f5b067ab52c730a1dc806edffdebf8b54be9761489718320f2402"
+	if (ends_with(path, c"/lib/__arch__/wasm/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/win64/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/x64/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
+	if (ends_with(path, c"/lib/__arch__/x86/page_size.w")): return c"7a725c4fcc069164c86847369f77ab6a1e08c4e164248208d9bad11afbe8c651"
 	if (ends_with(path, c"/lib/safe_foreign.w")): return c"bc265181309880ad5416d81d722a18b08cd0df30a4fb8ce3cf045aba52d5c18d"
+	# Defines main for checked command-line programs: it copies argv into
+	# checked byte strings and lends them to the program's safe_main. No
+	# checked-call entry points; safe.w holds safe_main to the declared
+	# contract (safe_audited_declaration_check).
+	if (ends_with(path, c"/lib/safe_args.w")): return c"17621044da3b0e995ef667f35e750782a441bf1a93cfd341c50390278f2a8a18"
 	if (ends_with(path, c"/lib/safe_buffer.w")): return c"4b8efc51230de13849f81ec1dfbcf27cd995c1f2e0df9c09aa3a6caeea283b12"
 	if (ends_with(path, c"/lib/safe_thread.w")): return c"a064d476124a979d8d340b57a08dc64b7c62179c17466078baa7f5cfbcc591fa"
 	# #699 review fixes: cond_wait reads seq atomically, the spawn ack reset
@@ -83,8 +100,30 @@ char* safe_runtime_digest(char* path):
 	if (ends_with(path, c"/lib/assert.w")): return c"56820763fe87be4f94c1212ac3d4badfc28baf6598137477e14ccdde0159c9d4"
 	if (ends_with(path, c"/lib/thread_heap.w")): return c"d41ee413ab1b5f636599f62d7526c4d4b269010073e20d58810441fa3d68b01f"
 	# st_call_site accepts LLVM's indirect call forms; reads stay bounded
-	# by the same st_base check.
-	if (ends_with(path, c"/lib/stack_trace.w")): return c"40acb1c77dba5d72aa0b2de333c115bc7284626ab1d114599c79fa4bb17a7b52"
+	# by the same st_base check. st_write_frame looks a pc inside a
+	# function's prologue up at its first statement: one more read of the
+	# entry bytes st_prologue_len already reads for the unwinder.
+	# st_page_readable's one-byte mincore result goes to a static cell
+	# instead of a 16-byte malloc: one allocation fewer, same bound, and
+	# the default crash report no longer keeps the allocator in an image
+	# that does not use it (docs/projects/dead_functions.md).
+	# The Mach-O reader (st_init_macho, st_macho_func_entry) moved, text
+	# unchanged, to lib/darwin/stack_trace_macho.w, which only the Darwin
+	# targets import; the other targets get two stubs that read nothing
+	# (lib/stack_trace_no_macho.w). Same reads and bounds on every target.
+	if (ends_with(path, c"/lib/stack_trace.w")): return c"f14a2c25b9e4413af1bbd8339aa8b2978eb33b380625967b461717facb01b60a"
+	if (ends_with(path, c"/lib/darwin/stack_trace_macho.w")): return c"c6c93b18afc6a3b7b0f8426c80c562203f3ba1ff2e62fa258ed8984814d1ea83"
+	if (ends_with(path, c"/lib/stack_trace_no_macho.w")): return c"84f56fd2d72c159fd77e4eb4bd391cfdd5361ac66e7a5cef97113c31f1294328"
+	if (ends_with(path, c"/lib/__arch__/arm64_darwin/stack_trace_macho.w")): return c"2f707d39d870af0a7e43d4a2e1f8321d12c147a58e5b07ff926780b675c4ffb5"
+	if (ends_with(path, c"/lib/__arch__/arm64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/wasm/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/win64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/x64/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	if (ends_with(path, c"/lib/__arch__/x86/stack_trace_macho.w")): return c"5b34d210c9046d913d3aecbfe1360fde9490d25b895d2fe9ecc1d88d0a00c758"
+	# The default crash report (W0.2), installed by the entry stub: one
+	# 17-page mmap kept for the process (handler buffers and the alternate
+	# signal stack), no malloc, and no entry point a program calls.
+	if (ends_with(path, c"/lib/crash_default.w")): return c"6a3e97be804432fafe9e46214142b78a80139f33b4310ff55d9823419a6a7018"
 	if (ends_with(path, c"/lib/syscalls_linux_x86.w")): return c"8f9eeccd5c165f9c89b482c2e97b0b5d6171c6aff16b538ce383bd4b0fe5119d"
 	if (ends_with(path, c"/lib/valgrind.w")): return c"793fe83498d76b5e8840c7ecdd807de90b935cd20a57eee6ec532105d93459dd"
 	# Constant-returning stubs only: they allocate, read and write nothing.
@@ -97,5 +136,10 @@ char* safe_runtime_digest(char* path):
 	# the next insertion rebuilds the table, as before).
 	if (ends_with(path, c"/structures/hash_table.w")): return c"9bc166c4ae6dc4ffc6f5c51bdadeac4f96c24cb8204343cbf2a28764158afc16"
 	if (ends_with(path, c"/structures/prelude.w")): return c"f31e10b8d3101e7087b15f61307bfafd3a3ab8af534ccc91d1a1d73151786867"
-	if (ends_with(path, c"/structures/w_list.w")): return c"b875e28fb7e09e3278943aa95e6586f41973654ad903dca29369f534abd09a25"
+	# __w_list_after[T] (rust_gap_plan B5): the generic comparator
+	# list.sort() passes to the by-address sorts for a struct element
+	# type that defines operator<. It reads the two element addresses the
+	# merge sort already hands every comparator and calls the program's
+	# own operator<; no allocation, and no entry point a program calls.
+	if (ends_with(path, c"/structures/w_list.w")): return c"7935f028e8282676f02a5bd7d4b996b29af0cbf043843d9641dbea629e7ba567"
 	return 0

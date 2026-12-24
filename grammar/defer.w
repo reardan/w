@@ -159,7 +159,7 @@ void defer_register():
 		if ((strcmp(name, c":") != 0) && (strcmp(name, c"{") != 0)): error(c"scoped defer requires a lexical block")
 		registration.name = retained_intern(c"scoped defer")
 		# This explicit contract selects checking even without --safe.
-		type_safe_used = 1
+		type_safe_note()
 	defer_check_form()
 	if (ast_defer_registration()): return
 	defer_record_span(strclone(filename), token_start_offset, diag_token_line - 1, diag_token_column - 1)

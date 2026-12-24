@@ -175,7 +175,9 @@ void test_optional_absence_results():
 void test_optional_assignment_values():
 	optional_case(c"int main():\n\tint x = 7\n\toptref int* r = 0\n\tint address = (r = &x)\n\treturn address == 0\n", c"cannot escape", 1)
 	optional_case(c"int main():\n\tint x = 7\n\toptref int* r = 0\n\treturn (r = &x)\n", c"cannot escape", 1)
-	optional_case(c"int scalar(int address):\n\treturn address\nint main():\n\tint x = 7\n\toptref int* r = 0\n\treturn scalar(r = &x)\n", c"cannot escape", 1)
+	# As a call argument the same value is a type error (W0004) before the
+	# ownership checker runs.
+	optional_case(c"int scalar(int address):\n\treturn address\nint main():\n\tint x = 7\n\toptref int* r = 0\n\treturn scalar(r = &x)\n", c"function 'scalar' argument 1 type mismatch: expected 'int', got 'optref int*'", 1)
 
 
 void test_optional_jump_scope_exit():

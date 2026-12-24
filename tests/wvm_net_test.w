@@ -154,6 +154,13 @@ void test_wvm_net_execution():
 	char* port_text = itoa(port)
 	char* endpoint = strjoin(c"127.0.0.1:", port_text)
 	process_result* result = wvm_net_cli(endpoint, port_text, c"echo")
+	if (result.status != 0):
+		# The guest's own assertion text is the only record of which
+		# boundary check failed inside the cell.
+		print(c"wvm echo guest stdout: ")
+		println(result.stdout_text)
+		print(c"wvm echo guest stderr: ")
+		println(result.stderr_text)
 	assert_equal(0, result.status)
 	assert_strings_equal(c"cell TCP OK\n", result.stdout_text)
 	assert_strings_equal(c"", result.stderr_text)

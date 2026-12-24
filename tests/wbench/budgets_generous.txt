@@ -1,0 +1,7 @@
+# wbench_compare_test fixture: budgets no real run can exceed.
+prelude max_heap_kb 1000000000
+prelude max_rss_kb 1000000000
+prelude min_lines_per_ginstr 1
+prelude advise_lines_per_sec 1
+# A budget for a workload that is not run is not checked.
+self max_heap_kb 1

@@ -1,0 +1,3 @@
+# wbench_compare_test fixture: generous counters and time, but a heap
+# high-water mark far below any real run (a regression).
+prelude 1000000000 1000000000 1000000000 1000000000 10 1000000000

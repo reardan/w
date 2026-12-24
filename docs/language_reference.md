@@ -172,9 +172,9 @@ inside a function body is computed at runtime and is not checked.
 | Enum | `enum color:` then `red`, `green = 4`, `blue` | Enumerator names are **global** (`red`, not `color.red`) and number upward from the previous value (`blue == 5`). `enum_name(e)` returns the name. |
 | Sum type | `enum shape:` then `circle(float r)`, `rect(float w, float h)`, `empty` | An enum with payload variants: a tagged union with an explicit layout (a tag word, then the payload). Built with `shape.circle(1.5)`, `shape.rect(w: 2, h: 3)` or `shape.empty`, taken apart with `match`. Generic forms work too: `enum option[T]:`, `option[int].some(5)` ([sum_types.md](projects/sum_types.md)). |
 | Type alias | `type size_t = uint` | Transparent. |
-| Operator overload | `vec3 operator+(vec3 a, vec3 b):` | Struct operands only ([operator_overloading.md](projects/operator_overloading.md)). |
+| Operator overload | `vec3 operator+(vec3 a, vec3 b):`, `bool operator<(point a, point b):`, `bool operator==(point a, point b):` | At least one struct (or union) value operand. The definable spellings are `+ - * / %`, `<` and `==`; a comparison definition returns `bool`. `>`, `<=` and `>=` are derived from `operator<` (`a > b` calls `operator<(b, a)`) and `!=` from `operator==`, and cannot be defined separately. `list.sort()`/`sorted()` order struct elements with their `operator<` ([operator_overloading.md](projects/operator_overloading.md)). |
 | FFI | `c_lib "libc.so.6"`, `extern int puts(char* s)`, `c_import ...` | [c_import.md](projects/c_import.md) |
-| Wasm export | `export int f(...)` | Accepted and ignored on native targets. |
+| Wasm export | `export int f(...)` | On native targets it only keeps the function in an executable that drops unreached functions ([dead_functions.md](projects/dead_functions.md)). In a `module private` file `export` has its other meaning (the name stays visible to importers) and is not a host export ([namespaces.md](projects/namespaces.md#export-two-meanings-kept-apart)). |
 
 Initial values:
 
@@ -201,7 +201,7 @@ looks like Python.
 | 4 | `+` `-` | `+` on two `string`s concatenates. |
 | 5 | `<<` `>>` | |
 | 6 | `<` `<=` `>` `>=` `in` | **No chaining**: `3 > 2 > 1` parses as `(3 > 2) > 1`, which is `1 > 1`, so 0. Write `a > b && b > c`. |
-| 7 | `==` `!=` | Contents comparison for two `string`s; identity for `char*`, pointers and **structs** (which compare addresses, with a warning). **(#532)** |
+| 7 | `==` `!=` | Contents comparison for two `string`s; identity for `char*` and pointers. On **struct** values they call the user's `operator==`, and are an error without one (see the struct comparison row under [Type checking](#type-checking)). **(#532)** |
 | 8 | `&` | Bitwise; binds looser than `==`, so `x & 1 == 0` means `x & (1 == 0)`. |
 | 9 | `^` | |
 | 10 | `\|` | |
@@ -283,10 +283,13 @@ the function exits, not where the `defer` is written
 | `import a.b as m` | Adds the checked qualified spelling `m.name`. Unqualified names stay visible. |
 | `namespace geo:` | An indented block of declarations (functions, globals, structs, unions, enums, sum types, aliases, nested namespaces) whose names are `geo.name`. Inside the block, unqualified names find the enclosing namespaces' members before the global ones. Any file may reopen a namespace ([namespaces.md](projects/namespaces.md)). |
 | `using geo` | Makes `geo`'s members visible unqualified for the rest of the file (or of the enclosing namespace block), ahead of global names; two `using` namespaces that declare the same name make it ambiguous. |
+| `private` (in a namespace block) | Before a member's declaration (function, global, struct, union, enum, sum type, alias, nested namespace): the member is visible only inside that namespace, in every block that reopens it and in its nested namespaces. Naming it from anywhere else, qualified, through `using` or as a method call, is `'name' is private to namespace 'geo'`. |
+| `module private` | A file-level line. From there on, the file's declarations are private to the file: they live in an implicit namespace named after the module path (`lib.shapes`), so they cannot collide with another module's names or the runtime's, and importers get `'name' is private to module 'lib.shapes'`. `export` before a declaration keeps its name global. A file that does not opt in is unchanged. The file cannot hold namespace blocks, unexported generics or script statements, and a root file exports its `main` ([namespaces.md](projects/namespaces.md#privacy)). |
 | `import a.b unsafe "<sha256>"` | Attests `a/b.w` as an audited foreign boundary for checked code while the file hashes to the 64 lowercase hex digits. It may follow `as m`. Without checked code it changes nothing ([safe_mode.md](projects/safe_mode.md#audited-foreign-boundaries)). |
 | `__arch__` path segment | Resolves to the target directory (`x86`, `x64`, `arm64`, ...). |
 | Search path | The working directory and its parents, then the compiler binary's directory. `--import-root` comes first ([compilation_model.md](projects/compilation_model.md) §7). |
 | Entry point | The ELF entry calls `_main`. `lib/lib.w` provides a `_main` that calls `main(argc, argv)`. A program may define `_main` itself instead. |
+| Load address | An x64 Linux executable is position-independent and loaded at a randomized address, so the address of a function or a global differs from run to run and lies above 4 GB; `--no-pie` gives the fixed-address image, as every x86 and arm64 Linux executable is. A program may not depend on either ([pie_aslr.md](projects/pie_aslr.md)). |
 | Script mode | Top-level statements that are not declarations form an implicit `main` ([golf_ergonomics.md](projects/golf_ergonomics.md)). |
 | Prototypes | `int f(int a);` declares a function defined later or in another module. Compiling a program in which a called prototype never gets a body is an error (`function 'f' is declared but never defined`). `w check` does not report it: a module checked alone may prototype bodies that its program's other modules supply (`scripts/check_imports.sh`-style standalone checks rely on this). |
 | Compile-time constants | `__word_size__` (4 or 8); `__target_isa__` (0 for the x86 family, 1 for arm64). |
@@ -297,22 +300,25 @@ The checker reports some errors, some warnings (which are errors only
 under `--strict`), and lets other mismatches through silently. The #532
 rows are errors by default
 ([type_system_p0.md](projects/type_system_p0.md#unsafe-conversion-checks)
-lists their limits).
+lists their limits). So is every call-argument type mismatch (code
+W0004), which was a warning until December 2026; the same mismatch in an
+assignment, initialization or `return` (W0003) is still a warning.
 
 | Construct | Today |
 |---|---|
 | Assigning to a `const` | error |
 | Writing through a pointer to const | error |
-| Wrong argument count | error **(#532)** |
+| Wrong argument count | error, reported at the `)` that closes the call's argument list **(#532)** |
 | `int` → pointer | error **(#532)** |
-| pointer → `int`, pointer ↔ unrelated pointer | warning |
-| `T*` → `const T*`, and `const T*` → `T*` | warning (both directions) |
-| Function value to a typed function pointer that does not match | warning |
+| A call argument that does not convert to its parameter: pointer → `int`, pointer ↔ unrelated pointer, a function for a function pointer of another signature (W0004) | error; spell an intended conversion `cast(T, x)` |
+| pointer → `int`, pointer ↔ unrelated pointer in an assignment, initialization or `return` | warning |
+| `T*` → `const T*`, and `const T*` → `T*` | warning in an assignment, initialization or `return` (both directions); error as a call argument |
+| Function value to a typed function pointer that does not match | warning in an assignment or initialization; error as a call argument |
 | `cast(T*, const_ptr)` (removes const) | silent |
 | Narrowing a literal store (`char c = 300`) | error; a computed value still truncates silently **(#532)** |
 | `int` → `enum` (`color c = 5`, `c = i`) | error **(#532)** |
 | `void*` → any `T*` | error; requires `cast()` **(#532)** |
-| Struct `==` | error; compare fields or explicitly take addresses **(#532)** |
+| Struct `==`, `!=`, `<`, `<=`, `>`, `>=` | calls the user's `operator==` or `operator<` when an operand is a struct or union value (see Operator overload above); an error naming the missing definition when there is none (`'>' on struct values needs 'bool operator<(point a, point b)' ...`). Pointers to structs compare as addresses. In a generic body the error is reported at the definition with a note naming the instantiation **(#532, W0402, W0440)** |
 | Falling off the end of a non-void function | error when the body can complete normally **(#532)** |
 | `return 5` in a `void` function | error **(#532)** |
 | Calling an `int` variable (`k(1)`) | error; use a typed function pointer **(#532)** |
@@ -332,11 +338,11 @@ run to run.
 |---|---|
 | Reading an uninitialised local or `new T` memory | Stack or heap garbage. |
 | Using a missing return value (falling off a non-void function) | Whatever is in the return register. |
-| Dereferencing null, a dangling pointer, or memory after `free`/`.free()`; double free | Usually SIGSEGV. The release allocator detects neither double frees nor bad frees (#530). |
+| Dereferencing null, a dangling pointer, or memory after `free`/`.free()`; double free | Usually SIGSEGV; on Linux x86/x64 the default crash report prints the faulting address and a stack trace first (see below). The release allocator detects neither double frees nor bad frees (#530). |
 | Out-of-range access through a raw `T*`, or with `--bounds=off` | Reads or corrupts neighbouring memory. |
 | Calling a non-function value | Jumps to that address. |
 | A data race between threads | W has no memory model ([threads.md](projects/threads.md)). |
-| Unbounded recursion | Stack overflow; SIGSEGV with no report (#526). |
+| Unbounded recursion | Stack overflow; SIGSEGV. On Linux x86/x64 the default crash report names it as a likely stack overflow and prints the innermost frames; elsewhere there is no report (#526). |
 | Casting an integer to a pointer that does not point to an object of that type | |
 
 These are **defined** by this reference, so they are not undefined:
@@ -345,6 +351,21 @@ narrowing store; the hardware shift-count masking above; and integer
 division by zero and `INT_MIN / -1`, which follow the table above for
 each target (a SIGFPE trap on the x86 family). The last two differ by
 target, so portable code must avoid them.
+
+**The default crash report.** A Linux x86 or x64 executable installs a
+handler for SIGSEGV, SIGBUS, SIGFPE and SIGILL before `main` runs
+(`lib/crash_default.w`). On one of those signals it writes the signal
+name, the program counter, the faulting address and a symbolized stack
+trace to stderr, then lets the process die of the same signal, so the
+exit status is what it was without the handler (139, 135, 136 and 132
+in a shell). `--no-crash-handler` leaves the handler out at compile
+time, `W_CRASH_TRACE=0` in the environment turns it off for one run, and
+a program that installs its own handler for a signal replaces it. The
+report describes the fault; it does not make any case above defined.
+Libraries and objects (`--shared`, `--static`, `--emit=obj`), `--no-asm`,
+`--wgrind` and `--syscall-abi=vmcall` builds and the other targets have
+no default handler; `lib/crash.w`'s `crash_handler_install()` is the
+fuller opt-in report.
 
 ## Reserved identifiers and prelude names
 
@@ -362,7 +383,7 @@ and a use in an expression.
 | Built-in call names | `print`, `println`, `syscall`, `to_json`, `from_json`, `setjmp`, `longjmp` | Usable as locals, but not as function names (`symbol redefined`). |
 | Built-in helpers | `input` `read_all` `ints` `lines` `words` `split` `join` `max` `min` `abs` `len` `any` `all` `enum_name` `mul_hi` `mul_wide` `add_carry` | Usable as any name. A user function with the same name defined **before** the call replaces the built-in. See the prelude collision below. |
 | Words with a built-in meaning in one position only | `range` `list` `map` `set` `it` and the container pseudo-method names (`push`, `pop`, `keys`, `add`, ...) | Usable as any name. |
-| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` | Usable as ordinary names. |
+| Contextual words | `elif` `else` `case` `default` `match` `import` `struct` `union` `enum` `type` `extern` `export` `c_lib` `c_import` `kernel` `generator` `thread_local` `operator` `message` `fn` `namespace` `using` `private` `module` | Usable as ordinary names. |
 | Runtime-internal prefixes | `__w_*`, `__ci_*`, and any other `__`-prefixed name | Used by the compiler's runtimes and the C importer. Do not declare them. |
 
 **Runtime-name collisions.** Every program auto-imports the container
@@ -393,6 +414,7 @@ lacks the `SYS_*` constants, `linux_syscall`, `sys_futex` and
 
 - `structures/hash_table.w` only `__`-prefixed names (63)
 - `structures/w_list.w` only `__`-prefixed names (56)
+- `lib/crash_default.w` only `__`-prefixed names (5; Linux x86/x64 executables, absent under `--no-crash-handler`)
 - `lib/memory.w` (15 names): `free`, `malloc`, `malloc_backend`, `malloc_backend_free`, `malloc_backend_realloc`, `malloc_debug_env_check`, `malloc_debug_mode`, `malloc_force_debug_mode`, `malloc_hook_free`, `malloc_hook_malloc`, `malloc_hook_realloc`, `malloc_hook_set`, `malloc_init_mode`, `malloc_mode_determined`, `realloc`
 - `lib/memory_freelist.w` (21 names): `freelist_free`, `freelist_malloc`, `freelist_realloc`, `malloc_bin_clear`, `malloc_bin_count`, `malloc_bin_map_hi`, `malloc_bin_map_lo`, `malloc_bin_push`, `malloc_bins`, `malloc_bins_init`, `malloc_grow`, `malloc_heap_end`, `malloc_heap_extend`, `malloc_heap_ptr`, `malloc_heap_total`, `malloc_low_bit`, `malloc_mmap_mode`, `malloc_next_bin`, `malloc_oom_notice`, `malloc_scan_steps`, `malloc_size_bin`
 - `lib/memory_debug.w` (24 names): `debug_alloc_report_leaks`, `debug_fatal`, `debug_free`, `debug_guard_warned`, `debug_malloc`, `debug_page_size`, `debug_pages_for`, `debug_quarantine_budget`, `debug_quarantine_bytes`, `debug_quarantine_cursor`, `debug_quarantine_reclaim_if_needed`, `debug_quarantine_reclaim_to`, `debug_realloc`, `debug_tbl_append`, `debug_tbl_capacity`, `debug_tbl_count`, `debug_tbl_ensure_capacity`, `debug_tbl_find`, `debug_tbl_freed`, `debug_tbl_mmap_failed`, `debug_tbl_ptr`, `debug_tbl_region`, `debug_tbl_region_size`, `debug_tbl_size`
@@ -436,7 +458,7 @@ records what happens today.
 | 9 | A struct store whose size is not a multiple of the word overwrites the bytes after it (`s[0] = v` for a 5-byte struct corrupts `s[1]`). | #524 |
 | 10 | `true`, `false`, `__word_size__` and `__target_isa__` can be declared as names, but every use still reads the built-in, and a function of that name crashes. | |
 | 11 | Global constant expressions are checked in 32-bit arithmetic even on 64-bit targets, but the same expressions in a function body wrap at the word width without a diagnostic. | |
-| 12 | A program that uses `println` cannot define `input`, `ints`, `read_all` or any `lib/lib.w` name, while a program without it can. | Module privacy is missing (fundamentals audit). A `namespace` block avoids the collision (`app.input`); privacy is stage 2 of [namespaces.md](projects/namespaces.md). |
+| 12 | A program that uses `println` cannot define `input`, `ints`, `read_all` or any `lib/lib.w` name, while a program without it can. | `lib/lib.w` exports every top-level name: it is compiled by the pinned seed, so it cannot opt in to `module private` yet. The program can: a root file that says `module private` (and `export int main()`) declares its own `input` or `read_all` without a collision, and so does a `namespace` block (`app.input`) ([namespaces.md](projects/namespaces.md#privacy)). |
 | 13 | Redeclaring a local in the same block is silently accepted. | |
 | 14 | `uint32` comparisons differ by target, because `uint32` is the unsigned word on x86 but a zero-extended sub-word type on x64. | Documented in [type_system_p0.md](projects/type_system_p0.md#unsigned-operations). |
 | 15 | Division by zero and `INT_MIN / -1` trap on the x86 family but return a value on arm64. | |

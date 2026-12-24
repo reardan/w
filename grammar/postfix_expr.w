@@ -150,9 +150,15 @@ void buffer_push_range_descriptor(int base_type, int start_was_omitted):
 	drop_slots(3)
 
 
-# Warn when a call argument's type conflicts with the callee's declared
-# parameter type. callee is the callee's symbol table offset (< 0 when the
-# callee is unknown, e.g. calls through pointers); arg_index is 0-based.
+# Reject a call argument whose type conflicts with the callee's declared
+# parameter type (W0004). A warning until rust_gap_plan W0.6, except for
+# an integer passed as a pointer (#532): a pointer passed as an integer,
+# or as a pointer to something else, is the same mistake and compiled.
+# An intended conversion is spelled cast(). callee is the callee's symbol
+# table offset (< 0 when the callee is unknown, e.g. calls through
+# pointers); arg_index is 0-based.
+# A checked session's transcript is exempt (repl_transcript_active): its
+# read-only views are checked by the ownership checker instead.
 void check_call_argument(int callee, int signature_type, char* callee_name, int arg_index, int arg_type):
 	int param_type = -1
 	if (signature_type >= 0): param_type = type_function_param_type(signature_type, arg_index)
@@ -166,17 +172,15 @@ void check_call_argument(int callee, int signature_type, char* callee_name, int 
 	if (callee >= 0):
 		if (sym_is_kernel(callee) && (type_is_gpu_pointer(param_type) == 0)):
 			arg_type = type_gpu_pointer_host_twin(arg_type)
-	if (types_compatible_with_expression(param_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(param_type, arg_type) == 0)):
 		sym_note_related(callee, c"function '", callee_name, c"' is declared here")
 		gpu_domain_check_argument(callee_name, arg_index, param_type, arg_type)
-		if (integer_pointer_conversion(param_type, arg_type) == 0): diag_part(c"warning: ")
 		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", param_type, arg_type)
-		if (integer_pointer_conversion(param_type, arg_type)): type_error(c"'")
-		else: warning(c"'")
+		type_error(c"'")
 
 
 void init_array_field_descriptors(int type);
@@ -265,16 +269,48 @@ void parse_fixed_call_argument(int s, int callee_sym, int signature_type, char* 
 void parse_variadic_element_argument(char* callee_name, int element_type, int arg_index):
 	int arg_type = expression()
 	arg_type = promote(arg_type)
-	if (types_compatible_with_expression(element_type, arg_type) == 0):
+	if ((repl_transcript_active == 0) && (types_compatible_with_expression(element_type, arg_type) == 0)):
 		gpu_domain_check_argument(callee_name, arg_index, element_type, arg_type)
-		diag_part(c"warning: function '")
+		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' argument ")
 		diag_part(itoa(arg_index + 1))
 		diag_expected_got(c" type mismatch: expected '", element_type, arg_type)
-		warning(c"'")
+		type_error(c"'")
 	coerce_call_argument(element_type, arg_type)
 	push_slot()
+
+
+# Where the ')' that closed the argument list being finished sits. The
+# arity checks run after that token is consumed, when the current token
+# already belongs to whatever follows the call (often the next
+# statement), so parse_call_suffix and its siblings note the position
+# just before they consume it and call_arity_error reports there. A call
+# with no argument list in the source (an operator overload) notes
+# nothing and reports at the current token.
+int call_close_noted
+int call_close_line_number
+int call_close_diag_line
+int call_close_diag_column
+
+
+void call_close_note():
+	call_close_noted = 1
+	call_close_line_number = line_number
+	call_close_diag_line = diag_token_line
+	call_close_diag_column = diag_token_column
+
+
+# Report an arity mismatch whose leading parts are already in the
+# diagnostic buffer; fatal selects error() over type_error().
+void call_arity_error(char* last_part, int fatal):
+	int noted = call_close_noted
+	call_close_noted = 0
+	if (noted == 0):
+		if (fatal): error(last_part)
+		else: type_error(last_part)
+	else if (fatal): error_at(last_part, call_close_line_number, call_close_diag_line, call_close_diag_column, c")")
+	else: type_error_at(last_part, call_close_line_number, call_close_diag_line, call_close_diag_column, c")")
 
 
 # Finish a call whose callee and arguments are already pushed: the arity
@@ -292,14 +328,13 @@ int finish_call(int callee_type, int s, int expected_args, int callee_sym, char*
 			# it outright instead of warning.
 			int callee_is_stub = 0
 			if (callee_sym >= 0): callee_is_stub = sym_is_asm_stub(callee_sym)
-			if (callee_is_stub): diag_part(c"function '")
-			else: diag_part(c"function '")
+			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects ")
 			diag_part(itoa(expected_args))
 			diag_part(c" arguments, got ")
-			if (callee_is_stub): error(itoa(passed_args))
-			else: type_error(itoa(passed_args))
+			call_arity_error(itoa(passed_args), callee_is_stub)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	# A known W callee (the call record for this base, unit A4) is one
@@ -374,6 +409,7 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 	int fixed_words_end = -1
 	if (w_variadic_fixed >= 0):
 		variadic_element_type = type_get_element_type(type_unqualified(sym_param_type(callee_sym, w_variadic_fixed)))
+	call_close_note()
 	if (accept(c")") == 0):
 		int more_args = 1
 		while (more_args):
@@ -385,6 +421,7 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 			passed_args = passed_args + 1
 			more_args = accept(c",")
 
+		call_close_note()
 		expect(c")")
 
 	if (w_variadic_fixed >= 0):
@@ -392,7 +429,9 @@ int parse_call_suffix(int callee_type, int s, int expected_args, int callee_sym,
 			diag_part(c"function '")
 			diag_part(callee_name)
 			diag_part(c"' expects at least ")
-			type_error3(itoa(w_variadic_fixed), c" arguments, got ", itoa(passed_args - variadic_values))
+			diag_part(itoa(w_variadic_fixed))
+			diag_part(c" arguments, got ")
+			call_arity_error(itoa(passed_args - variadic_values), 0)
 		finish_w_variadic_arguments(s, fixed_words_end, variadic_values)
 
 	# Missing trailing arguments whose parameters all carry defaults are
@@ -469,6 +508,7 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 	int* outer_record_types = c_variadic_record_types
 	c_variadic_record_types = cast(int*, malloc(extern_max_params * __word_size__))
 	int passed_args = 0
+	call_close_note()
 	if (accept(c")") == 0):
 		arg_classes[passed_args] = parse_variadic_call_argument(callee_sym, callee_name, passed_args, fixed_args)
 		passed_args = passed_args + 1
@@ -476,13 +516,17 @@ int parse_variadic_call_suffix(int s, int callee_sym, char* callee_name, int dec
 			if (passed_args >= extern_max_params): error(c"too many arguments in variadic call")
 			arg_classes[passed_args] = parse_variadic_call_argument(callee_sym, callee_name, passed_args, fixed_args)
 			passed_args = passed_args + 1
+		call_close_note()
 		expect(c")")
 
 	if (passed_args < fixed_args):
 		diag_part(c"function '")
 		diag_part(callee_name)
 		diag_part(c"' expects at least ")
-		type_error3(itoa(fixed_args), c" arguments, got ", itoa(passed_args))
+		diag_part(itoa(fixed_args))
+		diag_part(c" arguments, got ")
+		call_arity_error(itoa(passed_args), 0)
+	call_close_noted = 0
 	if (callee_name != 0): free(callee_name)
 
 	c_variadic_call_emit(callee_sym, passed_args, arg_classes, declared_return)
@@ -865,7 +909,11 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 							free(method_symbol)
 							method_symbol = strclone(member_name)
 						int callee = sym_lookup(method_symbol)
+						# a private method of a namespaced type, called from
+						# outside the namespace (compiler/namespace.w)
+						if (callee >= 0): ns_private_check(method_symbol)
 						if (callee < 0):
+							ns_module_private_error(method_symbol)
 							diag_part(c"struct method '")
 							diag_part(type_get_name(type))
 							diag_part(c".")

@@ -360,6 +360,75 @@ existing capacity. Reset retains capacity; release frees payload storage and
 zeros all storage metadata. Final destruction releases the payload and
 metadata. General typed allocations and attached budgets are not admitted.
 
+## Audited process entry
+
+`lib.safe_args` is a pinned runtime source that defines `main` for checked
+command-line programs. It is the one audited source that calls into the
+program instead of being called by it: `main` builds an owned
+`WOwnedBuffer[WByteString]`, lends it to the program's `safe_main`, and
+releases it when the call returns.
+
+Raw reads. `main` receives `argc` and the address of the argument vector
+from the startup code (`_main` in `lib/lib.w`, reached from each target's
+startup shim). This is the contract every unchecked `main(int argc, char**
+argv)` relies on: `argc` vector entries, each the address of a
+NUL-terminated string. The module reads at most `argc` entries, stops at a
+null entry, and reads each string up to its terminator. It reads nothing
+else through a raw pointer and stores no raw pointer.
+
+Construction. The copies are built with the public operations a checked
+program would use (`owned_buffer_new`, `byte_string_new`, `byte_string_push`,
+`owned_buffer_push`), so the storage invariants are those of "Audited
+concrete storage" above. The vector and its strings are not referenced after
+the copy.
+
+Lending. The buffer is a local owner in `main`'s frame. `safe_main` receives
+a shared borrow with no result relationship, so the ordinary call rules stop
+it from keeping the borrow past the call, mutating the buffer or moving out
+of it. `main` does not use the buffer during the call and destroys it
+afterwards through the compiler-generated destructor.
+
+The callee's contract. `main` is compiled against the declaration `int
+safe_main(ref WArgs* args)` in the audited source, and the definition is in
+the program. If the definition could carry another contract, caller and
+callee would disagree about ownership: a definition taking `own WArgs*`
+destroys the buffer that `main` destroys again (a crash in the experiment
+that motivated the rule), and a definition taking another type reads the
+buffer's words as that type. `safe_check_finish` therefore compares every
+function declared in a trusted source and defined outside the trusted
+sources using `safe_contract_matches`, the comparison already applied to a
+program's own forward declarations, and rejects a difference with `safe:
+definition disagrees with its audited declaration`. The comparison runs
+under `--safe` and whenever either signature contains a checked type, so an
+unchecked build cannot define a mismatching `safe_main` either. It does not
+depend on where the import stands: a declaration retained after the
+definition has its own binding with the declared parameter types, and
+`safe_args_test` covers that order.
+
+No entry from checked code. `main` in `lib.safe_args` is not in the
+checked-call allowlist, so a checked call to it is a runtime call without an
+audited contract. A second `main` is a redefinition.
+
+`main` itself. The startup code calls `main(argc, argv)` with two integers.
+Its declaration in `lib/lib.w` is not always retained beside the program's
+definition (when `lib/lib.w` is only auto-imported there is no separate
+declaration binding), so the comparison above cannot be relied on for
+`main`. A direct rule covers it: a `main` defined outside the trusted
+sources has no checked type in its parameters or result (`safe: main cannot
+take or return checked pointers`). Before this rule `int main(own
+WByteString* text)` compiled under `--safe` without `unsafe:` and released
+whatever address the startup code passed. Integer parameters stay accepted:
+they receive `argc` and the vector's address, which checked code cannot
+dereference.
+
+Trust. The module is pinned by SHA-256 in `compiler/safe_runtime.w` like the
+rest of the audited runtime; a changed or shadowed `lib/safe_args.w` fails
+with `safe: runtime implementation differs from its audited contract`. It
+adds no entry to the checked-call allowlist.
+
+Limits. Arguments are copied once at startup, so a program pays one
+allocation per argument plus the buffer. The environment is not exposed.
+
 ## Control flow and deferred cleanup
 
 Range loops model their bounds, induction binding and backedge. Scalar

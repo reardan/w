@@ -1885,3 +1885,254 @@ contribution rules ask for; `check --json` per target (whitespace and lint
 warnings) is the nearest substitute. Direction: qualify the parser
 generation and `wfmt` for `tests_darwin`, or let `wfmt` fall back to the
 compiler's own whitespace check when its parser is absent.
+
+## `wfmt` rejects `if (a) || (b):`, which the compiler accepts (2026-12-22)
+
+`if (a < b) || (a >= b): r = 3` compiles under both front ends, but
+`bin/wfmt --check` (and so `parser_generator_w_test`, which parses every
+tracked file with the same `w.pg` grammar) answers `syntax error`, and
+names the line *after* the statement, so the first look goes to an
+innocent line. A fixture written against the compiler alone only fails
+at the formatting gate. Workaround: wrap the whole condition,
+`if ((a < b) || (a >= b)):`. Direction: let `w.pg`'s paren-free
+condition start with a parenthesised operand, and report the error at
+the line where the statement starts.
+
+## One timeout ends a `./wbuild tests` run (2026-12-22, #940)
+
+`./wbuild tests` stops at the first failed target unless `--keep-going` is
+passed. On a machine shared with other builds (load average above 20),
+`html_fragment_upstream_test` failed on its own 20 s Python subprocess
+timeout after 95 minutes, and the run ended with "1223 of 2057 targets
+not attempted". Nothing in the summary says that the remaining targets
+would have run with `--keep-going`, or that a rerun reuses the cached
+passes. Direction: name the flag in the "stopped early" line, and make
+`tests` (the pre-merge umbrella, where the full list of failures is the
+point) keep going by default.
+
+## `wtest changed` selects residue rules only for hot compiler files (2026-12-22, #940)
+
+For a diff of `compiler/symbol_table.w`, `compiler/type_table.w` and
+`compiler/ivopt.w`, `bin/wtest changed` printed the residue targets
+(`verify`, `parser_generator_w_test`, ...) and no unit target that
+exercises those tables, so the focused set had to be picked by hand from
+names. Its first run after a build also took more than ten minutes on a
+loaded machine while it filled `bin/.wtest_deps_cache`. Direction: let
+files under `compiler/` select the targets whose roots import them
+directly (`type_table_test`, `symbols_test`, `ivopt_test`).
+
+## One slow step discards most of a `./wbuild tests` run (2026-12-22)
+
+`./wbuild tests` stops at the first failed target, and on a busy machine
+that failure is usually a wall-clock limit, not a regression: one run
+ended after 835 of 2058 targets because `html_fragment_upstream_test`'s
+10-second subprocess limit expired under load ("1223 of 2058 targets not
+attempted"), and `wgrind_compiler_test` (30 s per ptrace-stepped case)
+and `wtest_map_test` (900 s) time out the same way. The cache key chains
+through `wv2`'s sources, so fixing anything in the compiler tree before
+the rerun also discards the 835 results. `--keep-going` exists
+(`./wbuild --keep-going tests`) but AGENTS.md's "run the full suite" step
+does not name it. Direction: say `--keep-going` there, and print a
+closing line that separates timed-out steps from failed assertions so a
+loaded run can be read at a glance.
+
+## `w check` of an auto-imported runtime file says only "already compiled" (2026-12-22)
+
+`bin/wv2 check --json lib/crash_default.w` (a file the compiler
+auto-imports into every x86/x64 Linux program) prints "skipping
+'lib/crash_default.w' (already compiled)" and exits 0 with no
+diagnostics of its own; the same holds for `structures/w_list.w`. The
+file was checked as part of the implicit closure, so the answer is
+right, but the message reads as if nothing was checked. Direction: for a
+root that the auto-import closure already compiled, say "checked as part
+of the auto-imported runtime" instead.
+
+## Safe-mode adoption friction (2026-12-22, #933)
+
+Met while porting `lib/framing.w` and `structures/json.w`
+(`docs/projects/safe_mode_adoption.md`):
+
+- **`check --safe` on a library reports a missing `main` in the wrong
+  place.** `bin/wv2 check --safe lib/framing_checked.w` fails with
+  `safe: main requires a checked implementation` at `lib/lib.w:1:1`, and
+  the excerpt under it is line 1 of `lib/framing_checked.w`.
+  `structures/json_checked.w` checks clean the same way: the error only
+  appears when the closure imports `lib/lib.w` explicitly. Direction:
+  let `check --safe` accept a root with no `main` (it is a check, not a
+  link), and print the excerpt from the file the location names.
+- **`wtest changed` keeps a root's failed import listing after the tree
+  is fixed.** `bin/wv2 deps` failed for `lib/framing_test.w` and
+  `lib/json_rpc_test.w` while `lib/framing.w` was mid-edit; the failure
+  went into `bin/.wtest_deps_cache`, and after the edit was finished
+  `framing_test`, `framing_64_test`, `json_rpc_test` and
+  `json_rpc_64_test` were still missing from the selection, with only
+  the generic "deps failed for N roots" warning. Removing the failed
+  entries from the cache brought them back. Direction: do not cache a
+  failed listing, or retry it when any changed file is named on stdin.
+- **`--available` does not see a runner behind `env`.** A step written
+  `env W_DEBUG_ALLOC=1 bin/wrun arm64 bin/x` (the shape of the checked
+  arm64 runtime tests) keeps its target in the `--available` selection
+  on a host without `qemu-aarch64-static`, and the run then fails with
+  `wrun: qemu-aarch64-static: command not found`. Direction: skip
+  leading `env NAME=value` words before matching the runner shape.
+
+## A diagnostic fixture that `w.pg` cannot parse fails only at the formatting gate (2026-12-23, #935)
+
+`tests/namespace_private_toplevel_error_fixture.w` (a top-level
+`private int helper(int x):`, which the compiler rejects by design)
+passed `bin/wfixture` and then failed `bin/wfmt --check` with
+`<file>:5: syntax error`: every tracked `.w` file has to parse under
+`tests/parser_generator/w.pg`, error fixtures included, and nothing in
+the fixture workflow or in the message says so. The fix was to move the
+input to `tests/diagnostic_inputs/*.w.txt` and add `cp` + compile steps
+to `namespace_diagnostic_test`, which is the existing convention but is
+only discoverable by reading `tests/diagnostics_suite.w`. Direction:
+have `wfmt`'s message name the rule (`does not parse under w.pg; an
+intentionally unparseable fixture belongs in tests/diagnostic_inputs/`),
+or give `wfixture` a directive (`# wfixture: unparseable`) that the
+formatter and `parser_generator_w_test` honour, so such a fixture can
+stay a single self-describing file.
+
+## `w symbols` lists a struct twice, and private names need a filter (2026-12-23, #935)
+
+`w symbols` prints a struct once as `object` (its symbol-table entry)
+and once as `struct` (its type-table entry). With `module private`
+every private name now carries `"private_to"`, but a caller that wants
+"the interface of this module" still has to filter the listing itself
+and drop the duplicate records. Direction: a `--exported` flag (names
+an importer can use, one record each) so an agent can read a module's
+interface without reading its source.
+
+## A by-value method receiver reports the wrong argument type (2026-12-23, #936)
+
+`int point_sum(point p)` called as `p.sum()` fails, correctly (method
+sugar passes the receiver's address), but the message is `function
+'point_sum' argument 1 type mismatch: expected 'point', got 'point'`,
+and in a program that also declares a sum type it read `got
+'shape$square'`. The offered type is a pointer to `point`; the
+diagnostic prints the wrong type name, so `w check --json` consumers
+cannot tell what to change. Same output on `8a2564e`. Direction: print
+the argument's full type (`point*`) and add `help: a method takes its
+receiver by pointer ('point* p')`. Found while probing for
+[bounded_generics.md](bounded_generics.md) (P7), which also records
+that `string + string`, `char* + char*` and `list < list` compile
+without a diagnostic and that printing the `string` sum crashes (P20).
+- **`check` reports a generic over a record as ill-typed.** Met while
+  porting `libs/extras/compress/inflate.w` (#933, A4a). `bin/wv2 check`
+  instantiates every generic nothing uses with `int` for each type
+  parameter, so `void f[S](S s): s.length = 0` in a file checked on its
+  own reports `member 'length' on non-struct type 'int'` (W0019). One
+  cause is fixed: a
+  generic called only from another generic's body used to count as
+  unused, because the probe ran before the bodies of the instantiated
+  generics were compiled (`compiler/compiler.w`,
+  `tests/check_generic_nested_fixture.w`). Still open: `check` of a
+  library of such generics on its own
+  (`bin/wv2 check libs/extras/compress/inflate_scan.w`), and of any
+  program that imports one and does not call all of them. Direction:
+  skip the probe for a definition whose body reads a member of a value
+  of a bare type parameter (the way a borrowed bare parameter is
+  skipped already, `generic_check_needs_record`), or report the probe's
+  failure as a note that names the probe.
+
+## Build-runner friction met during the dead-function work (2026-12-23, #939)
+
+- **`./wbuild --help` is an unknown target.** `wexec: error: unknown
+  target --help` is all it prints; the flags (`--keep-going`,
+  `--no-cache`, `--list`, `--explain-cache`) are only in the comments of
+  `wbuild` and `tools/wexec.w`. Direction: `--help`/`-h` prints them.
+- **A `# wbuild: step=` can only require output, not forbid it.** A step
+  takes `expect_stdout=`/`expect_stderr=`, but there is no
+  `reject_stdout=`, so "this symbol is not in the image" cannot be
+  asserted on `bin/wv2 inspect --symbols` output. `dead_function_test`
+  reads its own symbol table at run time instead. Direction: give steps
+  the `reject_*` fields `bin/wfixture` already has.
+- **`# wbuild:` lines move the line numbers a test asserts.** Adding a
+  step to a test that checks `stack_trace_line` exactly shifted every
+  expectation. `dead_function_test` keeps the expected line in a `const`
+  beside the function. Direction: nothing to change in the tools; worth
+  a sentence where the directives are documented.
+- **A single-architecture test cannot carry extra steps.** `# wbuild:
+  arch_only=x64` together with `step=` fails manifest generation
+  (`'step=' needs a generated default-arch target`), and the failure
+  only shows when a generated target is asked for: `./wbuild build
+  verify verify_x64` printed the error, fell back to
+  `build.base.json`'s targets and still ended `wexec: OK`.
+  `dead_function_align_test` dropped its `--no-dce` and `--no-pie`
+  variants for that reason. Direction: let `step=` attach to the one
+  target an `arch_only=` source yields, and make a failed generation
+  fail the run even when every requested target is a base target.
+- **`wtest changed` output cannot be handed to `./wbuild` as it is.**
+  For a compiler-tree diff it printed 157 names: the umbrellas, but also
+  host-only umbrellas (`tests_android`, on which `wexec` refuses the
+  whole run before starting anything) and hand-run targets that
+  `build.base.json` lists under `no_umbrella` because they rewrite the
+  checkout (`update_win`, `mermaid_corpus_update`, `grammars_refresh`).
+  The run that worked was the umbrellas this host can execute, picked by
+  hand. Direction: `wtest changed` leaves out `no_umbrella` targets and
+  the umbrellas the current host cannot run (or prints them on stderr
+  as skipped), so that `./wbuild test_changed` and a copy-paste agree.
+- **Running `tests` rewrites a tracked file.**
+  `tools/__pycache__/javascript_compatibility.cpython-313.pyc` shows as
+  modified after every full run and has to be restored before a commit.
+  Direction: untrack it and ignore `__pycache__/`.
+
+## Infrastructure-unit friction (2026-12-23, #932)
+
+## Infrastructure-unit friction (2026-12-23, #932 #934)
+
+## Infrastructure-unit friction (2026-12-23, #932 #934 #938)
+
+Met while adding `--debug-alloc`, `bin/wsafefuzz` and `bin/wllvm_oracle`:
+
+- **An interrupted wexec run loses its import closures.**
+  `bin/.wexec_deps_cache` is written when a run ends. A
+  `./wbuild tests` that is killed after computing 2,000 closures writes
+  none of them, and the next run starts with the same several minutes
+  of `bin/wv2 deps` calls before its first target. `--debug-alloc` now
+  saves the cache as soon as its pass has asked for the closures; an
+  ordinary run still does not. Direction: save the cache every few
+  hundred new records, as `bin/wtest` does for its own.
+- **wexec says nothing while it computes import closures.** With an
+  empty `bin/.wexec_deps_cache`, `./wbuild --debug-alloc-only tests`
+  ran `bin/wv2 deps` for eleven minutes on a shared four-core machine
+  before its first line of output; a log that is only tailed looks
+  hung. `bin/wtest` prints progress to stderr for the same work.
+  Direction: one stderr line per few hundred closures.
+- **A `step=` directive is refused on an `arch_only=x64` source.**
+  `libs/standard/orm/migrate/orm_migrate_state_test.w` could not get a
+  second run with `env="W_DEBUG_ALLOC=1"`: wbuildgen answers "'step='
+  needs a generated default-arch target", and after that error wexec
+  silently falls back to `build.base.json`'s targets only, so
+  `./wbuild --list` shrinks from 2,386 targets to 66 with one line of
+  explanation. Direction: allow `step=` on a single-arch target (its
+  binary name is not ambiguous), and make the fallback fail the run.
+- **`args_get` returns 0 until `args_init` is called.** A tool whose
+  `main()` takes no parameters and calls `args_get(1)` gets a null
+  pointer and crashes in `strcmp`; `lib/args.w` says so in its header
+  but the compiler cannot. Direction: have `args_count` and `args_get`
+  trap with "args_init was not called".
+
+Met while shrinking hello world (dead_functions.md, units C3b to C3e):
+
+- **`wcoverage suite` with a target name that does not exist measures
+  nothing and blames the tests.** `bin/wcoverage suite --out <dir>
+  dead_data_test enum_test` (no `enum_test` target) built the
+  instrumented compilers for a minute and a half, ran no target (every
+  line of `targets.jsonl` says `not_started`), wrote reports from the
+  API harnesses alone and ended with "INCOMPLETE: test failures";
+  `wcoverage changed` then reported 1% of the changed lines reached.
+  wexec's own "unknown target" line is in the log but nothing repeats
+  it at the end. Direction: check the target names against the
+  manifest before the prepare phase and fail with the name.
+- **Nothing lists the files that enumerate the runtime's import
+  closure.** A new file imported by `lib/stack_trace.w` or
+  `lib/page_size.w` has to be added to `compiler/safe_runtime.w` (a
+  sha256 per `--safe` target), `tools/wfmt_exclude.txt`,
+  `tools/script_modules.txt` and the expected output in
+  `tests/deps_fixture.w.wbuild`. The first two fail at the next
+  `--safe` compile; the last two only in `script_root_test` and
+  `deps_test`, and `wtest changed` answers with the whole `tests`
+  umbrella for any runtime file, so they surface at the end of a full
+  run. Direction: one comment in `lib/lib.w`'s header naming the four
+  places.

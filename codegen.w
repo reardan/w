@@ -1,4 +1,5 @@
 import code_generator.code_emitter
+import code_generator.reloc
 import code_generator.wgrind
 import code_generator.ptx
 import code_generator.wasm

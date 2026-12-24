@@ -42,7 +42,12 @@ byte-identical). What works today:
   it byte-for-byte against the recompiled image (`code[0..codepos)`, the
   exact bytes the ELF backend would write to disk); any short read, open
   failure, or byte mismatch prints a clear diagnostic and falls back to raw
-  mode instead of trusting stale tables. Enables `l`/`where`, `list` (a
+  mode instead of trusting stale tables. A binary built with a flag that
+  changes its image must be recompiled with it: give wdbg `--inline` or
+  `--no-inline` as the build had them, `--no-dce` for a binary built
+  with it (the recompile otherwise drops unreached functions, as the
+  default build does), and `--no-crash-handler` for a
+  binary built without the default crash report. Enables `l`/`where`, `list` (a
   multi-line source window around the stopped line or an explicit line
   number), `bt` (a frame list built from the call-site-decode heuristic,
   not just the current ip), `f`/`frame [n]`/`up`/`down` (frame selection),
@@ -218,8 +223,13 @@ same capability. Phase 2 has since built that seam for both halves:
   trap; a neighbour sharing the window can also trap, in which case the
   report (which reads the watched address itself) shows an unchanged
   value rather than a wrong one.
-- **Dynamic/PIE symbolization**: out of scope (see "Scope" below); raw
-  mode works regardless.
+- **PIE symbolization**: done for x64 targets (the x64 default since
+  rust_gap_plan W0.7). wdbg reads the target's `e_type` from
+  `/proc/<pid>/exe`, recompiles with `--pie` or `--no-pie` to match and
+  calibrates the load base from `AT_PHDR`
+  ([pie_aslr.md](pie_aslr.md)); no flag is needed. Dynamically linked
+  targets are still out of scope (see "Scope" below); raw mode works
+  regardless.
 
 ## Motivation
 
@@ -268,7 +278,10 @@ everywhere. W's Linux binaries are statically linked `ET_EXEC` ELFs
 loaded at a fixed base (`base_code_offset = 0x08048000` in
 `code_generator/elf_32.w`; the x64 equivalent likewise) with no ASLR, so
 attach mode simply sets `code_offset` to the ELF base and the entire
-line/symbol layer works unchanged.
+line/symbol layer works unchanged. (That was true when this was
+written. x64 executables are now position-independent by default; attach
+handles them by calibrating `code_offset` from the target's `AT_PHDR`,
+see [pie_aslr.md](pie_aslr.md).)
 
 ## Symbols without the in-process compile
 

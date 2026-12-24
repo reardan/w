@@ -1,0 +1,48 @@
+# Targets that './wbuild --debug-alloc' leaves on the ordinary allocator.
+#
+# One target name pattern per line ('*' matches any run of characters),
+# then white space, then the reason. The reason is required: a test is
+# listed here only when it cannot run under the guard-page allocator
+# (lib/memory_debug.w) for a cause that is not a bug. A test that fails
+# under it because of a real memory error is fixed, not listed.
+# tools/wexec_debug_alloc.w reads this file; docs/testing.md, "The suite
+# under the debug allocator", describes the run.
+
+# The compiler compiling itself. It keeps every allocation until it
+# exits, and each live block is its own mapping under the debug
+# allocator, so a self-compile needs millions of mappings and many
+# gigabytes. Programs it builds are still run under the allocator.
+build                            self-compile: bin/wv3 and bin/wv4 are compiler stages
+build_x64                        self-compile: the bin/wv2_64 chain is compiler stages
+build_pgo                        self-compile: the profile-guided chain is compiler stages
+verify_profile_generate          self-compile: bin/prof_wv3 is an instrumented compiler stage
+ast_expression_verify            self-compile: bin/ast_wv3 is a compiler stage
+ast_opt_verify                   self-compile: bin/ast_opt_wv3 is a compiler stage
+ast_required_expression_verify   self-compile: bin/ast_required_wv3 is a compiler stage
+elf_pie_test                     self-compile: bin/elf_pie_wv2 is a compiler stage
+wfmt_test                        self-compile: bin/wfmt_tree_check compiles w.w in its own process
+
+# Tests of the free-list allocator itself: they assert that a freed
+# block is handed out again, or measure how the heap grows. The debug
+# allocator never reuses a block (that is how it catches a use after
+# free) and maps every allocation separately.
+lib_test                         test_malloc_free_reuse asserts that free-list blocks are reused
+lib_64_test                      test_malloc_free_reuse asserts that free-list blocks are reused
+arena_test                       test_arena_repeated_overload_keeps_memory_stable asserts block reuse
+arena_64_test                    test_arena_repeated_overload_keeps_memory_stable asserts block reuse
+ndarray_test                     test_array_free_int_slice_reuse asserts block reuse
+ndarray_64_test                  test_array_free_int_slice_reuse asserts block reuse
+container_free_test              test_steady_state_reuse asserts that freed container storage is reused
+container_free_64_test           test_steady_state_reuse asserts that freed container storage is reused
+malloc_mmap_growth_test          measures the free list's own mmap growth
+malloc_mmap_growth_64_test       measures the free list's own mmap growth
+generator_return_free_test       bounds address-space growth; each debug allocation is its own mapping
+generator_return_free_64_test    bounds address-space growth; each debug allocation is its own mapping
+x64_ndarray64_test               test_free_and_realloc asserts that a freed buffer's block is reused
+thread_test                      test_join_reclaims_stacks asserts that joined stacks come back at a handful of addresses; on x86 the never-reused debug mappings take the freed ranges
+
+# Tests of the allocator's own error reports. The debug allocator
+# catches the same errors, in its own words or as a fault on the freed
+# block, so the asserted text is not what the program prints.
+alloc_safety_test                its double_free and bad_free runs assert the free-list allocator's messages
+array_free_double_free_trap_test asserts array_free's message; the freed block faults before array_free can print it

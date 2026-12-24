@@ -85,7 +85,8 @@ one (debugger/attach.w). Passing the program's source as well lets attach
 mode symbolize addresses; without it, attach runs in raw-address mode.
 The recompile that builds the tables must match the binary: a binary
 built with --inline needs `wdbg --inline --attach <pid> file.w`, one
-built with --no-inline `wdbg --no-inline --attach <pid> file.w` (and a
+built with --no-inline `wdbg --no-inline --attach <pid> file.w`, one
+built with --no-dce `wdbg --no-dce --attach <pid> file.w` (and a
 breakpoint on a small callee of an inlining binary -- tiny leaves are
 inlined by default -- is reached only through the out-of-line body,
 since its calls were emitted in place).
@@ -1232,8 +1233,21 @@ void wdbg_fatal_entry(int sig):
 # word_size = __word_size__ a few lines down in wdbg_main), attach mode
 # symbolizes 64-bit targets by running as bin/wdbg64, not by asking bin/wdbg
 # to cross-symbolize a 64-bit process.
-void wdbg_attach_compile(char* target):
+#
+# An x64 binary is position-independent by default and fixed-address
+# under --no-pie; the recompile must agree or its image, and so the
+# calibration, would not match. The target's own ELF header says which
+# (e_type: 3 = ET_DYN, 2 = ET_EXEC), so no flag is needed; --pie is still
+# accepted for a target whose /proc/<pid>/exe cannot be read.
+void wdbg_attach_compile(char* target, int pid):
 	int n = 5
+	char* pie_arg = cast(char*, 0)
+	if (args_has_bool_flag(c"pie")): pie_arg = c"--pie"
+	char* exe_header = cast(char*, malloc(18))
+	if (at_read_exe_image(pid, exe_header, 18)):
+		if ((exe_header[16] == 3) && (__word_size__ == 8)): pie_arg = c"--pie"
+		else if (exe_header[16] == 2): pie_arg = c"--no-pie"
+	free(exe_header)
 	# The AST front end is link_impl's default; only a streaming, retaining
 	# or required session needs flags (two for --streaming --ast-expressions).
 	if (ast_expressions_mode < 2): n = n + 1
@@ -1244,7 +1258,15 @@ void wdbg_attach_compile(char* target):
 	if (with_inline): n = n + 1
 	int without_inline = args_has_flag(c"no-inline")
 	if (without_inline): n = n + 1
-	if (args_has_bool_flag(c"pie")): n = n + 1
+	# and one built with --no-dce still holds the functions nothing
+	# reaches, at the addresses they were emitted at
+	int without_dce = args_has_flag(c"no-dce")
+	if (without_dce): n = n + 1
+	# Likewise a binary built with --no-crash-handler: its image has no
+	# default crash report (lib/crash_default.w) and no entry thunk.
+	int without_crash_handler = args_has_bool_flag(c"no-crash-handler")
+	if (without_crash_handler): n = n + 1
+	if (pie_arg != 0): n = n + 1
 	int argv = cast(int, malloc(n * __word_size__))
 	int idx = 0
 	save_word(cast(char*, argv + idx * __word_size__), cast(int, c"wdbg"))
@@ -1279,8 +1301,14 @@ void wdbg_attach_compile(char* target):
 	if (without_inline):
 		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-inline"))
 		idx = idx + 1
-	if (args_has_bool_flag(c"pie")):
-		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--pie"))
+	if (without_dce):
+		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-dce"))
+		idx = idx + 1
+	if (without_crash_handler):
+		save_word(cast(char*, argv + idx * __word_size__), cast(int, c"--no-crash-handler"))
+		idx = idx + 1
+	if (pie_arg != 0):
+		save_word(cast(char*, argv + idx * __word_size__), cast(int, pie_arg))
 		idx = idx + 1
 	save_word(cast(char*, argv + idx * __word_size__), cast(int, target))
 	idx = idx + 1
@@ -1322,13 +1350,13 @@ int wdbg_main(int argc, int argv):
 			println2(c"wdbg: --attach needs a process id")
 			exit(1)
 		if (target != 0):
-			wdbg_attach_compile(target)
+			wdbg_attach_compile(target, attach_pid)
 			exit(wdbg_attach_run(attach_pid, 1))
 		exit(wdbg_attach_run(attach_pid, 0))
 
 	if (target == 0):
 		println2(c"usage: wdbg <file.w> [--break_start] [--break_end] [--streaming] [--ast-emit-retained]")
-		println2(c"   or: wdbg [--inline|--no-inline] --attach <pid> [file.w]")
+		println2(c"   or: wdbg [--inline|--no-inline] [--no-dce] [--no-crash-handler] --attach <pid> [file.w]")
 		exit(1)
 
 	# The in-process model (repl/core.w's repl_inprocess_setup): the
