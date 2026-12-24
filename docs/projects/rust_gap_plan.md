@@ -28,26 +28,26 @@ audit unless a line says otherwise.
 | A1 pilot | Partly | `lib/framing.w` and the JSON scanners compile under `--safe` with checked readers. The JSON value tree is not ported. |
 | A2 adoption record | Done | `docs/projects/safe_mode_adoption.md` holds the friction entries and the cost of each port. |
 | A3 checked entry point | Done | `lib/safe_args.w`: `int safe_main(ref WArgs* args)`. |
-| A4 parsers | 4 of 7 | inflate, png, jpeg and bzip2 compile under `--safe`, each with a differential test against the unchecked decoder. http_server, http_client and xz remain. |
+| A4 parsers | Done | inflate, png, jpeg, bzip2, xz, and the request and response reading of http_server and http_client compile under `--safe`, each with a checked reader and a differential test against the unchecked parser (197,090 inputs for HTTP responses, 166,707 for requests). The checked build costs 1.1 to 1.5 times the instructions on headers and small messages, and 2 to 9 times on megabyte bodies, where it copies byte by byte. |
 | A5 soundness fuzzing | Done here | `bin/wsafefuzz`: 14,723 accepted programs run three ways, no finding; with one checker rule turned off it finds the hole. The nightly job is a patch to apply by hand. |
-| A6 checked share | Done | `bin/wsafe_share`: 55 files and 7,191 lines compile under `--safe`, 18 of the files libraries and tools with no `unsafe:` block. |
+| A6 checked share | Done | `bin/wsafe_share`: 74 files and 13,767 lines compile under `--safe`, 26 of the files libraries and tools (5,029 lines) with no `unsafe:` block. |
 | A7 second reader | Open | Waits on the maintainer's decision. |
 | B2 privacy | Done | `private` namespace members, and `module private` files with `export`. |
-| B3 bounds | Design | `docs/projects/bounded_generics.md`; two questions in it are for the maintainer. Not implemented. |
+| B3 bounds | Mostly | `interface ordered[T]:` declarations, bounds `[T: ordered + equatable]`, the check at each instantiation, and the check of a fully bounded function's body at its definition (on by default where unreached functions are dropped, and under `w check`). `lib/interfaces.w` holds the shared interfaces. Not done: methods on built-in receivers, the `unbounded-generic` lint, the definition check on other targets and under `--safe`. The design doc's open questions were taken at its own recommendations and are for the maintainer to confirm. |
 | B5 comparison operators | Done | `operator<` and `operator==` on structs, with the derived forms and `list.sort()`. |
 | C1 wllvm oracle | Done here | 983 test programs built both ways: 945 identical, 38 listed with reasons, none a native miscompilation. Native x64 executes 1.56 times the LLVM build's instructions on the bench set. The scheduled job is a patch to apply by hand. |
 | C2 relocation records | Done | Per-definition records, checked by `--reloc-selfcheck`. |
-| C3 dead functions | Done, target missed | Unreached functions are dropped from x86/x64 Linux executables. Hello world x64 is 60.3 KB by default and 27.5 KB with `--no-crash-handler`, from 220 KB. The 40 KB target is not met by default: the crash report keeps about 33 KB. |
+| C3 dead functions and data | Done | Unreached functions, and the globals, enum cells and symbols only they used, are dropped from x86/x64 Linux executables. Hello world x64 is 37,096 bytes with the default crash report and 8,224 with `--no-crash-handler`, from 220,040. |
 | D1, D3 profiles | Done | `--memory-profile`, and three lookup fixes from the time profile. |
 | D2 release trees | Done | Function-body trees are freed once lowered. Self-compile peak memory went from 243 MB to 39 MB, and from 20.28 to 16.08 x 10^9 instructions. |
 | D4 cheaper `check` | Partly | `check` costs 78% of a full compile; the target is 60%. |
 
 Not started: B4, B6, C4 to C6, D5, E1 to E5.
 
-Gate 0 is met once the W0.1 workflow patch is applied. Of Gate 1, the
-memory half is met (39 MB against 80 MB) and the hello-world half is met
-only without the default crash report; either the report shrinks or the
-target is restated, which is the maintainer's call.
+Gate 0 is met once the W0.1 workflow patch is applied. Gate 1 is met:
+self-compile peak memory is 39 MB against 80 MB, and hello world is
+37 KB against 40 KB. Of Gate 3, all nine parsers have checked readers;
+the JSON value tree is the part of them that is not ported.
 
 Workflow patches (this environment cannot push workflow files) are kept
 outside the repository and listed on the tracking issues: performance
