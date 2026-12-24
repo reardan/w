@@ -641,7 +641,7 @@ checkpoint outside the REPL).
 | 3. The instantiation check | Implemented (`interface_check_bound` in `grammar/interface.w`), without lookup rule 3 (a generic free function), see below |
 | 4. Methods on built-in receivers | Not implemented |
 | 5. The definition check | Implemented (`interface_definition_check_all` and the `witness_` hooks in `grammar/interface.w`) for functions whose every parameter is bounded; runs under `w check` and in compiles that drop unreached functions, see below |
-| 6. Adoption | Not implemented |
+| 6. Adoption | Partly: `lib/interfaces.w` and the one bound the tree's generics can take today (`ndx_sum`); the `unbounded-generic` lint and the `structures/heap.w` change are not done, see below |
 | 7 to 9 | Not implemented |
 
 ### Unit 1: interface declarations
@@ -977,6 +977,59 @@ rather than only under `w check` and `--strict`.
   under its existing message, where the type reads `'largest::T'`.
 - *`T(...)`* is `Cannot find symbol: 'T'`, as it is for an unbounded
   parameter: construction through a type parameter does not exist.
+
+### Unit 6: adoption
+
+`lib/interfaces.w` declares `ordered` (`<`), `equatable` (`==`),
+`additive` (`+`, `-`), `numeric` (`+ - * /`) and `hashable`
+(`int hash(T* self)`). It is an ordinary library (`import
+lib.interfaces`), outside the seed graph. `tests/interfaces_test.w` uses
+each as the bound of a fully bounded generic over `int`, `char`,
+`float`, `char*` (equatable only) and a struct with operator definitions
+and a `_hash` method, under both front ends and both word sizes.
+
+Adopted bounds. The generics outside the seed graph were read for
+operations on values of a type parameter. Most are containers that only
+move their elements (`structures/deque.w`, `lib/result.w`,
+`lib/array.w`, `lib/ptr.w`, `lib/safe_*.w`) or read fields and indexes
+of a structural parameter (`graphics/image/png_scan.w`, `jpeg_scan.w`,
+`lib/ndarray.w`'s `A`), which no interface can state before unit 9. Two
+apply an operator:
+
+- `ndx_sum[A, T]` in `lib/ndarray.w` adds elements: now
+  `ndx_sum[A, T: additive]`. Its instantiations (`float`, `float64`)
+  satisfy the bound; an element type without `+` and `-` is refused at
+  the instantiation instead of inside the body. `A` stays unbounded, so
+  the definition check does not cover the function.
+- `heap_less[T]` in `structures/heap.w` orders by `cast(int, a) <
+  cast(int, b)`. Bounding it is **not done here**; it is a behaviour
+  change that needs its own decision. With `T: ordered` and `a < b` in
+  place of the cast, a heap of a struct with `operator<` would order by
+  that operator (today the cast is accepted and compares whatever word
+  it yields),
+  and a heap of `float` by value instead of by bit pattern; but
+  `heap[char*]`, which today orders by address unless `heap_new_by` is
+  given a comparator, would stop compiling, because `char*` is not
+  `ordered`, and the bound sits on the type, so it would refuse a
+  `heap[char*]` built with a comparator too. Keeping that use needs the
+  default ordering split from the struct (`heap_new[T: ordered]` next to
+  an unbounded `heap_new_by[T]`, with `heap_less` reached through a
+  stored comparison), which changes every caller's instantiation path.
+
+**Not done: the `unbounded-generic` lint.** The plan produces it from
+the definition check "with its errors collected instead of reported".
+The check as built stops at the first refused use (the hooks raise the
+compiler's ordinary fatal error, like the errors they replace), so
+collecting the operations of a whole body needs each hook to record the
+operation and continue with a result type, which is a second mode at
+every hook site rather than a flag. Next step: give `witness_binary`,
+`witness_compare`, `witness_method`, `witness_field`,
+`witness_concrete` and `witness_conversion` a collecting mode that
+returns a type for the expression (the witness itself for an operator,
+`int` for a method or field), run it under `w check --lint` with a
+witness that has no requirement functions for each unbounded parameter,
+and report the collected set as one `unbounded-generic` warning with
+the interface from `lib/interfaces.w` that provides each operator.
 
 ## Dynamic dispatch (unit 8)
 
