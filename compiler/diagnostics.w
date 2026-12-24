@@ -481,7 +481,7 @@ made (an inferred 'name := ...' whose initializer failed, a declaration
 whose type name is unknown) does not exist, and its uses are still
 reported.
 */
-const int diag_related_max = 8
+const int diag_related_max = 4
 char** diag_related_files
 char** diag_related_messages
 int* diag_related_lines
@@ -1207,33 +1207,3 @@ void diag_code_table():
 	diag_code_row(c"W0447", c"'@' is not supported on '@'")
 	diag_code_row(c"W0448", c"'module private' is @")
 	diag_code_row(c"W0449", c"a 'module private' file cannot @")
-	# interface declarations (grammar/interface.w; rust_gap_plan B3,
-	# docs/projects/bounded_generics.md)
-	diag_code_row(c"W0450", c"an interface body @")
-	diag_code_row(c"W0451", c"requirement '@' does not mention '@'")
-	diag_code_row(c"W0452", c"a method requirement takes '@*' first: '@' (method calls pass the receiver's address)")
-	diag_code_row(c"W0453", c"operator '@' is derived from operator '@'; require 'bool operator@' instead")
-	diag_code_row(c"W0454", c"interface '@' already requires '@'")
-	diag_code_row(c"W0455", c"interface @")
-	diag_code_row(c"W0456", c"an operator requirement takes two parameters of type '@': '@'")
-	# bounds in generic headers (grammar/generic.w, generic_parse_bounds;
-	# grammar/interface.w, interface_resolve_bounds). W0460 to W0539
-	# belong to other work: the bounds' rows continue at W0540.
-	diag_code_row(c"W0458", c"unknown interface '@'")
-	diag_code_row(c"W0459", c"'@' is not an interface")
-	diag_code_row(c"W0540", c"exported generic '@' is bounded by '@', which is private to module '@'")
-	diag_code_row(c"W0541", c"the bound of '@' @")
-	# the instantiation check (grammar/interface.w, interface_check_bound):
-	# a type argument that does not satisfy a bound. Each row ends in '@'
-	# for the "(and N more requirements)" a second failure adds.
-	diag_code_row(c"W0542", c"type '@' does not satisfy '@': no '@'@")
-	diag_code_row(c"W0543", c"type '@' does not satisfy '@': no @ for '@'@")
-	diag_code_row(c"W0544", c"type '@' does not satisfy '@': '@' is '@', required '@'@")
-	diag_code_row(c"W0545", c"type '@' does not satisfy '@': '@' is private to @")
-	diag_code_row(c"W0546", c"type '@' does not satisfy '@': no built-in '@' on '@'@")
-	diag_code_row(c"W0547", c"type '@' does not satisfy '@': '<' on '@' compares addresses, not text; wrap the text in a struct with operator<, or use a comparator@")
-	# the definition check (grammar/interface.w, the witness_ hooks):
-	# a bounded generic's body using a value beyond its bound.
-	diag_code_row(c"W0457", c"'@' does not satisfy '@' required by '@' of @; add '@' to the bound of '@'")
-	diag_code_row(c"W0548", c"'@' is bounded by '@', which does not provide @")
-	diag_code_row(c"W0549", c"'@' is a bounded type parameter: @")

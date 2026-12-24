@@ -119,7 +119,6 @@ int setcc_unsigned(int cc):
 
 
 int binary1(int type):
-	if (witness_active): witness_operand_note()
 	type = promote(type)
 	ers_slot()
 	return type

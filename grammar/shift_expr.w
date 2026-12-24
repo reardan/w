@@ -17,7 +17,6 @@ int shift_expr():
 		if (accept(c"<<")):
 			int left_type = binary1(type)
 			int right_type = additive_expr()
-			if (witness_active): witness_binary(left_type, right_type, c"<<")
 			if (var_binary_operands(left_type, right_type)):
 				error(c"var operands do not support <<")
 			type = binary2_finish(right_type)
@@ -27,7 +26,6 @@ int shift_expr():
 		else if (accept(c">>")):
 			int left_type = binary1(type)
 			int right_type = additive_expr()
-			if (witness_active): witness_binary(left_type, right_type, c">>")
 			if (var_binary_operands(left_type, right_type)):
 				error(c"var operands do not support >>")
 			type = binary2_finish(right_type)

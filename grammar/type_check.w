@@ -31,25 +31,6 @@
 void print_error_type(int type_index); /* grammar/promote.w */
 
 
-# --- bounded type parameters (grammar/interface.w) ---------------------
-# The definition check compiles the body of a bounded generic once with
-# a witness type standing for each parameter: an opaque record that has
-# only what the bounds require. witness_active is 1 during that compile;
-# every hook below is behind it, so a compile without bounded generics
-# pays one load per site.
-int witness_active
-# --no-definition-check
-int definition_check_disabled
-int witness_value(int type);
-void witness_operand_note();
-void witness_binary(int left_type, int right_type, char* spelling);
-int witness_compare(int left_type, int right_type, char* spelling, int op_line_number, int op_diag_line, int op_diag_column);
-void witness_method(int type, char* name);
-void witness_field(int type, char* name);
-void witness_concrete(int type, char* what);
-void witness_conversion(int want, int got);
-
-
 # --- constant notes ---------------------------------------------------
 
 int const_note_value
@@ -149,7 +130,6 @@ int index_base_rejected(int type):
 
 
 void index_base_check(int type):
-	if (witness_active): witness_concrete(type, c"indexing")
 	if (index_base_rejected(type)):
 		error3(c"cannot index a value of type '", type_get_name(type_unqualified(type_real(type))), c"'; only pointers, arrays and containers take [index]")
 
@@ -324,7 +304,6 @@ int conversion_check_relevant(int want, int got):
 
 # Every conversion check for one conversion site.
 void check_value_conversion(char* context, char* callee_name, int arg_index, int want, int got):
-	if (witness_active): witness_conversion(want, got)
 	check_checked_slice_conversion(context, callee_name, arg_index, want, got)
 	check_constant_narrowing(context, callee_name, arg_index, want, got)
 	check_enum_conversion(context, callee_name, arg_index, want, got)
@@ -344,7 +323,6 @@ void check_void_return(int declared_type, int got, int at_line_number, int at_di
 # Calling an integer requires an explicit cast to a function pointer.
 void check_untyped_callee(int type):
 	if (type == 4): return
-	if (witness_active): witness_concrete(type, c"a call")
 	int t = type_unqualified(type)
 	if ((t < 0) || (t == 4)): return
 	if (type_get_pointer_level(t) != 0): return

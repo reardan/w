@@ -117,11 +117,6 @@ literal KW_STATIC "static"
 # they are also listed in name_token.
 literal KW_NAMESPACE "namespace"
 literal KW_USING "using"
-# 'interface' is contextual in the compiler as well
-# (grammar/interface.w; docs/projects/bounded_generics.md): a field or
-# parameter named 'interface' stays a name, so it is also listed in
-# name_token.
-literal KW_INTERFACE "interface"
 
 literal ELLIPSIS "..."
 literal SHL_ASSIGN "<<="
@@ -191,7 +186,7 @@ rule program = separator* top_item* EOF
 rule separator = NEWLINE
 rule top_item = declaration separator* | statement separator*
 
-rule declaration = attribute_decl | import_decl | namespace_decl | using_decl | interface_decl | c_lib_decl | extern_decl | inline_asm_decl | asm_decl | struct_decl | union_decl | enum_decl | type_alias_decl | generator_decl | kernel_decl | export_decl | static_decl | thread_local_decl | message_decl | operator_def | function_decl | global_decl
+rule declaration = attribute_decl | import_decl | namespace_decl | using_decl | c_lib_decl | extern_decl | inline_asm_decl | asm_decl | struct_decl | union_decl | enum_decl | type_alias_decl | generator_decl | kernel_decl | export_decl | static_decl | thread_local_decl | message_decl | operator_def | function_decl | global_decl
 rule attribute_decl = AT name_token attribute_args
 rule attribute_args = LPAREN attribute_arg RPAREN |
 rule attribute_arg = STRING | expression
@@ -201,7 +196,7 @@ rule import_alias_opt = KW_AS name_token |
 rule import_attestation_opt = KW_UNSAFE STRING |
 rule dotted_name = name_token dotted_tail*
 rule dotted_tail = DOT name_token
-rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING | KW_INTERFACE
+rule name_token = IDENT | KW_AS | KW_IMPORT | KW_STRUCT | KW_UNION | KW_ENUM | KW_TYPE | KW_EXTERN | KW_C_LIB | KW_IF | KW_ELSE | KW_ELIF | KW_WHILE | KW_FOR | KW_IN | KW_RANGE | KW_RETURN | KW_BREAK | KW_CONTINUE | KW_PASS | KW_DEBUGGER | KW_NEW | KW_CONST | KW_INT | KW_CHAR | KW_VOID | KW_STRING | KW_ASM | KW_INLINE | KW_FN | KW_BOOL | KW_UINT | KW_CAST | KW_TRUE | KW_FALSE | KW_MAP | KW_SET | KW_LIST | KW_GENERATOR | KW_YIELD | KW_VAR | KW_SWITCH | KW_MATCH | KW_CASE | KW_DEFAULT | KW_DEFER | KW_GOTO | KW_OPERATOR | KW_KERNEL | KW_LAUNCH | KW_GPU | KW_SEG_GS | KW_SEG_FS | KW_UNSAFE | KW_OWN | KW_OPTOWN | KW_REF | KW_REFMUT | KW_OPTREF | KW_OPTREFMUT | KW_EXPORT | KW_THREAD_LOCAL | KW_STATIC | KW_NAMESPACE | KW_USING
 # 'namespace geo:' then indented declarations; 'using geo.inner'
 # (grammar/namespace_declaration.w). PG blocks are line-based and blind
 # to indentation, so a definition's body cannot tell where the next
@@ -214,18 +209,6 @@ rule namespace_line = NEWLINE tab_prefix namespace_tokens | NEWLINE
 rule namespace_tokens = namespace_token namespace_tokens |
 rule namespace_token = asm_token | AT | CARET | COLON_ASSIGN | KW_ASM_NATIVE | KW_SIZEOF | MINUS_MINUS | PLUS_PLUS | QUESTION | TILDE
 rule using_decl = KW_USING dotted_name
-# 'interface ordered[T]:' then one requirement prototype per indented
-# line (grammar/interface.w). Like a block, the body ends at the first
-# line that does not start with a tab. The last two alternatives are
-# parse-only: 'pass' is a statement, and a line of any tokens keeps the
-# rejected body lines of the interface_*_error_fixture.w files parsing
-# under the repo-wide sweep (wfmt leaves such a line as written).
-rule interface_decl = KW_INTERFACE name_token generic_params_opt COLON interface_body
-rule interface_body = interface_line interface_body |
-rule interface_line = NEWLINE tab_prefix interface_item | NEWLINE tab_prefix | NEWLINE
-rule interface_item = type_ref KW_OPERATOR operator_token LPAREN param_list RPAREN interface_item_end | type_ref name_token LPAREN param_list RPAREN interface_item_end | statement | interface_tokens
-rule interface_item_end = SEMI |
-rule interface_tokens = namespace_token interface_tokens | namespace_token
 rule c_lib_decl = KW_C_LIB STRING
 rule extern_decl = KW_EXTERN type_ref IDENT LPAREN extern_param_list RPAREN extern_alias | KW_EXTERN type_ref IDENT
 rule extern_alias = ASSIGN STRING |
@@ -240,11 +223,11 @@ rule asm_body_lines = asm_body_line asm_body_lines |
 rule asm_body_line = NEWLINE tab_prefix asm_tokens | NEWLINE
 rule asm_tokens = asm_token asm_tokens |
 rule asm_token = name_token | NUMBER | STRING | CHAR_LITERAL | ELLIPSIS | SHL_ASSIGN | SHR_ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN | STAR_ASSIGN | SLASH_ASSIGN | PERCENT_ASSIGN | AMP_ASSIGN | PIPE_ASSIGN | CARET_ASSIGN | AND_AND | OR_OR | EQ_EQ | BANG_EQ | LT_EQ | GT_EQ | SHIFT_LEFT | SHIFT_RIGHT | ARROW | PLUS | MINUS | STAR | SLASH | PERCENT | LT | GT | AMP | PIPE | BANG | ASSIGN | DOT | COMMA | COLON | SEMI | LPAREN | RPAREN | LBRACK | RBRACK | LBRACE | RBRACE
-rule struct_decl = KW_STRUCT IDENT generic_params_opt block
+rule struct_decl = KW_STRUCT IDENT generic_opt block
 rule union_decl = KW_UNION IDENT block
 # A plain enum's lines are statements ('red', 'green = 4'); a sum type's
 # variant lines are 'name(type field, ...)' (grammar/sum_type.w).
-rule enum_decl = KW_ENUM IDENT generic_params_opt enum_block
+rule enum_decl = KW_ENUM IDENT generic_opt enum_block
 rule enum_block = COLON enum_body
 rule enum_body = enum_line enum_body |
 rule enum_line = NEWLINE tab_prefix enum_item | NEWLINE tab_prefix | NEWLINE
@@ -275,7 +258,7 @@ rule message_number = ASSIGN NUMBER |
 # global_decl (type 'module', name 'private'), and 'private' before a
 # namespace member is inside a namespace body, which is free-form.
 rule export_decl = KW_EXPORT export_target
-rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | interface_decl | global_decl
+rule export_target = function_decl | struct_decl | union_decl | enum_decl | type_alias_decl | global_decl
 # file-local functions and globals: 'static' before the definition
 rule static_decl = KW_STATIC static_target
 rule static_target = function_decl | global_decl
@@ -284,7 +267,7 @@ rule static_target = function_decl | global_decl
 # here so their fixtures (tests/thread_local_*_error_fixture.w) parse.
 rule thread_local_decl = KW_THREAD_LOCAL thread_local_body
 rule thread_local_body = function_decl | global_decl
-rule function_decl = type_ref name_token generic_params_opt LPAREN param_list RPAREN outlives_opt function_body
+rule function_decl = type_ref name_token generic_opt LPAREN param_list RPAREN outlives_opt function_body
 # Contextual `where`; IDENT deliberately leaves ordinary names unchanged.
 rule outlives_opt = IDENT name_token GT name_token outlives_tail* |
 rule outlives_tail = COMMA name_token GT name_token
@@ -333,16 +316,6 @@ rule lifetime_opt = LBRACK name_token fn_binder_tail* RBRACK |
 # instantiation sites). Permissive: type_ref covers both bare parameter
 # names and concrete argument types; PG is syntax-only.
 rule generic_opt = generic_args |
-# A definition's parameter list may bound its parameters
-# ('[T: ordered, K: hashable + equatable]', docs/projects/
-# bounded_generics.md); an instantiation's arguments take no bound.
-# Permissive: the compiler rejects a bound on an interface's own
-# parameter (W0455).
-rule generic_params_opt = LBRACK generic_param generic_param_tail* RBRACK |
-rule generic_param = type_ref bound_opt
-rule generic_param_tail = COMMA generic_param
-rule bound_opt = COLON dotted_name bound_tail* |
-rule bound_tail = PLUS dotted_name
 rule generic_args = LBRACK type_ref generic_arg_tail* RBRACK
 rule generic_arg_tail = COMMA type_ref
 rule fn_type = KW_FN fn_quantifiers_opt LPAREN param_type_list RPAREN ARROW type_ref outlives_opt

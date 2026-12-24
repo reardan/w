@@ -2124,9 +2124,6 @@ int ast_expression_forward_generic(expression_ast* tree, int depth):
 	strcpy(&tree.type_names[tree.type_names_used], token)
 	tree.type_names_used = tree.type_names_used + length
 	tree.symbol[id] = diag_token_line
-	# the column of the call's name, for the forward record (the field
-	# is read as a flag on name nodes only)
-	tree.qualified[id] = diag_token_column
 	tree.result_type[id] = 4
 	ast_expression_advance(tree)
 	if (ast_expression_accept(tree, c"[") == 0): return -1

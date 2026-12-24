@@ -374,7 +374,6 @@ void emit_expression_ast_node(expression_ast* tree, int id, int left_ready):
 		rec.chain = addr_chain_link(0)
 		rec.call_file = strclone(filename)
 		rec.call_line = tree.symbol[id]
-		rec.call_column = tree.qualified[id]
 		generic_forwards.push(rec)
 		strcpy(last_identifier, c"$forward generic call$")
 		return

@@ -33,7 +33,7 @@ audit unless a line says otherwise.
 | A6 checked share | Done | `bin/wsafe_share`: 74 files and 13,767 lines compile under `--safe`, 26 of the files libraries and tools (5,029 lines) with no `unsafe:` block. |
 | A7 second reader | Open | Waits on the maintainer's decision. |
 | B2 privacy | Done | `private` namespace members, and `module private` files with `export`. |
-| B3 bounds | Mostly | `interface ordered[T]:` declarations, bounds `[T: ordered + equatable]`, the check at each instantiation, and the check of a fully bounded function's body at its definition (on by default where unreached functions are dropped, and under `w check`). `lib/interfaces.w` holds the shared interfaces. Not done: methods on built-in receivers, the `unbounded-generic` lint, the definition check on other targets and under `--safe`. The design doc's open questions were taken at its own recommendations and are for the maintainer to confirm. |
+| B3 bounds | Design | `docs/projects/bounded_generics.md`; two questions in it are for the maintainer. An implementation of its units 1, 2, 3, 5 and 6 exists and waits for the design review before it is proposed (#936 puts the doc first). |
 | B5 comparison operators | Done | `operator<` and `operator==` on structs, with the derived forms and `list.sort()`. |
 | C1 wllvm oracle | Done here | 983 test programs built both ways: 945 identical, 38 listed with reasons, none a native miscompilation. Native x64 executes 1.56 times the LLVM build's instructions on the bench set. The scheduled job is a patch to apply by hand. |
 | C2 relocation records | Done | Per-definition records, checked by `--reloc-selfcheck`. |

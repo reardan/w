@@ -1343,7 +1343,6 @@ void program_declaration():
 	if (module_export_declaration()): return
 	if (namespace_declaration()): return
 	if (using_statement()): return
-	if (interface_declaration()): return
 	if (type_alias_declaration()): return
 	if (struct_declaration()): return
 	if (union_declaration()): return

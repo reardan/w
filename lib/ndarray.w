@@ -64,7 +64,6 @@ the doc's Explicit non-goals -- solvers want to control allocation.
 import lib.lib
 import lib.assert
 import lib.array
-import lib.interfaces
 
 
 ########################## shared shape helpers ##########################
@@ -332,9 +331,7 @@ void ndx_axpy_into[A, T](A* out, T s, A* x, A* y, char* who):
 # serial reference for lib/ndarray_par.w's two-phase ndf_sum_par, which
 # matches it bit-for-bit only in the single-chunk case (a different
 # chunking changes the float association, not correctness).
-# The element type is bounded by 'additive' (lib/interfaces.w): an
-# element type without '+' is refused where the sum is instantiated.
-T ndx_sum[A, T: additive](A* a):
+T ndx_sum[A, T](A* a):
 	T total = 0.0
 	int i = 0
 	while (i < a.data.length):

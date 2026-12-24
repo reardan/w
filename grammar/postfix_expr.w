@@ -913,7 +913,6 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 						# outside the namespace (compiler/namespace.w)
 						if (callee >= 0): ns_private_check(method_symbol)
 						if (callee < 0):
-							if (witness_active): witness_method(type, member_name)
 							ns_module_private_error(method_symbol)
 							diag_part(c"struct method '")
 							diag_part(type_get_name(type))
@@ -980,7 +979,6 @@ int postfix_suffixes(int type, int generic_sig, char* generic_callee):
 						# swapped for the underline when no REPL entry
 						# will lex again after the jump back
 						if (repl_recovery == 0): token = member_name
-						if (witness_active): witness_field(type, member_name)
 						error3(c"struct field '", member_name, c"' not found")
 					free(member_name)
 

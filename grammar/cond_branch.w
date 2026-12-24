@@ -164,7 +164,6 @@ void cond_branch_consume(int h, int on_true):
 	int type = cond_pending_type
 	cond_pending = 0
 	cond_negate = 0
-	if (witness_active): witness_concrete(type, c"a condition")
 	promote(type)
 	if (on_true ^ negate): be_br_nonzero_discard(h)
 	else: be_br_zero_discard(h)
@@ -173,9 +172,7 @@ void cond_branch_consume(int h, int on_true):
 
 # One operand of a chain, parsed with result type: branch on it to h.
 void cond_operand_branch(int type, int h, int on_true):
-	if (cond_pending == 0):
-		if (witness_active): witness_concrete(type, c"a condition")
-		promote(type)
+	if (cond_pending == 0): promote(type)
 	cond_branch_consume(h, on_true)
 
 

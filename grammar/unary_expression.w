@@ -264,7 +264,6 @@ int unary_expression_operand():
 			print_error(c", last symbol: ")
 			print_error(last_global_declaration)
 			print_error(c"\x0a")
-		if (witness_active): witness_concrete(type, c"'*'")
 		promote(type) /* load the pointer; eax becomes the element's address */
 		if (type_get_pointer_level(type) > 0): return type_lookup_previous_pointer(type)
 		return 1 /* deref of a plain int: word-sized lvalue */
@@ -280,28 +279,22 @@ int unary_expression_operand():
 			cond_discard_arm()
 			int base = ctrl_stack_pos
 			type = unary_expression()
-			if (witness_active): witness_concrete(type, c"a condition")
 			cond_negate_pending(base, type, toggle)
 			return type_value(bool_type)
 		type = unary_expression()
-		if (witness_active): witness_concrete(type, c"a condition")
 		promote(type)
 		if (toggle): alu_test_set(0x94) /* sete */
 		else: alu_test_set(0x95) /* setne */
 		return type_value(bool_type)
 	else if (op && accept(c"~")):
-		if (witness_active): witness_operand_note()
 		type = unary_expression()
-		if (witness_active): witness_binary(type, type, c"~")
 		type = promote(type)
 		if (type_is_var(type_unqualified(type))): error(c"var operands do not support ~")
 		if (type_float_kind(type)): error(c"float operands do not support ~")
 		not_eax()
 		return integer_result_type(type, 3)
 	else if (op && accept(c"-")):
-		if (witness_active): witness_operand_note()
 		type = unary_expression()
-		if (witness_active): witness_binary(type, type, c"-")
 		type = promote(type)
 		int kind = type_float_kind(type)
 		if (kind == 1):
@@ -347,9 +340,6 @@ int unary_expression_operand():
 		type = expression()
 		cast_context = outer_cast
 		type = promote(type)
-		if (witness_active):
-			witness_concrete(want, c"'cast'")
-			witness_concrete(type, c"'cast'")
 		if (type_num_args(want) > 0): error(c"cannot cast to a struct value")
 		# An array/slice operand promotes to a slice VALUE: eax holds the
 		# address of the {data, length} descriptor (a T[N] local's 2-word
